@@ -1,6 +1,6 @@
 """Where a bind mount really is, asked from inside a container that runs containers (si#201).
 
-THE PROBLEM, AND IT IS THE WHOLE MODULE. Every containerised task this kernel runs is a
+THE PROBLEM, AND IT IS THE WHOLE MODULE. Every containerised command this kernel runs is a
 `docker run -v <path>:<workdir>`, and the `-v` source is resolved by the DAEMON. On the venv route the
 daemon and the kernel share a filesystem, so a path the kernel holds is a path the daemon knows. On
 si#201's container route the kernel is itself a container with the socket mounted, and the tree it reads
@@ -51,11 +51,11 @@ launcher derives its root from `BASH_SOURCE` and `cd`s there before anything els
 
 WHAT THE CONTAINER ROUTE THEREFORE CANNOT DO, stated rather than left to be met. A container can hand a
 sibling only a path the DAEMON can resolve, and on this route the product tree is the only thing mounted
-- so a task that mounts a directory outside the tree refuses here and works on the venv route. Every
+- so a command that mounts a directory outside the tree refuses here and works on the venv route. Every
 mount site in this kernel is inside the tree today; the one that was not was the mermaid scratch, and
 si#201 moved it into `build/` rather than special-case it. What is left is simplon's own e2e suite:
 thirteen tests scaffold a fixture product into pytest's temp directory and really run its gate, and those
-meet the refusal below. The trigger that reopens this is a PRODUCT task that must mount something outside
+meet the refusal below. The trigger that reopens this is a PRODUCT command that must mount something outside
 its tree; the answer then is a second mount on the kernel container and a list of mappings here, not a
 guess.
 
@@ -90,7 +90,7 @@ from simplon.manifest.layout import validate_relative_dir
 HOST_ROOT_ENV = "DELIVERY_HOST_ROOT"
 MOUNT_ROOT_ENV = "DELIVERY_MOUNT_ROOT"
 
-#: THE SECOND BIND MOUNT (si#865), which is the trigger the module head names: a product task that must
+#: THE SECOND BIND MOUNT (si#865), which is the trigger the module head names: a product command that must
 #: mount something outside its tree. `caches:`'s `dir:` form lives under a cache root outside the tree
 #: (`simplon.adapters.cachedir`), so the launcher's container route mounts that root too and declares its
 #: two sides here - the container side under `cachedir`'s own variable, the host side under this one.
@@ -100,7 +100,7 @@ CACHE_HOST_ENV = "DELIVERY_DIR_CACHE_HOST"
 
 #: THE THIRD (si#883): the operator's estate directory, which `cd: estates: env_var:` names and which lives in
 #: a repository of its own, outside the tree. The launcher mounts it read-only and declares both sides here,
-#: so a product task can hand the estate file to a container of its own. Absent on the venv route.
+#: so a product command can hand the estate file to a container of its own. Absent on the venv route.
 ESTATES_MOUNT_ENV = "DELIVERY_ESTATES_MOUNT"
 ESTATES_HOST_ENV = "DELIVERY_ESTATES_HOST"
 
@@ -131,7 +131,7 @@ def translate(path: str | Path) -> str:
     """The `-v` SOURCE for `path`: unchanged on the venv route, moved onto the host side of the mount on
     the container route, and a refusal when it can be neither.
 
-    Every mount source in this kernel goes through here, so a task never has to know which route it is
+    Every mount source in this kernel goes through here, so a command never has to know which route it is
     on. The venv route returns the string it was given, which is what keeps the two routes' argv
     byte-identical rather than merely equivalent.
     """

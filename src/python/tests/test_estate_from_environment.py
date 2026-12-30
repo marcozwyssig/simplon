@@ -24,7 +24,8 @@ from simplon.manifest import context, environments
 
 _MANIFEST = """\
 product: app
-tasks:
+words: 2
+commands:
   gate: { impl: "simplon.test_impls:nullary", help: "Gate.", unattended: true }
 cd:
   default: dev
@@ -35,9 +36,9 @@ cd:
     uat: { backend: local }
     prod: { backend: local, estate: unifi }
   deploy:
-    commands:
-      up: { task: "deploy:up" }
-      status: { task: gate }
+    tasks:
+      up: { command: "deploy:up" }
+      status: { command: gate }
 """
 
 #: The product's own variable, netctl's `NETCTL_ENV` in this test's spelling.

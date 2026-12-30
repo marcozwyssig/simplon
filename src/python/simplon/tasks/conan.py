@@ -31,7 +31,7 @@ The kernel moving a file is a transport; the kernel learning a package manager's
 kernel learning a language toolchain, which the design refuses everywhere else. So this module knows the
 file's PATH and nothing about its contents.
 
-WHY IT IS NOT `release:artifact` WITH A DIFFERENT MEDIA TYPE. That task publishes a DIRECTORY, and does
+WHY IT IS NOT `release:artifact` WITH A DIFFERENT MEDIA TYPE. That command publishes a DIRECTORY, and does
 it by zipping: a `.tgz` put through it arrives in the registry as a `.zip` holding a `.tgz`, and the
 consumer's `conan cache restore` is then handed a file conan cannot read. The failure is silent until the
 restore, and the restore is on somebody else's machine. `githubpackages.push` moves the file as it is.
@@ -54,7 +54,7 @@ from simplon.model import artifactschema
 from simplon.adapters import githubpackages
 from simplon.kernel import log
 
-#: The manifest section this module reads, shared with `release:artifact` and si#127's NuGet tasks. No
+#: The manifest section this module reads, shared with `release:artifact` and si#127's NuGet commands. No
 #: new top-level section (design section 2): a registry, a package and a scope are the same three facts
 #: whatever the ecosystem, and a section is cheap to add and expensive to remove.
 SECTION = "artifacts"
@@ -99,7 +99,7 @@ def _reference(document: Mapping[str, Any], name: str, tag: str,
 
 
 def _scope(registry: str) -> AbstractContextManager[object]:
-    """The credential scope a transfer runs in (si#443): a fresh one where this task logs in with a GitHub
+    """The credential scope a transfer runs in (si#443): a fresh one where this command logs in with a GitHub
     token, and the caller's own config elsewhere - there the transfer uses the login the operator stored,
     which a scope would hide."""
     return githubpackages.scoped_credentials() if githubpackages.is_github_packages(registry) else nullcontext()
@@ -131,7 +131,7 @@ def publish(name: str = "", tag: str = "") -> int:
         # A TaskRefused (si#745), like the pull's (si#709): a red run with its reason, never a traceback.
         raise TaskRefused(
             f"nothing to publish: {archive} does not exist. The archive is written by the product's own "
-            f"`conan cache save --file <path> '<pattern>'`, not by this task - this only moves it. Run that "
+            f"`conan cache save --file <path> '<pattern>'`, not by this command - this only moves it. Run that "
             f"first, or set the manifest's `path:` to the file it wrote")
 
     # si#443: a login made here lives as long as this push, not in the runner's own docker config.

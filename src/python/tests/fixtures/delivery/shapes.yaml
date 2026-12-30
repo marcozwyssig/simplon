@@ -3,6 +3,7 @@
 #   indented text keeps its indentation
 
 product: shapes  # the name
+words: 2
 
 # above ci
 ci:
@@ -11,15 +12,15 @@ ci:
   prepare: ["support ready"]   # by its path
   build:
     # above commands
-    commands:
+    tasks:
       # above the first command
       pack: # behind a key
-        task: pack
+        command: pack
         help: "Pack it.\n\nTwo paragraphs, a \"quote\", a back\\slash and a\ttab; ${x} and @@y@@."
         with: { level: 3, dry: false, name: "", none: null, map: {}, list: [], offset: -2 }
         produces: { directory: dist }
       notes:
-        task: notes
+        command: notes
         produces:
           file: notes
         # a comment that closes `notes`
@@ -30,9 +31,9 @@ ci:
         parallel: true
         keep_awake: false
   test:
-    commands:
-      unit: { task: "test:gate", with: { name: unit }, help: "Unit tests.", ci: { after_take_over: true } }
-      pack: { task: check, help: "Check the pack.", consumes: { directory: dist } }
+    tasks:
+      unit: { command: "test:gate", with: { name: unit }, help: "Unit tests.", ci: { after_take_over: true } }
+      pack: { command: check, help: "Check the pack.", token_reads: [packages], consumes: { directory: dist } }
       every:
         help: "Every test."
         # the qualified name of a word that is unique, and one that is not
@@ -65,10 +66,10 @@ cd:
           directories: [{ path: /srv/b, owner: "1000" }]
         "on": {}
 support:
-  commands:
-    ready: { task: ready, help: 'Get ready: "now".' }
+  tasks:
+    ready: { command: ready, help: 'Get ready: "now".' }
 
-tasks:
+commands:
   pack:
     impl: "shapes.cli:pack"
     help: |
@@ -78,7 +79,7 @@ tasks:
     params: { level: { help: "how hard", short: "-l" }, dry: { help: "write nothing" } }
     output: { directory: { accepts: directory } }
   notes: { impl: "shapes.cli:notes", help: "Write notes.", unattended: true, output: { file: { accepts: file } } }
-  check: { impl: "shapes.cli:check", help: "Check.", input: { directory: { accepts: directory } } }
+  check: { impl: "shapes.cli:check", help: "Check.", token: github, token_reads: [packages, checks], input: { directory: { accepts: directory } } }
   ready: { impl: "shapes.cli:ready", help: "Ready." }
 
 artifacts:

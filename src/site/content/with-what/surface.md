@@ -7,21 +7,21 @@ aliases:
 
 The kernel has **two** public surfaces, and until recently nothing said which was which.
 
-The first one this site already describes at length: the **task catalogue**. A product writes
-`<namespace>:<name>` in its manifest and never names a Python module, which is what lets a task body
+The first one this site already describes at length: the **command catalogue**. A product writes
+`<namespace>:<name>` in its manifest and never names a Python module, which is what lets a command body
 move inside the kernel without breaking anybody.
 
-The second is ordinary Python. A product's own task bodies `import simplon.kernel.log`, `simplon.kernel.run`,
+The second is ordinary Python. A product's own command bodies `import simplon.kernel.log`, `simplon.kernel.run`,
 `simplon.adapters.host` and call them directly — that is not a workaround, it is the point of a kernel. But that
 surface had no edge. Every module sat at the top level of the package side by side (since si#399 they sit
 in one package per component - `kernel`, `model`, `manifest`, `adapters`, `tasks`, `ui`, `cli`): the ones a product
-may rely on, the ones the kernel merely shares between its own task bodies, and the ones that are pure
+may rely on, the ones the kernel merely shares between its own command bodies, and the ones that are pure
 internal machinery. If you were extending the kernel, the only way to find out what you were allowed to
 import was to read every consumer and guess.
 
 ## The rule
 
-**A module that only the kernel's own task bodies import is not a library.** It does not belong in
+**A module that only the kernel's own command bodies import is not a library.** It does not belong in
 the kernel's other packages; it belongs under `simplon/tasks/`, with the bodies that use it.
 
 ```
@@ -133,7 +133,7 @@ what the kernel writes into your tree. A dotfile beside the media would have.
 
 ### What `simplon/tasks/` is, stated carefully
 
-The obvious phrasing — *"a product may not import a task body"* — is **false**, and it is worth being
+The obvious phrasing (*"a product may not import a command body"*) is **false**, and it is worth being
 exact about, because four of the five products that install the kernel import one today — sixteen
 import sites, measured — and the kernel is what taught them to:
 
@@ -150,7 +150,7 @@ take.
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
 root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
-`handoff`, `homebrewclosure`, `librarycode`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff`, `takeover` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
+`handoff`, `homebrewclosure`, `librarycode`, `migratefirn`, `migratewords`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff`, `takeover` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
 `runreport` makes the one test report of a run (si#1368); the CLI, `testrun`, `unittests` and `cipipeline` call it.
 `cipipeline` decides what a product's derived CI workflow contains (si#858); only `tasks.workflows`, the body of `support github workflows`, calls it.
 `dockercontainer` is the kernel's `backend: docker` (si#880); only `deploy.drivable_backends` names it.
@@ -169,6 +169,8 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `binary` reads a `kind: binary` entry and the platform a file's header names (si#447); `hostnative`, the body of `build:compile` since si#1233, and `testrun`, the body of `test:gate`, call it.
 `librarycode` finds the files `build:library` packs: those git tracks, and of the code the modules a command imports (si#1149);
 only `library` calls it.
+`migratewords` is the pass of `support:migrate` that swaps the words `tasks:`, `commands:` and `task:` in a YAML
+manifest, and `migratefirn` the one for a firn model (si#1422); `migrate` calls both, and `simplon manifest migrate` the second.
 `homebrewclosure` measures a wheel's install closure in the pinned brew image; only `build:homebrew-formula`'s
 body calls it.
 `pythonlock` writes `requirements.lock`, the Python packages a launcher installs, by checksum (si#1403); `launchers` calls it.
@@ -183,8 +185,8 @@ cannot drift.
 
 There is a second half, and it is the one that cost a review its afternoon:
 
-**A promised module may not share a name with a task body.** `simplon.images` sat one character of path
-away from `simplon.tasks.image`, and the two were not even related — the task body builds and pushes
+**A promised module may not share a name with a command body.** `simplon.images` sat one character of path
+away from `simplon.tasks.image`, and the two were not even related: the command body builds and pushes
 with docker and has never imported the other. Where such a pair exists, the *library* half is the half
 that gets renamed, because it is the half a product types.
 
@@ -217,7 +219,7 @@ So the intention is written down once, in `simplon/cli/surface.py`, and `tests/t
 the tree: every module — and the `tasks` package — has to appear in exactly one of the sets, so nothing
 can be added to the kernel without somebody deciding which surface it is on.
 
-That test, and the one forbidding a library module named after a task body, bind the **kernel**, not
+That test, and the one forbidding a library module named after a command body, bind the **kernel**, not
 you. A future kernel author may no longer place a module wherever they like or reuse a body's name;
 no product manifest, command or import is affected either way.
 
@@ -226,15 +228,16 @@ no product manifest, command or import is affected either way.
 Short enough to state, and the half you most need, because everything else is yours:
 
 `adapters.askagain` · `adapters.brew` · `adapters.carriernexus` · `adapters.carrierproxy` · `adapters.diskguard` · `adapters.firnrelease` · `adapters.gh` · `adapters.github` · `adapters.hostinstall` · `adapters.library` · `adapters.modelstart` · `adapters.nexusapi` · `adapters.nexusclient` · `adapters.nodetool` · `adapters.openvsx` · `adapters.oras` · `adapters.pins` · `adapters.pypi` · `adapters.repofile` · `adapters.systempackages` · `adapters.tempclean` · `adapters.treearchive` · `adapters.uvtool` · `adapters.wholelimit` · `cli.bootstrap` · `cli.library` · `cli.placeholder` · `cli.product` ·
-`manifest.catalogue` · `manifest.clitaxonomy` · `manifest.deliverymodel` · `manifest.handoffs` · `manifest.launcherenv` · `manifest.manifestmodel` · `manifest.merge` · `manifest.modelfiles` · `manifest.modelschema` · `manifest.ports` · `manifest.runners` · `manifest.signatures` · `manifest.sources` · `manifest.starter` · `manifest.taskkeys` · `manifest.vsixregistry` · `manifest.yamlkeys` · `manifest.yamllines` ·
+`manifest.catalogue` · `manifest.clitaxonomy` · `manifest.commandkeys` · `manifest.deliverymodel` · `manifest.handoffs` · `manifest.launcherenv` · `manifest.manifestmodel` · `manifest.merge` · `manifest.modelfiles` · `manifest.modelschema` · `manifest.modelwords` · `manifest.ports` · `manifest.runners` · `manifest.signatures` · `manifest.sources` · `manifest.starter` · `manifest.vsixregistry` · `manifest.yamlkeys` · `manifest.yamllines` · `manifest.yamlwords` ·
 `model.automerge` · `model.layouttemplate` · `model.workflowschema` · `kernel.limits` · `kernel.moved` · `kernel.provenance` ·
 `kernel.runhost` · `kernel.secrets` · `kernel.steplog` · `test_impls` · `ui.clipboard`
 
-`model.task` and `model.artifactschema` left this list in 0.33.0 (si#473). Every task class firn
-generates — the kernel's, and a product's own from the same template — imports `simplon.model.task.Task`,
+`model.work` and `model.artifactschema` are on the library list (si#473). Every command class firn
+generates (the kernel's, and a product's own from the same template) imports `simplon.model.work.Command`,
 and every class with ports `simplon.model.artifactschema.Port`, so a product's generated code bakes both
 paths in, and both are library now. `artifactschema` is still generated and rewritten whole: its names
-are promised, its text is not. Promoting `model.task` made it collide with the task body module
+are promised, its text is not. The base class stood in `model.task` until 0.100.0, and
+promoting that name made it collide with the command body module
 `simplon.tasks.tasks` (the bodies of `support tasks generate` and `support tasks catalogue`), so that
 module is `simplon.tasks.taskverbs` since 0.33.0.
 
@@ -257,7 +260,7 @@ a promise it broke.
 promised entry point — what is not promised is importing the module for its other functions.
 
 `product` is the same case: `python -m simplon.cli.product` is what the launcher of a product without a package
-runs, and the module is not for importing. `placeholder` holds the bodies a fresh scaffold's example tasks name
+runs, and the module is not for importing. `placeholder` holds the bodies a fresh scaffold's example commands name
 until the product replaces them.
 
 ## When something moves
@@ -314,7 +317,7 @@ product that still imports a pre-si#399 path migrates once, straight to the new 
 | `simplon.domain.carrierspec` | `simplon.model.carrierspec` |
 | `simplon.domain.catalogue` | `simplon.manifest.catalogue` |
 | `simplon.domain.clitaxonomy` | `simplon.manifest.clitaxonomy` |
-| `simplon.domain.command` | `simplon.model.command` |
+| `simplon.domain.command` | `simplon.model.work` |
 | `simplon.domain.context` | `simplon.manifest.context` |
 | `simplon.domain.deployment` | `simplon.manifest.deployment` |
 | `simplon.domain.environments` | `simplon.manifest.environments` |
@@ -326,11 +329,54 @@ product that still imports a pre-si#399 path migrates once, straight to the new 
 | `simplon.domain.results` | `simplon.manifest.results` |
 | `simplon.domain.runners` | `simplon.manifest.runners` |
 | `simplon.domain.signatures` | `simplon.manifest.signatures` |
-| `simplon.domain.task` | `simplon.model.task` |
+| `simplon.domain.task` | `simplon.model.work` |
 | `simplon.domain.treeform` | `simplon.manifest.treeform` |
 | `simplon.domain.yamlkeys` | `simplon.manifest.yamlkeys` |
 
-**Through 0.33 a removed path was a tombstone; since 0.34.0 it is a plain miss.** The tombstones of si#473
+**The third move: si#1422, two words that changed places.** Since 0.100.0 a *command* is what simplon offers and a
+*task* is what a product has of it. The classes follow, and because `Task` and `Command` both exist before and
+after with the other meaning, they stand in a new module, and the two old ones no longer import:
+
+| Old name | New name |
+|---|---|
+| `simplon.model.task.Task` | `simplon.model.work.Command` |
+| `simplon.model.task.task_class` | `simplon.model.work.command_class` |
+| every other name of `simplon.model.task` | the same name in `simplon.model.work` |
+| `simplon.model.command.Command` | `simplon.model.work.TaskBase` |
+| `simplon.model.command.TaskCommand` | `simplon.model.work.Task` |
+| `simplon.model.command.AggregateCommand` | `simplon.model.work.AggregateTask` |
+| `simplon.model.command.ReleaseCommand` | `simplon.model.work.ReleaseTask` |
+| every other name of `simplon.model.command` | the same name in `simplon.model.work` |
+| the same names imported from `simplon.manifest.load`, which only borrowed them | from `simplon.model.work`, by the new name |
+| `simplon.tasks.docs_site.DocsSite` | `simplon.tasks.build_site.BuildSite` |
+| `simplon.tasks.docs_reference.DocsReference` | `simplon.tasks.build_cli_reference.BuildCliReference` |
+| `simplon.tasks.docs_acceptance.DocsAcceptance` | `simplon.tasks.build_acceptance_page.BuildAcceptancePage` |
+| `simplon.tasks.docs_render.DocsRender` | `simplon.tasks.build_documents.BuildDocuments` |
+| `simplon.tasks.docs_workflows_census.DocsWorkflowsCensus` | `simplon.tasks.support_workflows_census.SupportWorkflowsCensus` |
+| `simplon.kernel.plan.CommandDecl` | `simplon.kernel.plan.TaskDecl` |
+| `Manifest.commands` | `Manifest.tasks` |
+| `TaskCommand.task`, `TaskCommand.task_class()` | `Task.command`, `Task.command_class()` |
+
+An import of an old module, of `CommandDecl` or of a class from the loader fails and says the new name; `simplon.kernel.moved.GONE` holds the
+notices, and `GONE_DUE_AFTER` there says how long they stand. The attributes in the last two rows are simply
+missing, so a read of one is an `AttributeError`.
+
+### The names that are just missing (si#1422)
+
+These changed with the words too and leave no notice. No product is known to use one:
+
+| Old name | New name |
+|---|---|
+| `TaskCommand`, `AggregateCommand`, `Command` from `simplon.cli`, `simplon.tasks.taskgen` or `simplon.tasks.workflowgen` | `Task`, `AggregateTask`, `TaskBase` from `simplon.model.work` |
+| `simplon.manifest.load.release_commands` | `release_tasks` |
+| `TaxonomyNode.commands` | `TaxonomyNode.tasks` |
+| `simplon.manifest.environments.bound_command(task=...)` | `bound_command(command=...)` |
+| in `simplon.manifest.treeform`: `TASK_KEYS`, `check_task`, `old_form_tasks` | `COMMAND_KEYS`, `check_command`, `old_form_commands` |
+| in `simplon.manifest.treeform`: `COMMAND_ONLY_KEYS`, `paths_with_commands`, `check_no_shadowed_task_declaration` | `TASK_ONLY_KEYS`, `paths_with_tasks`, `check_no_shadowed_command_declaration` |
+| the parameters `product_tasks` and `catalogue_tasks` in `simplon.manifest.treeform` | `product_commands`, `catalogue_commands` |
+| in `simplon.tasks.workflowgen`: `INSTALL_TASK`, `REPORT_TASK`, `SOURCES_TASK` | `INSTALL_COMMAND`, `REPORT_COMMAND`, `SOURCES_COMMAND` |
+
+**The notices of the second period stood through 0.33; since 0.34.0 those paths are a plain miss.** The tombstones of si#473
 named the new home in the error for the one release that removed the paths, and they went in 0.34.0 on
 their deadline (si#485), as the aliases had in 0.33.0. An old path is now a `ModuleNotFoundError` like any
 unknown name, and the tables above are the whole migration: find the old path in the left column and

@@ -2,7 +2,7 @@
 
 A product whose system suite needs a stack (agile-cockpit's GitLab test lab, `deploy/testlab/compose.yaml`)
 used to start it in a hand-written workflow: `docker compose up -d`, the suite, a diagnosis step on failure,
-`docker compose down -v` always. This task is the two ends of that, so the stack is a member of a gate
+`docker compose down -v` always. This command is the two ends of that, so the stack is a member of a gate
 aggregate like any other Deploy member (si#861 decision 6): `up` runs in order and every later member waits
 for it, `down` carries `after_all: true` on its command and runs last, `if: always()`. No product code: the
 compose file is the product's data, bound with `with: { file: }`.
@@ -36,7 +36,7 @@ from simplon.manifest.context import TaskRefused
 
 ACTIONS = ("up", "down")
 
-#: The default limit on `up --wait`, in seconds; the other kernel tasks that wait on docker default to 900.
+#: The default limit on `up --wait`, in seconds; the other kernel commands that wait on docker default to 900.
 WAIT_TIMEOUT_S = 900
 
 #: How long `down -v` may take beyond compose's own stop timeout, and the probes and readings may take.

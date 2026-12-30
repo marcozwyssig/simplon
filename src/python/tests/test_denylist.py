@@ -622,11 +622,12 @@ def test_a_ceiling_is_a_whole_number_of_zero_or_more(tmp_path, monkeypatch, ceil
 # --- placed by a product ---------------------------------------------------------------------------------
 
 _PLACED = f"""
+words: 2
 ci:
   test:
-    commands:
+    tasks:
       denylist:
-        task: "test:denylist"
+        command: "test:denylist"
         with:
           needles: [{PIECES!r}]
           ceiling: 1
@@ -700,10 +701,11 @@ def test_a_command_that_pins_only_the_needles_runs_with_no_exclusion(tmp_path, m
     # arrange
     _repo(tmp_path, monkeypatch, {"src/b.py": "clean\n"})
     text = f"""
+words: 2
 ci:
   test:
-    commands:
-      denylist: {{ task: "test:denylist", with: {{ needles: [{PIECES!r}] }} }}
+    tasks:
+      denylist: {{ command: "test:denylist", with: {{ needles: [{PIECES!r}] }} }}
 """
     app = typer.Typer(add_completion=False, no_args_is_help=True)
     cli.assemble(app, manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml"), product="demo")

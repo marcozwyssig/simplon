@@ -432,8 +432,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_with_runner_env", "is a mapping of name -> value"): DIAGNOSIS,
     # si#488: a `params:` value is a scalar or `{ env: NAME }`. A list or another mapping used to reach the
     # command as its Python text, so neither refusal costs a working product anything
-    ("command", "param_value", "is not an environment variable name"): DIAGNOSIS,
-    ("command", "param_value", "must be a scalar or"): DIAGNOSIS,
+    ("work", "param_value", "is not an environment variable name"): DIAGNOSIS,
+    ("work", "param_value", "must be a scalar or"): DIAGNOSIS,
     # THE TWO THAT COST SOMETHING, and both cost the same thing: a manifest that said a fact twice.
     # Either would have produced a WORKING file - one of the two values wins and the workflow runs -
     # which is exactly the test CLAUDE.md sets, so they are expression rules and they owe the three
@@ -448,7 +448,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # "0"` beside the kind. It cannot. What it does instead is in the refusal - name the labels with
     # `runs-on:` and set the environment itself, which is exactly what it did before this table existed
     # and costs it nothing it had - or ask for a kind that describes its machine, which is the answer
-    # the catalogue already gives to the same question about commands: add it once, for everybody.
+    # the catalogue already gives to the same question about tasks: add it once, for everybody.
     # The one manifest that DID set that variable is this kernel's own, and it now gets it from the
     # kind instead - the generated `ci.yml` is byte-identical across that change but for the line
     # the kind added explaining itself. No claim is made about the other five manifests: they are
@@ -1024,7 +1024,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_sites_of", "is no text"): DIAGNOSIS,
     ("environments", "parse_data", "'cd: default': {several}"): DIAGNOSIS,
     # --- manifest.py -----------------------------------------------------------------------------
-    ("task", "_split_impl", "impl must be 'module:function'"): DIAGNOSIS,
+    ("work", "_split_impl", "impl must be 'module:function'"): DIAGNOSIS,
     ("load", "_short_first_needs_a_short_flag_to_order", "needs a `short:` flag to put first"): DIAGNOSIS,
     ("load", "_a_positional_takes_no_short_flag", "is positional and takes no `short:`"): DIAGNOSIS,
     # Click accepts more in the short slot than this does, and a manifest that used it would render a
@@ -1100,7 +1100,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_timeout", ":` is a positive whole number of minutes"): DIAGNOSIS,
     ("load", "_ci_emulates", "is a non-empty list of platforms as buildx spells them"): DIAGNOSIS,
     # si#863: `ci: params:` that is no mapping, or an empty one, hands a derived step nothing it could name. Its
-    # values are read by `command.param_value`, counted above with a declared step's `params:`.
+    # values are read by `work.param_value`, counted above with a declared step's `params:`.
     ("load", "_ci_params", "`ci: params:` is a non-empty mapping of parameter names to values"): DIAGNOSIS,
     # si#992: `ci: prepare:` that is no list of words, or an empty one, names no command to run; a word the merged
     # tree does not hold would render a preparation step that fails on every run, and every leaf after it skipped.
@@ -1188,6 +1188,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # does not implement, so a glob with one would silently never match what it says.
     ("load", "_ci_gate", "subset of GitHub's filter syntax: `*` within one directory"): DIAGNOSIS,
     ("load", "_issuer", "'token' is github, app or absent, got"): DIAGNOSIS,
+    # si#1451: what the run's token reads for a command. A write is an EXPRESSION rule: GitHub would grant it, and a job
+    # that may write is the kernel's to derive, from a command of its own. The others name something no token has.
+    ("load", "_token_reads", "names a write"): EXPRESSION,
+    ("load", "_token_reads", "a list of names"): DIAGNOSIS,
+    ("load", "_token_reads", "which is no scope a token can read"): DIAGNOSIS,
+    ("load", "_token_reads", "says `token_reads:`, and an aggregate holds no token"): DIAGNOSIS,
+    ("load", "_token_reads", "so nothing would read with them"): DIAGNOSIS,
     ("load", "_reject_removed_composites", "which has been removed"): DIAGNOSIS,
     ("load", "_coerce_groups", "'groups' must be a mapping of group name"): DIAGNOSIS,
     ("load", "_coerce_groups", "must be a mapping of command name -> spec"): DIAGNOSIS,
@@ -1211,13 +1218,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_validate_taxonomy", "missing impl"): DIAGNOSIS,
     # An undocumented command is a working command. The kernel requires the sentence anyway.
     ("load", "_validate_taxonomy", "missing help"): EXPRESSION,
-    ("load", "_validate_taxonomy", "is not a command in the manifest"): DIAGNOSIS,
+    ("load", "_validate_taxonomy", "is not a task in the manifest"): DIAGNOSIS,
     # si#580: a bare name several groups own has no one reading - the kernel would have to guess which
     # command runs - so it stays diagnosis, and its message now names the qualified spellings out.
     ("load", "_validate_taxonomy", "is ambiguous (owned by groups"): DIAGNOSIS,
     # si#580: a qualified entry (`build toolchain`) whose group or member does not exist - a typo, which
     # names nothing that could run; the message lists what the group does hold.
-    ("load", "_validate_taxonomy", "names no command - "): DIAGNOSIS,
+    ("load", "_validate_taxonomy", "names no task - "): DIAGNOSIS,
     ("load", "walk", "dependency cycle: "): DIAGNOSIS,
     # netctl#1319. The manifest loads and runs; what is wrong is the abort scope, which is invisible.
     ("load", "_validate_taxonomy", "disagree on stop_on_f"): EXPRESSION,
@@ -1232,7 +1239,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # only the person who wrote both copies can say which was meant. What it costs when the copies are
     # identical is one `manifest migrate` run (cleon, measured), not a line of what the product says.
     ("load", "load", "writes a key twice"): DIAGNOSIS,
-    ("load", "load", "`tasks:` is not a mapping"): DIAGNOSIS,
+    ("load", "load", "`{yamlwords.BODIES}:` is not a mapping"): DIAGNOSIS,
     ("load", "load", "generate names group(s)"): DIAGNOSIS,
     ("load", "load", "names a nested group the `taxonomy:` block"): DIAGNOSIS,
     ("load", "_enforce_the_catalogue_owns_the_groups", "may not declare `taxonomy:`"): EXPRESSION,
@@ -1253,10 +1260,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # shipping: over the nine reachable manifests, 0 of the 196 pins whose body imports here were refused.
     # si#1347 added the list to the same raise: a text pinned where the body takes a list was read letter by letter.
     ("signatures", "check_pinned_types", "pins"): DIAGNOSIS,
-    ("task", "resolve_ref", "cannot import module"): DIAGNOSIS,
-    ("task", "resolve_ref", "has no attribute"): DIAGNOSIS,
-    # si#400 4c: a reference that resolves to neither a Task class nor a callable has no body to run
-    ("task", "task_class", "neither a Task class nor a callable"): DIAGNOSIS,
+    ("work", "resolve_ref", "cannot import module"): DIAGNOSIS,
+    ("work", "resolve_ref", "has no attribute"): DIAGNOSIS,
+    # si#400 4c: a reference that resolves to neither a Command class nor a callable has no body to run
+    ("work", "command_class", "neither a Command class nor a callable"): DIAGNOSIS,
 
     # --- treeform.py -----------------------------------------------------------------------------
     ("treeform", "_check_node_keys", "declares unknown key"): DIAGNOSIS,
@@ -1265,18 +1272,18 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("treeform", "merge", "names a group the platform's tree does not declare"): EXPRESSION,
     ("treeform", "merge", "shape_is_the_platforms"): EXPRESSION,
     ("treeform", "merge", "declares no commands"): DIAGNOSIS,
-    ("treeform", "_merge_commands", "is declared as one kind of command and refined as another"): EXPRESSION,
-    ("treeform", "_merge_commands", "redeclares `task:`"): EXPRESSION,
-    ("treeform", "_check_command_is_mapping", "is not a mapping"): DIAGNOSIS,
-    ("treeform", "check_task", "is not a mapping"): DIAGNOSIS,
-    ("treeform", "check_task", "declares no `impl:`"): DIAGNOSIS,
-    ("treeform", "check_task", "which belongs on a command rather than on the task"): DIAGNOSIS,
-    ("treeform", "check_task", "declares unknown key"): DIAGNOSIS,
+    ("treeform", "_merge_tasks", "is declared as one kind of task and refined as another"): EXPRESSION,
+    ("treeform", "_merge_tasks", "redeclares `{yamlwords.RUNS}:`"): EXPRESSION,
+    ("treeform", "_check_task_is_mapping", "is not a mapping"): DIAGNOSIS,
+    ("treeform", "check_command", "is not a mapping"): DIAGNOSIS,
+    ("treeform", "check_command", "declares no `impl:`"): DIAGNOSIS,
+    ("treeform", "check_command", "which belongs on a task rather than on the command"): DIAGNOSIS,
+    ("treeform", "check_command", "declares unknown key"): DIAGNOSIS,
     # si#33: the flat form wrote a body straight onto a command, and it loaded.
     ("treeform", "_resolve_one", "declares `impl:`"): EXPRESSION,
-    ("treeform", "_resolve_one", "declares neither `task:` nor `depends_on:`"): DIAGNOSIS,
+    ("treeform", "_resolve_one", "declares neither `{yamlwords.RUNS}:` nor `depends_on:`"): DIAGNOSIS,
     ("treeform", "_resolve_one", "declares `with:` as"): DIAGNOSIS,
-    ("treeform", "_resolve_one", "names no task"): DIAGNOSIS,
+    ("treeform", "_resolve_one", "names no command"): DIAGNOSIS,
     ("treeform", "_resolve_one", "with `with:` and also declares `params:`"): DIAGNOSIS,
     # si#344 C.2 rule 7: a port binding and `with:` on the parameter it binds say one fact twice. When the two
     # agree the manifest would have worked, so it is an expression rule (spec C.7); it binds the kernel too.
@@ -1294,9 +1301,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # without a `path:` says nothing the body could write to.
     ("treeform", "_resolve_one", "The page goes to the `path:`"): EXPRESSION,
     ("treeform", "_resolve_one", "which names no `path:`"): DIAGNOSIS,
-    # si#344 C.2 final review: an aggregate runs no task, so a binding on it binds nothing (it crashed the loader
+    # si#344 C.2 final review: an aggregate runs no command, so a binding on it binds nothing (it crashed the loader
     # before); and a bound parameter's `params:` renders nowhere, the `with:` refusal above for a binding.
-    ("treeform", "_resolve_one", "an aggregate runs no task"): DIAGNOSIS,
+    ("treeform", "_resolve_one", "an aggregate runs no command"): DIAGNOSIS,
     ("treeform", "_resolve_one", "an aggregate's one output is"): DIAGNOSIS,
     ("treeform", "_resolve_one", "which hands the artifact's name to"): DIAGNOSIS,
     # si#420: two ports handing one `param:` two different artifacts - the body receives one name, and the other
@@ -1310,10 +1317,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("ports", "_check_advisory_consumed", "is `advisory`: a derived job does not depend on its verdict"): EXPRESSION,
     # Review of si#1248: the same rule, reached through the job: every later leaf waits for a deploy, so an advisory
     # deploy is a deciding leaf depending on an advisory one. EXPRESSION, as the rule it belongs to.
-    ("load", "_command", "is a deploy, and every later leaf of its job waits for it"): EXPRESSION,
+    ("load", "_task", "is a deploy, and every later leaf of its job waits for it"): EXPRESSION,
     # si#1248 point 5 (Marco, 2026-12-18): EXPRESSION, the same family - a tolerated publish would have rendered and
     # run, and a release whose publish failed would end green; a release whose publish is tolerated is no release.
-    ("load", "_command", "publishes, and `advisory` would tolerate its red"): EXPRESSION,
+    ("load", "_task", "publishes, and `advisory` would tolerate its red"): EXPRESSION,
     ("ports", "bindings", "binds a port to an artifact"): DIAGNOSIS,
     ("ports", "bindings", "has no"): DIAGNOSIS,
     ("ports", "_artifacts", "hands ONE artifact's name"): DIAGNOSIS,
@@ -1333,7 +1340,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("ports", "check", "no kind the catalogue declares"): DIAGNOSIS,
     ("ports", "check", "declare it there with its"): DIAGNOSIS,
     ("ports", "check", "and the kinds that refine it"): DIAGNOSIS,
-    ("ports", "check", "and no command produces it"): DIAGNOSIS,
+    ("ports", "check", "and no task produces it"): DIAGNOSIS,
     # si#1137: a `release:notes` command producing into the file `releases: page:` names. The task overwrites
     # its artifact, so the page's hand-written sections are replaced by one release's notes, every earlier
     # release loses its section, and `test:release-notes` refuses the page: no working product. Narrowed to
@@ -1358,7 +1365,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#344 C.3. A test result with no `path:` has nowhere to be written: diagnosis. One produced outside
     # `ci: test:` would have worked - it is an expression rule, and it rules on the merged tree.
     ("ports", "_check_results", "a test result is what the test writes"): DIAGNOSIS,
-    ("ports", "_check_results", "so only a command under `ci: test:` produces one"): EXPRESSION,
+    ("ports", "_check_results", "so only a task under `ci: test:` produces one"): EXPRESSION,
     ("ports", "_check_release", "and no test produces a result about it"): EXPRESSION,
     ("ports", "_check_release", "so no release goes past a test that ran"): EXPRESSION,
     # si#938 (Marco, 2026-12-07): rule 6 extended to a release command that binds nothing at all, when its
@@ -1369,12 +1376,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # that refuse do so for other reasons and name none of these tasks. It refuses none.
     ("ports", "_check_release", "and binds no test result to its"): EXPRESSION,
     # si#344 C.3 rule 8: a release is one aggregate naming one bundle, and its tag follows every publish.
-    ("load", "_command", "only an aggregate under `ci: release:` does"): EXPRESSION,
-    ("load", "_command", "a release aggregate names exactly"): EXPRESSION,
+    ("load", "_task", "only an aggregate under `ci: release:` does"): EXPRESSION,
+    ("load", "_task", "a release aggregate names exactly"): EXPRESSION,
     # si#492, decided by Marco 2026-11-11. DIAGNOSIS: an aggregate runs no `toolchain:run` line, so an `env:`
     # on it would pass its names to nothing - green at load, unset at the member that needed them. The way
     # out is the member's own `env:`, which the refused manifest could have said and did not.
-    ("load", "_command", "declares `env:`, and an aggregate runs no"): DIAGNOSIS,
+    ("load", "_task", "declares `env:`, and an aggregate runs no"): DIAGNOSIS,
     ("ports", "_check_bundles", "declare it with `kind: release`"): DIAGNOSIS,
     ("ports", "_check_bundles", "the bundle is a `kind: release`"): DIAGNOSIS,
     ("ports", "_check_bundles", "a tag cut before"): DIAGNOSIS,
@@ -1405,7 +1412,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # something that worked: EXPRESSION. Measured before it shipped: of the eight reachable product manifests
     # plus smcctl's, only simplon's declares `workflows: release:`, and simplon adopts the check in the same
     # change; firn meets it at firn#1040, whose migration writes the member anyway. si#862 widened it to every
-    # ReleaseCommand (that key is retired, and each derives release.yml); re-measured 2026-11-25 over the reachable
+    # ReleaseTask (that key is retired, and each derives release.yml); re-measured 2026-11-25 over the reachable
     # manifests: simplon's and firn's declare one, both start with the check, the rest declare none.
     ("ports", "_check_release_first", "a dispatch release is checked before anything is cut"): EXPRESSION,
     # `manifest.results` (si#344 C.3) raises too, at RUN time around a body; it is in READS_INLINE, so the walk
@@ -1413,19 +1420,32 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1181: a leaf that plans (si#1126) binding `produces: release` its task has no port for. It was refused
     # already, by `ports.bindings` ("task 'release:tag' has no output port 'release'"), which named no way out; this
     # refuses it first and names the two-word form. No manifest that loaded before is refused: DIAGNOSIS.
-    ("treeform", "_refuse_a_folded_release", "only a command without `task:` names the release bundle"): DIAGNOSIS,
+    ("treeform", "_refuse_a_folded_release", "only a task without `{yamlwords.RUNS}:` names the release bundle"): DIAGNOSIS,
     ("treeform", "check_no_old_form", "is written in the flat command form"): EXPRESSION,
     # si#344, the cut. DIAGNOSIS, all of them: `_ManifestModel` ignores an unknown top-level key, so each of
     # these would otherwise load as a product with no commands, a deploy with no matrix or a site that is
     # not built - or, since cut 2, a product whose images no task can find - green at load and wrong at the
     # first command. The form they name does not load at all
     # any more, so nothing expressible is forbidden: the refusal is what replaces the silence.
+    # si#1422. The missing key is an EXPRESSION rule: a manifest in the old words could still be told by the places they
+    # stand at and be read as it always was, and it is refused because two vocabularies for one thing would stay for
+    # ever (decided by the maintainer; the way out is one command, named in the message). The rest are diagnoses: a
+    # version this kernel does not know, an old word beside the key, which would load and have no effect, and a coordinate
+    # that got another name.
+    ("treeform", "check_words", "does not say `{key}: {version}`"): EXPRESSION,
+    ("treeform", "check_words", "it needs another version of simplon"): DIAGNOSIS,
+    ("treeform", "check_words", "which is no whole number"): DIAGNOSIS,
+    ("treeform", "check_words", "at the top level, where nothing reads it"): DIAGNOSIS,
+    ("treeform", "check_words", "in these words a group holds"): DIAGNOSIS,
+    ("treeform", "check_words", "`{yamlwords.OLD_RUNS}:` on "): DIAGNOSIS,
+    # si#1422: no kernel body has the old name, so it would be refused as unknown anyway; this one says the new one
+    ("treeform", "check_words", "and that command is called `"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "A manifest maps its top-level keys"): DIAGNOSIS,
     # si#388. An empty document used to load as `{}` - a product with no name and only the catalogue's
     # commands, rc 0 for a file that says nothing.
     ("treeform", "check_no_pre_si344_form", "is empty: it declares no `product:`"): DIAGNOSIS,
     # si#388. A misspelt area (`ic:` for `ci:`) loaded as a product data section and lost its commands
-    # without a word; only an area carries `commands:` or `environments:`, and no data section of the eight
+    # without a word; only an area carries `tasks:` or `environments:`, and no data section of the eight
     # reachable manifests carries either (measured 2026-10-13), so it refuses nothing a product meant.
     ("treeform", "check_no_misspelt_area", "which is not an area, yet it carries"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "declares `groups:`, which si#344 replaced"): DIAGNOSIS,
@@ -1440,13 +1460,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("treeform", "check_no_pre_si344_form", "declares no `kind:`; since si#344"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "`deploy: source:` names `images:`"): DIAGNOSIS,
     # si#81, and it is DIAGNOSIS by the sorting question rather than by preference. What is refused is a
-    # `tasks:` declaration that is accepted and INERT: a command of the same name already runs a
+    # `commands:` declaration that is accepted and INERT: a command of the same name already runs a
     # different body, so the one written here is dead in the tree and nothing said so. That is the same
     # call this census already makes for `hidden` on a group-default namesake and for a `nexus:` block
     # declaring no repositories. It is deliberately NARROWER than `check_every_task_is_used`, which si#53
     # struck: a declared task whose name no command has taken is an offer and still loads.
-    ("treeform", "check_no_shadowed_task_declaration",
-     "is declared under `tasks:` and instantiated by no command"): DIAGNOSIS,
+    ("treeform", "check_no_shadowed_command_declaration",
+     "is declared under `{yamlwords.BODIES}:` and instantiated by no task"): DIAGNOSIS,
     ("treeform", "check_coordinate_placement", "is one of the platform's own group names"): EXPRESSION,
     # si#1194 (Marco 2026-12-15): the same rule, widened by one namespace. `runner:` names no top-level group, so
     # until then it was a family, `runner:disk-preflight` under `test` loaded, and a derived job finding the
@@ -1454,13 +1474,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # is a placement that may no longer be said. Measured over the ten reachable manifests before it was
     # written: zero violations (only simplon, firn and cleon-firn place a `runner:` task, all under
     # `support runner` once they take the move). Reach MERGED: it is handed the merged tree with the rest.
-    ("treeform", "check_coordinate_placement", "task belongs under `"): EXPRESSION,
+    ("treeform", "check_coordinate_placement", "command belongs under `"): EXPRESSION,
     # si#344, the transparent level. All three are DIAGNOSIS: none forbids a shape that would have
     # produced a working product. Two names reaching one command-line path would be two groups the CLI
     # cannot tell apart; a command on a transparent node would have no path at all and, unrefused, would
     # load green and run nowhere; an area section that is not a mapping is an indentation slip.
     ("treeform", "_refuse_a_second_path", "is reached through two transparent nodes"): DIAGNOSIS,
-    ("treeform", "elide_transparent", "is transparent and declares `commands:`"): DIAGNOSIS,
+    ("treeform", "elide_transparent", "is transparent and declares `{yamlwords.MEMBERS}:`"): DIAGNOSIS,
     ("treeform", "tree_from_areas", "is not a mapping"): DIAGNOSIS,
     # si#344. A product may not make a node transparent: the CLI would lose a path segment the platform
     # did not decide to drop. The refused manifest assembles a working CLI, a different one.
@@ -1469,7 +1489,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # and run - gated - so this forbids something expressible.
     ("treeform", "refuse_area_shape", "Nothing under `ci:` takes an environment"): EXPRESSION,
     ("treeform", "tree_from_areas", "is neither a phase group nor a data key"): DIAGNOSIS,
-    # si#344. `commands:` written on the area itself: the area is skipped on the command line, so the
+    # si#344. `tasks:` written on the area itself: the area is skipped on the command line, so the
     # commands would have no path. Unrefused it reads as a phase group called "commands".
     ("treeform", "tree_from_areas", "stands directly under the area"): DIAGNOSIS,
 
@@ -1710,7 +1730,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("artifactsection", "entry", "is not a mapping - an artifact declares"): DIAGNOSIS,
     ("artifactsection", "entry", "names no kind this kernel knows"): DIAGNOSIS,
     ("artifactsection", "entry", "declares no `kind:`; the kinds are"): DIAGNOSIS,
-    ("artifactsection", "entry", "and this task reads a"): DIAGNOSIS,
+    ("artifactsection", "entry", "and this command reads a"): DIAGNOSIS,
     # What a reader NEEDS, from the model (`NEEDS`): a missing one is a command that cannot run as declared.
     # One site for all ten readers; it replaces `image._str`'s "is required" and the hand-written presence
     # loops of the four package readers (those were inline, outside the census, and are gone).
@@ -1794,7 +1814,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # `permissions:` would be read by nothing, so the refused manifest had no working meaning for it.
     ("workflowgen", "_workflow", "so it cannot also declare"): DIAGNOSIS,
     # si#862 retired `release:`, `emulates:` and `timeout_minutes:` under `workflows:`, and a workflow-level machine
-    # beside the release: the release is derived from the ReleaseCommand, whose `ci:` holds the three. Nothing reads
+    # beside the release: the release is derived from the ReleaseTask, whose `ci:` holds the three. Nothing reads
     # the keys any more, so each would be ignored silently and the release would run elsewhere, without an emulator
     # or under another limit than the one written. One refusal names every retired key the entry writes.
     ("workflowgen", "_refuse_retired_keys", "si#862 retired these keys"): DIAGNOSIS,
@@ -1984,7 +2004,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1370: a prepared aggregate runs as one step, so two leaves that set one name differently cannot both be right.
     ("cipipeline", "prepare_env", "it runs as one step, which holds one"): DIAGNOSIS,
     # si#862: what `workflows: release:` may not say beside the derived release, moved here from si#490's
-    # `workflowgen._release_key` because only the manifest knows whether a ReleaseCommand derives one. Two cost a
+    # `workflowgen._release_key` because only the manifest knows whether a ReleaseTask derives one. Two cost a
     # statement a product could have made and that would have run - a second trigger, its own concurrency - and
     # are expression rules (decision 1 of 2026-10-17, and the concurrency ruled with it). The rest name a
     # declaration with no working reading: a rollout and a release deriving two triggers into one file, a job name
@@ -2037,7 +2057,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # EXPRESSION. Measured before it shipped over the reachable manifests: none declares two (simplon and firn one
     # each, the rest none). Reopens when a product needs two dispatch releases.
     ("releasepipeline", "_the_release", "more than one release aggregate"): EXPRESSION,
-    # si#862: with `workflows: release: { exception: }` and no jobs (si#864) no release.yml is derived, so a ReleaseCommand's `ci:` key
+    # si#862: with `workflows: release: { exception: }` and no jobs (si#864) no release.yml is derived, so a ReleaseTask's `ci:` key
     # would shape nothing - `cipipeline._refuse_variants_nobody_derives`'s diagnosis, for the release.
     ("releasepipeline", "refuse_ci_where_declined", "so the kernel derives no release.yml"): DIAGNOSIS,
     # si#1064: a publishing command's `ci: { timeout_minutes: }` is the time limit of its promotion job; where none
@@ -2067,10 +2087,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # release consumes nothing it produces, it is attended, or no release.yml is derived - would run nowhere while
     # the manifest says it runs on the tag; the key would shape nothing, as `refuse_promotion_limits_nobody_reads`'s.
     ("releasepipeline", "refuse_tag_leaves_nothing_runs", "and nothing on the tag runs it"): DIAGNOSIS,
-    # si#1098 review: where no release.yml is derived (no ReleaseCommand, one declined by `exception:`) `cadence: tag` shapes
+    # si#1098 review: where no release.yml is derived (no ReleaseTask, one declined by `exception:`) `cadence: tag` shapes
     # nothing the kernel derives - `refuse_promotion_limits_nobody_reads`' reading of a key there.
     ("releasepipeline", "refuse_tag_leaves_nothing_runs", "so the key shapes nothing the kernel"): DIAGNOSIS,
-    # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
+    # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseTask its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,
     # si#1180 (Marco, 2026-12-14): the kernel derives no publish.yml any more, and si#994's `ci: { publish: }` on an
@@ -2132,7 +2152,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#900 review: a firn command's `with: cwd:` that is neither a string nor null (null is the mount itself,
     # as `toolchain._cwd` reads it) names no folder for the workspace (nor for `toolchain:run`); decided on the
     # manifest alone, so it is checked where the pin is read, not past a tool.
-    ("firnrelease", "firn_commands", "which is not a folder name"): DIAGNOSIS,
+    ("firnrelease", "firn_tasks", "which is not a folder name"): DIAGNOSIS,
 
     # --- si#1010: where a task module is generated (`taskgen.render`, Marco 2026-12-09) ---------------------
     # Every one is a diagnosis: the module it refuses would not parse, would not import, would dispatch the
@@ -2155,7 +2175,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("taskgen", "receivers", "no leaf it plans takes it unpinned"): DIAGNOSIS,
     ("taskgen", "receivers", "a flag has none to hand"): DIAGNOSIS,
     ("taskgen", "receivers", "declares in a Typer default"): DIAGNOSIS,
-    ("taskgen", "planning_receivers", "which its own task does not take on its command line"): DIAGNOSIS,
+    ("taskgen", "planning_receivers", "which its own command does not take on its command line"): DIAGNOSIS,
     # si#1060: a subgroup command's hidden root shortcut carries its subgroup (`git-commit`), and one spelt like
     # a top-level group would put two registrations on one root word; Click keeps one and drops the other
     # without a word (measured: the group wins, so the shortcut runs the group's help instead of the command).
@@ -2549,7 +2569,7 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#1058: MERGED - `_ci_skip` is handed every placed command's spec, the catalogue's too, which is why the rule
     # sits there and not in `_ci_gate` (handed only the product's aggregates).
     ("load", "_ci_skip", "with no `label:`: only opening and"): REACH_MERGED,
-    # si#858: MERGED - the kernel's own catalogue places its commands through the same `_command`.
+    # si#858: MERGED - the kernel's own catalogue places its commands through the same `_task`.
     ("load", "_ci_skip", "`ci: skip:` says why"): REACH_MERGED,
     ("load", "_ci_skip", "An opt-out without a reason is one nobody can read back"): REACH_MERGED,
     ("load", "_ci_skip", "without `skip:`. A leaf that runs on the tag alone"): REACH_MERGED,
@@ -2561,18 +2581,19 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#861: MERGED by the same path - `_ci_skip` is handed every placed command's spec, the catalogue's too.
     ("load", "_ci_skip", "`ci: gate:` sits on an aggregate"): REACH_MERGED,
     # si#344 C.3: `_check_results` is handed the merged Manifest, so it rules on the catalogue's placements too.
-    ("ports", "_check_results", "so only a command under `ci: test:` produces one"): REACH_MERGED,
+    ("ports", "_check_results", "so only a task under `ci: test:` produces one"): REACH_MERGED,
     ("ports", "_check_release", "and no test produces a result about it"): REACH_MERGED,
     ("ports", "_check_release", "so no release goes past a test that ran"): REACH_MERGED,
     ("ports", "_check_release", "and binds no test result to its"): REACH_MERGED,
-    ("load", "_command", "only an aggregate under `ci: release:` does"): REACH_MERGED,
-    ("load", "_command", "a release aggregate names exactly"): REACH_MERGED,
+    ("load", "_task", "only an aggregate under `ci: release:` does"): REACH_MERGED,
+    ("load", "_task", "a release aggregate names exactly"): REACH_MERGED,
     # si#1248: MERGED - `_check_advisory_consumed` and `_validate_taxonomy` are handed the merged tree, the catalogue's
     # placements included.
     ("ports", "_check_advisory_consumed", "is `advisory`: a derived job does not depend on its verdict"): REACH_MERGED,
     ("load", "_validate_taxonomy", "advisory and before_all together"): REACH_MERGED,
-    ("load", "_command", "is a deploy, and every later leaf of its job waits for it"): REACH_MERGED,
-    ("load", "_command", "publishes, and `advisory` would tolerate its red"): REACH_MERGED,
+    ("load", "_task", "is a deploy, and every later leaf of its job waits for it"): REACH_MERGED,
+    ("load", "_task", "publishes, and `advisory` would tolerate its red"): REACH_MERGED,
+    ("load", "_token_reads", "names a write"): REACH_MERGED,
     ("ports", "_check_bundles", "leaves `stop_on_failure` false"): REACH_MERGED,
     ("ports", "_check_bundles", "the aggregate makes its bundle"): REACH_MERGED,
     ("ports", "_check_release_first", "a dispatch release is checked before anything is cut"): REACH_MERGED,
@@ -2599,14 +2620,14 @@ REACH: dict[tuple[str, str, str], str] = {
     ("vsixregistry", "registry_of", "names the server twice"): REACH_MERGED,
     ("vsixregistry", "registry_of", "names a server and no"): REACH_MERGED,
     # si#490, moved by si#862. MERGED as a claim about the parser: every manifest's `workflows: release:` goes
-    # through these two rules beside its ReleaseCommand, this kernel's own manifest included (its `ci release all`
-    # derives its release.yml). The catalogue declares no ReleaseCommand, so it is not a placement.
+    # through these two rules beside its ReleaseTask, this kernel's own manifest included (its `ci release all`
+    # derives its release.yml). The catalogue declares no ReleaseTask, so it is not a placement.
     ("releasepipeline", "refuse_a_second_shape", "and the trigger is derived from the release aggregate"):
         REACH_MERGED,
     ("releasepipeline", "refuse_a_second_shape", "is derived from the release aggregate '{words}' - {queued}"):
         REACH_MERGED,
     # si#862. MERGED as a claim about the parser: `_the_release` is handed the loaded manifest, the catalogue's
-    # placements with the product's, so a ReleaseCommand the catalogue declared would be counted with the
+    # placements with the product's, so a ReleaseTask the catalogue declared would be counted with the
     # product's. The catalogue declares none, so it is not a placement.
     ("releasepipeline", "_the_release", "more than one release aggregate"): REACH_MERGED,
     # si#1286, the same claim: the cells are looked for in the loaded manifest, the catalogue's placements with it.
@@ -2655,16 +2676,18 @@ REACH: dict[tuple[str, str, str], str] = {
     ("clitaxonomy", "merge_trees", "declared in BOTH the catalogue and the product manifest"): REACH_SEAM,
     ("treeform", "merge", "names a group the platform's tree does not declare"): REACH_SEAM,
     ("treeform", "merge", "shape_is_the_platforms"): REACH_SEAM,
-    ("treeform", "_merge_commands", "is declared as one kind of command and refined as another"): REACH_MERGED,
-    ("treeform", "_merge_commands", "redeclares `task:`"): REACH_MERGED,
+    ("treeform", "_merge_tasks", "is declared as one kind of task and refined as another"): REACH_MERGED,
+    ("treeform", "_merge_tasks", "redeclares `{yamlwords.RUNS}:`"): REACH_MERGED,
     ("treeform", "_resolve_one", "declares `impl:`"): REACH_MERGED,
     ("treeform", "_resolve_one", "binds a port and also pins"): REACH_MERGED,
     ("treeform", "_resolve_one", "takes that port from `deploy: source:`"): REACH_MERGED,
     ("treeform", "_resolve_one", "takes that port from the `contexts:`"): REACH_MERGED,
     ("treeform", "_resolve_one", "The page goes to the `path:`"): REACH_MERGED,
     ("treeform", "check_no_old_form", "is written in the flat command form"): REACH_SEAM,
+    # a manifest says which words it is in; the kernel's catalogue is read by the kernel beside it and says nothing
+    ("treeform", "check_words", "does not say `{key}: {version}`"): REACH_SEAM,
     ("treeform", "check_coordinate_placement", "is one of the platform's own group names"): REACH_MERGED,
-    ("treeform", "check_coordinate_placement", "task belongs under `"): REACH_MERGED,
+    ("treeform", "check_coordinate_placement", "command belongs under `"): REACH_MERGED,
     ("treeform", "refuse_area_shape", "declares `transparent:`"): REACH_SEAM,
     # Labelled SEAM, not MERGED, on a measurement: `load` does run this over the catalogue's own `ci`
     # groups, but those carry no command at all (every coordinate the catalogue places is under `support`),
@@ -3039,7 +3062,7 @@ def _borrowers() -> dict[str, tuple[str, ...]]:
 #     being handed to a kernel function, whose parameter at that position then IS the document.
 #   - It is READ by `X.get(k)`, `X[k]`, `k in X`, the first path step of `context.section(X, k, ...)`, and
 #     `Model.model_validate(X)`, which reads the model's fields - except a key the kernel itself wrote into
-#     the spread it validates (`load` validates `{**data, "groups": ..., "tasks": {}}`, so `groups` there
+#     the spread it validates (`load` validates `{**data, "groups": ..., "commands": {}}`, so `groups` there
 #     is the kernel's own output, not the manifest's).
 #   - `k` is a string, a module constant bound to strings (`SECTION`, `SOURCE_SECTION`), or a loop
 #     variable over them (`for area in ("ci", "cd")`).
@@ -3087,14 +3110,18 @@ def _borrowers() -> dict[str, tuple[str, ...]]:
 
 
 def _string_constants(module: _Module) -> dict[str, tuple[str, ...]]:
-    """name -> the strings a module-level constant binds (`SECTION = "x"`, `SECTIONS = ("a", "b")`)."""
+    """name -> the strings a module-level constant binds (`SECTION = "x"`, `SECTIONS = ("a", "b")`), and as
+    `module.NAME` the ones of `yamlwords` where the module imports it (si#1422): the keys every reader of a command
+    tree takes from there."""
     out: dict[str, tuple[str, ...]] = {}
+    if module.imports.get("yamlwords") == "manifest.yamlwords":
+        out = {f"yamlwords.{name}": strings for name, strings in _string_constants(_module("manifest.yamlwords")).items()}
     for node in module.tree.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             items = node.value.elts if isinstance(node.value, ast.Tuple) else [node.value]
-            strings = tuple(i.value for i in items if isinstance(i, ast.Constant) and isinstance(i.value, str))
+            strings = [s for item in items if not isinstance(item, ast.Name) for s in _strings(item, out)]
             if strings and len(strings) == len(items):
-                out[node.targets[0].id] = strings
+                out[node.targets[0].id] = tuple(strings)
     return out
 
 
@@ -3103,6 +3130,8 @@ def _strings(node: ast.AST, names: dict[str, tuple[str, ...]]) -> tuple[str, ...
         return (node.value,)
     if isinstance(node, ast.Name):
         return names.get(node.id, ())
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return names.get(f"{node.value.id}.{node.attr}", ())
     if isinstance(node, ast.Tuple):
         return tuple(s for element in node.elts for s in _strings(element, names))
     return ()
@@ -3985,7 +4014,7 @@ def test_the_walk_finds_refusals_at_both_seams():
 
 def test_a_refusal_reached_through_a_bare_imported_name_is_counted():
     """si#888: the population must not depend on how a call is spelled. si#863 moved `param_value` into
-    `simplon.model.command`; called bare after `from simplon.model.command import param_value`, its two
+    `simplon.model.work`; called bare after `from simplon.model.work import param_value`, its two
     refusals dropped out of the count, and the fix there respelled the call as a module attribute. The
     loader calls it bare again, so this holds the walk to the bare spelling, not the respelling."""
     # arrange: the loader really spells the call bare, through a `from ... import`
@@ -3993,14 +4022,14 @@ def test_a_refusal_reached_through_a_bare_imported_name_is_counted():
     (ci_params,) = loader.funcs["_ci_params"]
     called = [call.func for call in ast.walk(ci_params) if isinstance(call, ast.Call)]
     assert any(isinstance(func, ast.Name) and func.id == "param_value" for func in called)
-    assert loader.names["param_value"] == ("model.command", "param_value")
+    assert loader.names["param_value"] == ("model.work", "param_value")
 
     # act
     sites = _raise_sites(_closure([("manifest.load", "_ci_params")]))
 
     # assert: both of `param_value`'s refusals are reached from the loader, and so counted
-    assert len([site for site in sites if site[:2] == ("command", "param_value")]) == 2
-    assert len([site for site in _all_refusals() if site[:2] == ("command", "param_value")]) == 2
+    assert len([site for site in sites if site[:2] == ("work", "param_value")]) == 2
+    assert len([site for site in _all_refusals() if site[:2] == ("work", "param_value")]) == 2
 
 
 def test_the_walk_also_starts_where_a_workflow_or_a_task_module_is_generated():
@@ -4023,11 +4052,7 @@ def test_the_walk_also_starts_where_a_workflow_or_a_task_module_is_generated():
 
 
 #: Hand-offs of a field that only shares its NAME with a raw one, by (handing module, field, function), and why.
-SAME_NAME_ONLY = {
-    ("tasks.testrun", "command", "_command"):
-        "`gate.command` is testrun's own `Gate.command`, a `str` that `testrun.declared` read; the raw `command` "
-        "is `workflowschema.Step`'s",
-}
+SAME_NAME_ONLY: dict[tuple[str, str, str], str] = {}
 
 
 def test_a_raw_value_carried_on_a_field_is_followed_to_its_reader():
@@ -4297,7 +4322,7 @@ def test_the_kernel_reads_its_command_tree_sections():
     (product, ...)`) and the manifest's own file name, so `product:` is a key the kernel ignores - which
     the brief this was written from assumed the other way round.
     """
-    assert {"tasks", "ci", "cd", "support", "generate"} <= sections_read()
+    assert {"commands", "ci", "cd", "support", "generate"} <= sections_read()
 
 
 def test_a_key_the_kernel_reads_only_to_refuse_is_not_a_section():
@@ -4309,7 +4334,9 @@ def test_a_key_the_kernel_reads_only_to_refuse_is_not_a_section():
     or `check_no_old_form`, and the derivation must still SEE them read - otherwise the rule is dropping
     nothing and the emptiness below proves nothing.
     """
-    cut = {"groups", "env_groups", "default", "environments", "site", "import", "images", "launcher"}
+    # and `words` and `tasks` (si#1422): which words a manifest is in is asked of it and used for nothing else, and
+    # `tasks` at the top level is the old name of `commands`
+    cut = {"groups", "env_groups", "default", "environments", "site", "import", "images", "launcher", "words", "tasks"}
     dropped = {read.key for read in _document_reads()} - sections_read()
 
     # EXACTLY, not "at least": a rule that also dropped a real section would pass a subset check
@@ -4390,7 +4417,7 @@ def test_a_refusal_that_only_says_an_earlier_one_again_is_not_counted():
     assert ("testrun", "declared") in {site[:2] for site in _all_refusals()}
 
     # assert: and a refusal that starts from a foreign exception is counted (an `int()`, an import, a YAML parser)
-    for site in (("carrierspec", "_positive"), ("task", "resolve_ref"), ("workflowgen", "validate")):
+    for site in (("carrierspec", "_positive"), ("work", "resolve_ref"), ("workflowgen", "validate")):
         assert site in {counted[:2] for counted in _all_refusals()}, site
 
     # assert: and the classes that used to need a list really are out of reach on their own
@@ -4507,7 +4534,7 @@ def test_no_expression_rule_exempts_the_kernel_from_itself():
 #
 # si#83 is the fourth wrongly chosen set in this repository, and it is the one that had been LOAD-BEARING.
 # The struck rule's signature was `check_every_task_is_used(flat, product_tasks)`, and the loader called it
-# with exactly that: the merged tree, and the PRODUCT's `tasks:` block. The catalogue's own coordinates were
+# with exactly that: the merged tree, and the PRODUCT's `commands:` block. The catalogue's own coordinates were
 # never handed to it. So si#48's "14 of the kernel's own 22 catalogue tasks" was measured over a set the
 # rule had never looked at - the number was computed correctly and the population was the wrong one, for the
 # fourth time after si#48 (grep count against the load path), si#61 (sixteen refusals outside the census)
@@ -4555,8 +4582,8 @@ MODEL_ENTRY = "model_validate"
 
 def _catalogue_placements(node: dict) -> set[str]:
     """Every coordinate a catalogue tree node and its descendants place, as `<namespace>:<name>`."""
-    found = {str(spec["task"]) for spec in (node.get("commands") or {}).values()
-             if isinstance(spec, dict) and spec.get("task")}
+    found = {str(spec["command"]) for spec in (node.get("tasks") or {}).values()
+             if isinstance(spec, dict) and spec.get("command")}
     for child in (node.get("groups") or {}).values():
         found |= _catalogue_placements(child)
     return found
@@ -4602,7 +4629,7 @@ def _the_kernels_own_coordinates() -> tuple[str, ...]:
 def _the_kernels_own_half() -> tuple[str, ...]:
     """Those coordinates AND the impls they resolve to, because the tree carries one before `resolve` and
     the other after it, and a rule sits on each side."""
-    tasks = getattr(catalogue_mod.load(), "tasks", {}) or {}
+    tasks = getattr(catalogue_mod.load(), "commands", {}) or {}
     marks = set(_the_kernels_own_coordinates())
     for coordinate in _the_kernels_own_coordinates():
         impl = str((tasks.get(coordinate) or {}).get("impl", ""))
@@ -4625,7 +4652,7 @@ def _populations(monkeypatch) -> dict[str, list[str]]:
     rule may be HANDED the catalogue as reference data while ruling on the product's document, and
     recording every argument would report a reach it does not have.
 
-    Recorded as `repr` AT CALL TIME, not as the object: `_resolve_one` pops the `task:` key out of the spec
+    Recorded as `repr` AT CALL TIME, not as the object: `_resolve_one` pops the `command:` key out of the spec
     it is given, so a reference kept and read afterwards shows an empty-handed rule that was in fact handed
     the coordinate. That was measured here, and reading it late is what turned it into a false exemption.
     """
@@ -4812,7 +4839,7 @@ def test_the_kernels_own_manifest_violates_none_of_its_own_expression_rules():
 
     # assert: it really loaded a tree rather than an empty one that would satisfy this vacuously
     assert loaded.groups
-    assert sum(len(members) for members in loaded.commands.values()) > 0
+    assert sum(len(members) for members in loaded.tasks.values()) > 0
 
 
 # --- the website prints the census's numbers and not its own ---------------------------------------------
@@ -4918,7 +4945,7 @@ def test_the_page_prints_the_catalogues_own_size_and_what_it_places():
 
     # assert
     assert printed, "the chapter no longer states the catalogue's size and what it places"
-    assert int(printed.group(1)) == len(getattr(catalogue_mod.load(), "tasks", {}) or {}), (
+    assert int(printed.group(1)) == len(getattr(catalogue_mod.load(), "commands", {}) or {}), (
         f"the chapter says the catalogue holds {printed.group(1)} coordinates; catalogue.yaml has "
         f"{len(getattr(catalogue_mod.load(), 'tasks', {}) or {})}")
     assert int(printed.group(2)) == len(_the_kernels_own_coordinates()), (
@@ -4926,7 +4953,7 @@ def test_the_page_prints_the_catalogues_own_size_and_what_it_places():
         f"{len(_the_kernels_own_coordinates())} the kernel's own manifest does not name")
 
     # assert: and the second is a real subset of the first, so the pair says something
-    assert 0 < len(_the_kernels_own_coordinates()) < len(getattr(catalogue_mod.load(), "tasks", {}) or {})
+    assert 0 < len(_the_kernels_own_coordinates()) < len(getattr(catalogue_mod.load(), "commands", {}) or {})
 
 
 def test_the_page_states_the_three_quality_goals_and_the_three_kinds():

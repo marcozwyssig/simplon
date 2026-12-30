@@ -19,7 +19,8 @@ from simplon.tasks import workflowgen, workflows
 
 _PRODUCT = """
 product: app
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true }
 artifacts:
   app:
@@ -34,21 +35,21 @@ artifacts:
   app-release: { kind: release }
 ci:
   build:
-    commands:
-      build: { task: "build:image", produces: { image: app, archive: app-oci } }
+    tasks:
+      build: { command: "build:image", produces: { image: app, archive: app-oci } }
   test:
-    commands:
-      unit: { task: ship }
-      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
+    tasks:
+      unit: { command: ship }
+      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
                with: { argv: "app --help", expect: "usage" } }
-      system: { task: ship }
+      system: { command: ship }
 NIGHTLIES
   release:
-    commands:
-      check: { task: "release:check" }
-      tag: { task: "release:tag" }
+    tasks:
+      check: { command: "release:check" }
+      tag: { command: "release:tag" }
       image:
-        task: "release:image"
+        command: "release:image"
         consumes: { image: app, archive: app-oci, evidence: [app-checked] }
         with: { also: [latest] }
       all: { depends_on: [check, tag], passes: [tag], produces: { release: app-release }, stop_on_failure: true,

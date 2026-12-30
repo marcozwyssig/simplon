@@ -1078,7 +1078,7 @@ jobs:
   # si#916: `release pypi` promotes what this run built, in a job of its own: a publishing command of the
   # release group that `release all` does not plan. It waits for `release` and `artifacts`, so its checkout
   # is one no build ran in, what it publishes is handed over, and a rerun publishes the same bytes. Its
-  # token scopes are its task's (the catalogue's) beside `contents: read`. A rehearsal runs it with
+  # token scopes are its command's (the catalogue's) beside `contents: read`. A rehearsal runs it with
   # `--dry-run` and no secret. A real run requires the tag on origin at this commit. A red publish is rerun
   # with "Re-run failed jobs", which reruns this job alone on what was handed over; a whole rerun would
   # rebuild what it publishes.
@@ -1576,7 +1576,7 @@ jobs:
   # si#916: `release push-image` promotes what this run built, in a job of its own: a publishing command of
   # the release group that `release all` does not plan. It waits for `release` and `artifacts` and `pypi`,
   # so its checkout is one no build ran in, what it publishes is handed over, and a rerun publishes the same
-  # bytes. Its token scopes are its task's (the catalogue's) beside `contents: read`. A rehearsal runs it
+  # bytes. Its token scopes are its command's (the catalogue's) beside `contents: read`. A rehearsal runs it
   # with `--dry-run` and no secret. A real run requires the tag on origin at this commit. A red publish is
   # rerun with "Re-run failed jobs", which reruns this job alone on what was handed over; a whole rerun
   # would rebuild what it publishes.
@@ -2128,7 +2128,7 @@ jobs:
   # si#916: `release pin-pr` promotes what this run built, in a job of its own: a publishing command of the
   # release group that `release all` does not plan. It waits for `release` and `push-image`, so its checkout
   # is one no build ran in, what it publishes is handed over, and a rerun publishes the same bytes. Its
-  # token scopes are its task's (the catalogue's) beside `contents: read`. A rehearsal runs it with
+  # token scopes are its command's (the catalogue's) beside `contents: read`. A rehearsal runs it with
   # `--dry-run` and no secret. A real run requires the tag on origin at this commit. A red publish is rerun
   # with "Re-run failed jobs", which reruns this job alone on what was handed over; a whole rerun would
   # rebuild what it publishes.
@@ -2578,12 +2578,12 @@ jobs:
   # si#916: `release homebrew-tap` promotes what this run built, in a job of its own: a publishing command
   # of the release group that `release all` does not plan. It waits for `release` and `artifacts` and
   # `pypi`, so its checkout is one no build ran in, what it publishes is handed over, and a rerun publishes
-  # the same bytes. Its token scopes are its task's (the catalogue's) beside `contents: read`. A rehearsal
-  # skips it: its task takes no `dry_run`. A real run requires the tag on origin at this commit. A red
-  # publish is rerun with "Re-run failed jobs", which reruns this job alone on what was handed over; a whole
-  # rerun would rebuild what it publishes. `build homebrew-formula` and `test homebrew-formula` run here
-  # first, before the promotion: they consume what a promotion of this run published, so they cannot run in
-  # `artifacts`, which comes before every promotion.
+  # the same bytes. Its token scopes are its command's (the catalogue's) beside `contents: read`. A
+  # rehearsal skips it: its command takes no `dry_run`. A real run requires the tag on origin at this
+  # commit. A red publish is rerun with "Re-run failed jobs", which reruns this job alone on what was handed
+  # over; a whole rerun would rebuild what it publishes. `build homebrew-formula` and `test
+  # homebrew-formula` run here first, before the promotion: they consume what a promotion of this run
+  # published, so they cannot run in `artifacts`, which comes before every promotion.
   homebrew-tap:
     runs-on: ubuntu-latest
     needs:

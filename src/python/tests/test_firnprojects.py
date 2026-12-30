@@ -155,7 +155,7 @@ def test_a_log_that_is_not_there_is_red_and_an_earlier_runs_is_not_read(ran, cap
 def test_a_step_written_as_a_text_is_refused_before_a_command_runs_with_the_list_to_write(task):
     # the kernel's one rule for a list (si#1347), held where every start puts the command line together
     area = task.partition(":")[0]
-    text = (f'product: p\nci: {{ {area}: {{ commands: {{ every: {{ task: "{task}", '
+    text = (f'product: p\nwords: 2\nci: {{ {area}: {{ tasks: {{ every: {{ command: "{task}", '
             'with: { image: "x:1", steps: verify } } } } }\n')
     loaded = load.load(text, catalogue=catalogue.load())
     with pytest.raises(ValueError, match=rf"{area} every.*takes a list there - write `steps: \[verify\]`"):

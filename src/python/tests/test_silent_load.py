@@ -15,7 +15,7 @@ from simplon.manifest import load as manifest
 from simplon.tasks.migrate import migrate_text
 
 
-_OK_PRODUCT = "product: demo\n"
+_OK_PRODUCT = "product: demo\nwords: 2\n"
 
 
 def _misspell(text: str, area: str, typo: str) -> str:
@@ -48,7 +48,7 @@ def test_a_data_section_without_commands_still_loads():
 
 
 def test_every_reachable_manifest_still_loads_after_migration():
-    # The rule's measured population: no data section of the eight carries `commands:`.
+    # The rule's measured population: no data section of the eight carries `tasks:`.
     paths = sorted((pathlib.Path(__file__).parent / "fixtures" / "manifests").glob("*.yaml"))
     assert len(paths) == 8, [p.name for p in paths]
     for path in paths:

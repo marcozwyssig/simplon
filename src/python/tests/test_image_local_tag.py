@@ -16,6 +16,7 @@ from simplon.tasks import image
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   both: { kind: image, registry: ghcr.io/owner, repository: demo-frr, dockerfile: Dockerfile, context: ., local: "demo-frr:local" }
   alone: { kind: image, dockerfile: Dockerfile, context: ., local: "demo-side:local" }
@@ -86,8 +87,8 @@ def test_a_release_of_a_local_only_image_is_refused_when_the_manifest_is_loaded(
     """At run time it is red after the tag is cut."""
     commands = """
 ci:
-  build: { commands: { alone: { task: "build:image", produces: { image: alone } } } }
-  release: { commands: { push: { task: "release:image", BOUND } } }
+  build: { tasks: { alone: { command: "build:image", produces: { image: alone } } } }
+  release: { tasks: { push: { command: "release:image", BOUND } } }
 """.replace("BOUND", bound)
     with pytest.raises(ValueError, match="'release push' publishes 'alone', which has only a `local:` name"):
         load.load(_MANIFEST + commands, catalogue=catalogue.load(), manifest_path="demo.yaml")

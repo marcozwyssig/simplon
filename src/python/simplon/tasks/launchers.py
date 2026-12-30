@@ -7,7 +7,7 @@ none, and netctl carried its own guard test for the same question. The launchers
 template and the file can disagree, and one command has to serve the pre-commit hook and the CI step.
 
 THE ONE RENDERER OF THE LAUNCHERS LIVES HERE (moved down from `cli.bootstrap`, si#690, the si#392
-precedent): a task may not import the cli layer, and `simplon init` - scaffold and `--launchers-only` -
+precedent): a command may not import the cli layer, and `simplon init` - scaffold and `--launchers-only` -
 imports it from here. What `--check` compares is `launcher_bytes`, the bytes `write_launchers` writes,
 read off the same inputs: the block dir off the existing shell launcher's `LAUNCH_ORCH_DIR` line, the
 names the manifest passes through, the python root's shape. A refusal names the command that was typed
@@ -579,11 +579,11 @@ def _document(name: str, target: Path, who: str) -> tuple[object, Path]:
     try:
         if product.from_model():
             path = context.model_path(name, target) or path
-            return yaml.load(product.manifest_text(), Loader=yamlkeys.UniqueKeyLoader) or {}, path
+            return product.in_these_words(yaml.load(product.manifest_text(), Loader=yamlkeys.UniqueKeyLoader) or {}), path
         if not path.is_file():
             return None, path
         with path.open(encoding="utf-8") as stream:
-            return yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}, path
+            return product.in_these_words(yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}), path
     except context.ManifestUnreadable as unreadable:
         raise ValueError(f"{who}: {unreadable}") from None
     except yaml.YAMLError as exc:
@@ -607,13 +607,13 @@ def launcher_left_out(name: str, target: Path, *, who: str = INIT_ROUTE) -> tupl
 def _launcher_names(name: str, target: Path, reader: Callable[..., tuple[str, ...]], *,
                     who: str) -> tuple[str, ...]:
     """`reader` (`launcherenv.declared` or `left_out`) over `<product>.yaml` at `target`, with the deploy
-    tasks' derivation; () when there is no manifest to read."""
+    commands' derivation; () when there is no manifest to read."""
     data, path = _document(name, target, who)
     if not isinstance(data, dict):
         return ()
-    from simplon.tasks import deploy     # si#810/si#812: what the deploy tasks read, derived from the manifest
+    from simplon.tasks import deploy     # si#810/si#812: what the deploy commands read, derived from the manifest
 
-    return reader(data, str(path), derive=lambda task: deploy.variables_read(data, task), product=name)
+    return reader(data, str(path), derive=lambda command: deploy.variables_read(data, command), product=name)
 
 
 def launcher_estates_var(name: str, target: Path, *, who: str = INIT_ROUTE) -> str:

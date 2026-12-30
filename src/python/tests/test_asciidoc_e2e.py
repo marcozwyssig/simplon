@@ -38,7 +38,7 @@ def write(root: Path, files: dict[str, str]) -> None:
 
 @pytest.fixture
 def product(tmp_path: Path, monkeypatch) -> Path:
-    (tmp_path / "sample.yaml").write_text("product: sample\n")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\n")
     monkeypatch.setattr(context_mod, "_current", ProductContext("sample", tmp_path, tmp_path / "sample.yaml"))
     write(tmp_path, {
         "docs/book.adoc": "= Book\n\n[[start]]\n== Start\n\nSee <<end>> and <<The End>>.\n\n|===\n|a |b\n\n|1 |2\n|===\n\n"
@@ -287,11 +287,12 @@ def test_an_image_without_asciidoctor_is_no_verdict(product, capfd):
 
 
 _YAML = """product: demo
+words: 2
 ci:
   test:
-    commands:
+    tasks:
       asciidoc:
-        task: test:asciidoc
+        command: test:asciidoc
         with:
           image: %s
           documents: ["docs/**/*.adoc"]
@@ -304,7 +305,7 @@ _FIRN = """package product.demo
 demo typeOf simplon.manifest.Product {
   ci test {
     run asciidoc {
-      task = simplon.catalogue.test_asciidoc
+      command = simplon.catalogue.test_asciidoc
       with image { text = "%s" }
       with documents { texts = "docs/**/*.adoc" }
       with attributes { texts = "draft", "partsdir=../parts" }

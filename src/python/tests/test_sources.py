@@ -69,4 +69,4 @@ def test_a_manifest_with_a_good_sources_section_loads():
     loaded = manifest.load(_OK + "sources:\n  - { submodule: lib/platform, secret: PLATFORM_REPO_TOKEN }\n")
 
     # assert
-    assert set(loaded.commands) == {"code", "build", "deploy"}
+    assert set(loaded.tasks) == {"code", "build", "deploy"}

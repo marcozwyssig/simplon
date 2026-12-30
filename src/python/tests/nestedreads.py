@@ -9,7 +9,7 @@ does, and on the same rules, so `test_firn_manifest_coverage` can hold every rea
 THE POPULATION IS THE CENSUS'S. The document is born at the census's two seams - `manifest.load(text)` and
 `manifest_data()` - and the census's helpers parse every kernel module, resolve every call and read every key
 constant. One seam is added, and it is the census's own convention: a function whose FIRST parameter is the
-pydantic command spec (`spec: "_CommandSpecModel"`) rules on one command ("`spec` first: the refusal census
+pydantic command spec (`spec: "_TaskSpecModel"`) rules on one command ("`spec` first: the refusal census
 records a rule's first argument as the population it rules on"), so its parameter stands at `<command>`, and the
 command's keys are the model's fields.
 
@@ -45,7 +45,7 @@ from typing import NamedTuple
 import test_refusal_census as census
 
 #: The command spec seam (see the module docstring).
-SPEC_MODEL = "_CommandSpecModel"
+SPEC_MODEL = "_TaskSpecModel"
 COMMAND = "<command>"
 #: Every element of a mapping or a list, whatever its key: `cd: environments: <name>:`.
 ANY = "*"
@@ -176,9 +176,9 @@ class _Flow:
             self.env.update({name: {"handed": paths} for name, paths in handed.items()})
         # the keys the kernel writes into a spread of what it read (`{**data, "groups": resolved}`) are its own
         # output, not the manifest's: the census's rule, for the model a spread is validated into
-        self.written = {key.value for node in self.body.binds if isinstance(getattr(node, "value", None), ast.Dict)
+        self.written = {string for node in self.body.binds if isinstance(getattr(node, "value", None), ast.Dict)
                         and None in node.value.keys
-                        for key in node.value.keys if isinstance(key, ast.Constant) and isinstance(key.value, str)}
+                        for key in node.value.keys if key is not None for string in self.keys(key)}
         self._settle()
 
     def _at(self, node) -> None:
@@ -512,7 +512,7 @@ def _walk() -> tuple[NestedRead, ...]:
 
 M2 = Path(__file__).resolve().parents[2] / "firn" / "model" / "simplon"
 PRODUCT = "simplon.manifest.Product"
-COMMAND_BASE = "simplon.pipeline.Command"
+COMMAND_BASE = "simplon.pipeline.TaskBase"
 ARTIFACT = "simplon.pipeline.ArtifactEntry"
 #: Beside the groups an area holds, the Product's own structure stands under it (`cd: environments:`).
 AREAS = ("ci", "cd", "support")

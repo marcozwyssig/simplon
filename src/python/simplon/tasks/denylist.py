@@ -50,7 +50,7 @@ says; so is a `git ls-files` that fails, a root under which git tracks nothing, 
 nothing to scan. An `exclude:` entry that matches no tracked path is red as well: it exempts nothing, and like a
 ceiling nobody lowers it would go on looking like a decision.
 
-THE DECLARATION IS A `with:` VALUE, NOT A MANIFEST SECTION. Only this task reads it - the precedent `test:failures`
+THE DECLARATION IS A `with:` VALUE, NOT A MANIFEST SECTION. Only this command reads it - the precedent `test:failures`
 set for `not_started` (si#1052) - so its refusals are decided on values handed into the body, which is class B
 of the refusal census (si#928) and printed there with the rest of that set.
 """

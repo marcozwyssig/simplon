@@ -24,6 +24,7 @@ from simplon.tasks import cipipeline, releasepipeline, workflowgen
 
 _PRODUCT = """
 product: app
+words: 2
 artifacts:
   dist: { kind: directory, path: dist }
   wheel-check: { kind: test-result, path: build/test/wheel.json }
@@ -33,27 +34,27 @@ artifacts:
   app-notes: { kind: release-notes, path: build/release/notes.md }
   app-tag: { kind: tag }
   app-release: { kind: release }
-tasks:
+commands:
   pack: { impl: "simplon.test_impls:nullary", help: pack, unattended: true, output: { out: { accepts: directory } } }
 ci:
   build:
-    commands:
-      wheel: { task: pack, produces: { out: dist } }
-      formula: { task: "build:homebrew-formula", consumes: { wheel: dist, published: pypi-out },
+    tasks:
+      wheel: { command: pack, produces: { out: dist } }
+      formula: { command: "build:homebrew-formula", consumes: { wheel: dist, published: pypi-out },
                  produces: { formula: formula }, ci: { skip: "after PyPI" } }
   test:
-    commands:
-      wheel: { task: "test:wheel", consumes: { wheel: dist }, produces: { test-result: wheel-check },
+    tasks:
+      wheel: { command: "test:wheel", consumes: { wheel: dist }, produces: { test-result: wheel-check },
                with: { argv: "app --help" } }
-      formula: { task: "test:homebrew-formula", consumes: { formula: formula, wheel: dist },
+      formula: { command: "test:homebrew-formula", consumes: { formula: formula, wheel: dist },
                  produces: { test-result: formula-check }, ci: { skip: "after PyPI" } }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: app-notes } }
-      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
-      pypi: { task: "release:pypi", consumes: { wheel: dist, evidence: [wheel-check] }, produces: { published: pypi-out } }
-      tap: { task: "release:homebrew-tap", consumes: { formula: formula, evidence: [formula-check] },
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: app-notes } }
+      tag: { command: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+      pypi: { command: "release:pypi", consumes: { wheel: dist, evidence: [wheel-check] }, produces: { published: pypi-out } }
+      tap: { command: "release:homebrew-tap", consumes: { formula: formula, evidence: [formula-check] },
              with: { repository: owner/homebrew-tap } }
       all: { depends_on: [check, notes, tag], passes: [tag], produces: { release: app-release },
              stop_on_failure: true, help: 'The release.' }
@@ -173,7 +174,7 @@ def test_every_branched_parameter_is_one_its_task_takes():
     # assert: a table entry naming a parameter the catalogue does not declare would bind nothing
     catalogue = catalogue_mod.load()
     for task, names in takes.items():
-        declared = set(catalogue.tasks[task]["params"])
+        declared = set(catalogue.commands[task]["params"])
         assert names <= declared, (task, names - declared)
 
 
@@ -243,7 +244,7 @@ def test_a_test_that_runs_after_the_publish_is_not_asked_as_its_evidence():
 def test_a_release_with_only_a_test_after_it_is_still_refused():
     # arrange
     text = _PRODUCT.replace("consumes: { wheel: dist, evidence: [wheel-check] }", "consumes: { wheel: dist }").replace(
-        """      wheel: { task: "test:wheel", consumes: { wheel: dist }, produces: { test-result: wheel-check },
+        """      wheel: { command: "test:wheel", consumes: { wheel: dist }, produces: { test-result: wheel-check },
                with: { argv: "app --help" } }
 """, "")
 

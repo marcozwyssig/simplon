@@ -40,20 +40,21 @@ REGISTRY_IMAGE = "registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58a
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   updatesite: {{ kind: directory, registry: "{registry}/team", repository: demo-updatesite, path: build/p2,
                  media_type: application/vnd.demo.updatesite.v1+zip, tag: latest }}
   checked: {{ kind: test-result, path: build/test/u.json }}
-tasks:
+commands:
   probe: {{ impl: "simplon.test_impls:nullary", help: probe, unattended: true,
            input: {{ dir: {{ accepts: directory }} }}, output: {{ res: {{ accepts: test-result }} }} }}
 ci:
   test:
-    commands:
-      p2: {{ task: probe, consumes: {{ dir: updatesite }}, produces: {{ res: checked }} }}
+    tasks:
+      p2: {{ command: probe, consumes: {{ dir: updatesite }}, produces: {{ res: checked }} }}
   release:
-    commands:
-      updatesite: {{ task: "release:artifact", with: {{ also: [latest] }},
+    tasks:
+      updatesite: {{ command: "release:artifact", with: {{ also: [latest] }},
                     consumes: {{ directory: updatesite, evidence: [checked] }} }}
 website: {{ image: "hugomods/hugo:exts-0.148.2", include: {{ p2: updatesite }} }}
 """
@@ -95,7 +96,7 @@ def _publish(ctx: ProductContext, tag: str) -> int:
 
 
 def _included(ctx: ProductContext, into: Path) -> str:
-    """What `docs:site` puts under p2/, by its own reader and its own fetch."""
+    """What `build:site` puts under p2/, by its own reader and its own fetch."""
     (include,) = site.includes(ctx.manifest_data())
     assert site._include(include, into)
     return (into / "p2" / "content.xml").read_text(encoding="utf-8")

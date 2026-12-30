@@ -1,6 +1,6 @@
 """`test:vsix` - check a VS Code extension the way VS Code reads it on install (si#549, firn#197).
 
-WHY THIS IS THE KERNEL'S. firn wrote the check for itself, in its own tree, because no catalogue task
+WHY THIS IS THE KERNEL'S. firn wrote the check for itself, in its own tree, because no catalogue command
 could do it. Nothing in it is firn's: which file, which source tree and which tag arrive through the
 manifest's `artifacts:` section (a `kind: vsix` entry), and what VS Code reads from a .vsix is the same
 for every extension. `build:vsix-pack` and `release:open-vsx` join this module, so the three share one
@@ -85,9 +85,9 @@ def entry(document: Mapping[str, Any], name: str, coordinate: str, param: str = 
     """The `artifacts:` entry `name` names, or a refusal listing the ones that exist.
 
     `param` is the body parameter the coordinate's port binds: `file` for `test:vsix`, `name` for the
-    tasks that write or upload the file.
+    commands that write or upload the file.
 
-    The wording is `tasks.nuget._declared`'s, deliberately: a product reading refusals from two tasks
+    The wording is `tasks.nuget._declared`'s, deliberately: a product reading refusals from two commands
     should read the same sentence twice. Handed the DOCUMENT, so the refusal census walks it (si#928).
     """
     if not name:

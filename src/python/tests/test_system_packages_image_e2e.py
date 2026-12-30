@@ -37,6 +37,7 @@ def product(tmp_path, monkeypatch):
     def write(extra: str = "", build_args: str = "") -> str:
         (tmp_path / "demo.yaml").write_text(f"""\
 product: demo
+words: 2
 artifacts:
   probe:
     kind: image

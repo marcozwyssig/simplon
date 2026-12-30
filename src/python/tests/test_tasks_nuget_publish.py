@@ -21,6 +21,7 @@ from nugetpackage import nupkg
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   corelib:
     kind: nuget

@@ -96,7 +96,7 @@ def locate(origin: str) -> tuple[str, str] | None:
 
 def where(origin: str = "") -> tuple[str, str]:
     """(`owner/name`, API base): the environment first, the `origin` URL for what it leaves out. The caller
-    reads origin (`gitops.origin_url()`), because an adapter sits below the tasks and asks no git."""
+    reads origin (`gitops.origin_url()`), because an adapter sits below the commands and asks no git."""
     name = os.environ.get("GITHUB_REPOSITORY", "").strip()
     api = os.environ.get("GITHUB_API_URL", "").strip().rstrip("/")
     if name and api:
@@ -336,7 +336,7 @@ def _connection(requester: Requester, url: str, wait: float, end: End) -> "HTTPR
 def upload(release: GitRelease, path: Path, name: str) -> GitReleaseAsset:
     """Upload the file at `path` to `release` as the asset `name`, content type `application/octet-stream`
     (si#553), once and within `upload_limit`. A taken name is GitHub's own HTTP 422 `already_exists`, a GithubException the
-    caller sees as it is; only a transport failure is Unanswered. `attach` is what a task calls."""
+    caller sees as it is; only a transport failure is Unanswered. `attach` is what a command calls."""
     size = path.stat().st_size
     with End(upload_limit(size)) as end:
         connection = _connection(release.requester, release.upload_url, TIMEOUT_S + size / UPLOAD_BYTES_PER_S, end)

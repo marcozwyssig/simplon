@@ -66,7 +66,7 @@ def run(root: Path, name: str, argv: list[str], *, orch_dir: str = launchers.DEF
 
 
 def bodies(root: Path, name: str, *, orch_dir: str = launchers.DEFAULT_ORCH_DIR, head: str = "", **code: str) -> Path:
-    """Bodies of the product's own for its scaffolded tasks: `bodies(root, "fooctl", build="    return 0\\n")`
+    """Bodies of the product's own for its scaffolded commands: `bodies(root, "fooctl", build="    return 0\\n")`
     writes them into `<block>/bodies.py` and names them in the manifest, as a product does. `head` is that
     module's top level."""
     manifest = root / f"{name}.yaml"

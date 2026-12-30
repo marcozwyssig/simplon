@@ -254,12 +254,12 @@ def _release(text: str) -> str:
 
 
 def _with_image(order: str) -> str:
-    return (RELEASE.replace("  build:\n    commands:\n", "  build:\n    commands:\n      image: { task: \"build:image\", "
+    return (RELEASE.replace("  build:\n    tasks:\n", "  build:\n    tasks:\n      image: { command: \"build:image\", "
                             "produces: { image: app } }\n")
             .replace("library-check: {", "app-check: { kind: test-result, path: build/test/app.json }\n  library-check: {")
-            .replace("  test:\n    commands:\n", "  test:\n    commands:\n      image: { task: \"test:image\", "
+            .replace("  test:\n    tasks:\n", "  test:\n    tasks:\n      image: { command: \"test:image\", "
                      "consumes: { image: app }, produces: { test-result: app-check } }\n")
-            .replace("      library-push:", "      image-push: { task: \"release:image\", consumes: { image: app, "
+            .replace("      library-push:", "      image-push: { command: \"release:image\", consumes: { image: app, "
                                             "evidence: [app-check] } }\n      library-push:")
             .replace("library-push, tag, gh", f"build image, test image, {order}, tag, gh"))
 
@@ -316,7 +316,7 @@ def test_the_example_of_the_page_loads_and_builds(product, tmp_path):   # noqa: 
     text = page.split("```yaml\n", 1)[1].split("```", 1)[0]
     data = yaml.safe_load(text)
     folder = product(data, compose=page.split("```yaml\n", 2)[2].split("```", 1)[0], requirements=EXACT)
-    pinned = data["ci"]["build"]["commands"]["library"]["with"]
+    pinned = data["ci"]["build"]["tasks"]["library"]["with"]
     # act
     rendered = _release(text)
     rc = task.build(library="shop-library", **pinned)

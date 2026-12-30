@@ -12,7 +12,7 @@ own tool, with this vocabulary in front of it.
 
 THE SERVER PATH DISPATCHES ON NOTHING, which is the whole of `simplon.adapters.backend`'s design: the product
 registers one implementation per backend tag and the kernel resolves the environment to an instance. What
-si#235 added there is a REGISTRATION seam, because a catalogue task is called by the CLI with
+si#235 added there is a REGISTRATION seam, because a catalogue command is called by the CLI with
 manifest-pinned parameters and nothing else - it cannot be handed a registry as an argument the way
 `backend.resolve` is.
 
@@ -38,7 +38,8 @@ from pathlib import Path
 import typer
 
 from simplon.adapters import backend, carriernexus, devcontainer, estates, githubpackages, instancerecord, library, portainer
-from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform, vsixregistry
+from simplon.manifest import (artifactsection, context, deployment, environments, launcherenv, treeform, vsixregistry,
+                              yamlwords)
 from simplon.manifest import load as manifest_load
 from simplon.kernel import log, secrets
 from simplon.model import artifactschema, carrierspec
@@ -113,14 +114,14 @@ def _refuse_a_local_client(version: deployment.Version) -> None:
     """`local` on a client is refused rather than half-answered.
 
     Installing a published version is a fetch; installing the current code base would be a copy out of a
-    build directory this task cannot name, because where a product's build lands is the product's own
+    build directory this command cannot name, because where a product's build lands is the product's own
     business. Refusing says that in one sentence. Answering it by fetching the newest published version
     instead would be the defect this whole ticket removes, one command later.
     """
     if version.builds:
         raise ValueError(
             f"`{deployment.LOCAL}` installs the current code base, and a client install fetches a "
-            f"PUBLISHED version - this task cannot know where your build lands. Publish it and deploy "
+            f"PUBLISHED version - this command cannot know where your build lands. Publish it and deploy "
             f"that version, or install it yourself")
 
 
@@ -314,17 +315,17 @@ def _portainer_target(where: str) -> "tuple[environments.Environment, portainer.
     return env, target
 
 
-STOP_TASK, START_TASK = "deploy:stop", "deploy:start"
+STOP_COMMAND, START_COMMAND = "deploy:stop", "deploy:start"
 
 
 def _stop_hint(env: environments.Environment) -> str:
     """How to stop this environment's stack and start it again - the product's own commands when it binds
     `deploy:stop`/`deploy:start`, else the coordinates and Portainer's own button."""
-    stop_line, start_line = (environments.bound_command(task, env.name) for task in (STOP_TASK, START_TASK))
+    stop_line, start_line = (environments.bound_command(command, env.name) for command in (STOP_COMMAND, START_COMMAND))
     if stop_line:
         again = f", and `{start_line}` afterwards" if start_line else ""
         return f"Stop it first with `{stop_line}`{again}"
-    return (f"Stop it first - bind a command to `{STOP_TASK}` (and `{START_TASK}`), or in Portainer: Stacks -> "
+    return (f"Stop it first - bind a command to `{STOP_COMMAND}` (and `{START_COMMAND}`), or in Portainer: Stacks -> "
             f"{env.stack} -> Stop. Not `deploy:down`: that removes the stack")
 
 
@@ -338,12 +339,12 @@ def _operate(where: str, act: "Callable[[portainer.PortainerTarget], str]") -> i
 
 def stop(ctx: typer.Context) -> int:
     """Stop the environment's stack without removing it; Portainer removes its containers, keeps the rest."""
-    return _operate(ctx.command_path or STOP_TASK, portainer.stop)
+    return _operate(ctx.command_path or STOP_COMMAND, portainer.stop)
 
 
 def start(ctx: typer.Context) -> int:
     """Start the environment's stopped stack again, and wait until Portainer says it came up."""
-    return _operate(ctx.command_path or START_TASK, portainer.start)
+    return _operate(ctx.command_path or START_COMMAND, portainer.start)
 
 
 def version(ctx: typer.Context) -> int:
@@ -410,7 +411,7 @@ def run_once(ctx: typer.Context, service: str = "", argv: list[str] | None = Non
         raise context.TaskRefused(f"{where}: {error}") from error
 
 
-#: The body each derived task runs, as `artifactschema.BODIES` spells it.
+#: The body each derived command runs, as `artifactschema.BODIES` spells it.
 _UP, _DOWN = f"{__name__}:{up.__name__}", f"{__name__}:{down.__name__}"
 _CARRIER = f"{carrier.__name__}:{carrier.up.__name__}"
 #: si#1393: its `status` asks the declared package server as the administrator.
@@ -425,7 +426,7 @@ _OPERATIONS = tuple(f"{__name__}:{body.__name__}" for body in (stop, start, vers
 _VSIX_PUBLISH = "simplon.tasks.vsix:publish"
 #: si#1170 decision 8: `release:tag` reads the App token and the job's decision the release job hands it.
 _RELEASE_TAG = f"{release.__name__}:{release.tag.__name__}"
-#: si#1193: the tasks that read the decision the release job hands them (`releasepipeline.HANDS_NEWEST`).
+#: si#1193: the commands that read the decision the release job hands them (`releasepipeline.HANDS_NEWEST`).
 _HANDED_NEWEST = (f"{image.__name__}:{image.release.__name__}", "simplon.tasks.githubrelease:publish",
                   f"{artifact.__name__}:{artifact.publish.__name__}")
 #: si#1015: they ask the target what runs, so they read what a destroy reads to find it.
@@ -434,9 +435,9 @@ READS: dict[str, str] = {coordinate: ref for coordinate, ref in artifactschema.B
                          if ref in (_UP, _DOWN, _STATUS, _LOGS, _CARRIER, _NEXUS, *_OPERATIONS, _VSIX_PUBLISH, _RELEASE_TAG, *_HANDED_NEWEST)}
 
 
-def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:
+def variables_read(data: Mapping[str, object], command: str) -> tuple[str, ...]:
     """The variable NAMES `task` reads out of the environment it runs in, derived from this manifest, or ()
-    for a task this module does not run (si#810).
+    for a command this module does not run (si#810).
 
     THE GAP IT CLOSES. On the container route the launcher forwards only names somebody declared, and the
     names `deploy:up` reads - the carrier's `<url_from>_URL`/`_TOKEN` and its ghcr.io credential, the
@@ -454,23 +455,23 @@ def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:
     readers that spell its names: the Portainer admin password, the runner's registration token, the
     Proxmox API token and the kernel's state passphrase and SSH key path.
     """
-    return tuple(variable_roles(data, task))
+    return tuple(variable_roles(data, command))
 
 
-def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
+def variable_roles(data: Mapping[str, object], command: str) -> dict[str, str]:
     """`variables_read`, each name with its role (si#833): what the reader that spells the name says about
     whether its value is secret. A reader cannot hand the launcher a name without saying which it is."""
-    if task == manifest_load.FETCH:
+    if command == manifest_load.FETCH:
         # si#1057: for the launcher's list alone. What the command keeps is on it already, as its own entry's name
         # (`load._reads_its_secret`). A name every launcher forwards stays off: listed, other commands would lose it.
         return {name: secrets.SECRET for name in artifactsection.fetch_secrets(data).values()
                 if name not in launcherenv.FORWARDED}
-    if task == "build:image":
+    if command == "build:image":
         # si#1360: the same for the secrets an image's build is handed (`load._reads_its_build_secrets`). Not said again
         # for `release:image`, whose names below its command also keeps.
         return {name: secrets.SECRET for names in artifactsection.build_secrets(data).values() for name in names
                 if name not in launcherenv.FORWARDED}
-    body = READS.get(task)
+    body = READS.get(command)
     if body == _CARRIER:
         return carrier.variable_roles(dict(data))
     if body == _NEXUS:
@@ -480,8 +481,8 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
     if body == _RELEASE_TAG:
         return release.variable_roles()
     if body in _HANDED_NEWEST:
-        # si#1193: handed to a task with an `also:` only where it sets such tags (`releasepipeline._hands_newest`)
-        if task in release.TAKES_ALSO and not _sets_also(data, task):
+        # si#1193: handed to a command with an `also:` only where it sets such tags (`releasepipeline._hands_newest`)
+        if command in release.TAKES_ALSO and not _sets_also(data, command):
             return {}
         return release.newest_roles()
     if body is None or environments.matrix_section(data)["environments"] is None:
@@ -506,20 +507,20 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
     return roles
 
 
-def _sets_also(data: Mapping[str, object], task: str) -> bool:
+def _sets_also(data: Mapping[str, object], command: str) -> bool:
     """Whether a command of the manifest runs `task` with `also:` in its `with:` (si#1193), read off the
-    lowered command tree as `launcherenv` reads a command's task."""
+    lowered command tree as `launcherenv` reads a command's command."""
     _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
     for members in flat.values():
         for spec in (members or {}).values():
-            if isinstance(spec, Mapping) and spec.get("task") == task:
+            if isinstance(spec, Mapping) and spec.get(yamlwords.RUNS) == command:
                 params = spec.get("with")
                 if isinstance(params, Mapping) and params.get("also"):
                     return True
     return False
 
 
-def variables_kept(*tasks: str) -> tuple[str, ...]:
+def variables_kept(*commands: str) -> tuple[str, ...]:
     """`variables_read` for each of `tasks` against the running product's manifest, each name once - what a
     command bound to one of them keeps when the kernel confines it (`launcherenv.confine`, si#810). Asks
     nothing of the manifest unless one of `tasks` is in `READS`.
@@ -527,12 +528,12 @@ def variables_kept(*tasks: str) -> tuple[str, ...]:
     ON THE CONTAINER ROUTE, A NAME NO LAUNCHER CAN CARRY IS SAID HERE (si#824), once per command and before
     its body runs: the launcher left it off its list (`launcherenv.left_out`), so it arrives unset whatever
     the host set, and the reader's "not set" alone would blame the host."""
-    if not any(task in READS for task in tasks):
+    if not any(command in READS for command in commands):
         return ()
     data = context.current().manifest_data()
     roles: dict[str, str] = {}
-    for task in tasks:
-        for name, role in variable_roles(data, task).items():
+    for command in commands:
+        for name, role in variable_roles(data, command).items():
             if roles.get(name) != secrets.SECRET:
                 roles[name] = role
     # si#833: the kept names' secret values are registered before the body runs, so every sink redacts them.

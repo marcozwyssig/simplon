@@ -29,6 +29,7 @@ from simplon.tasks import image, imagefile
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   firn-image:
     kind: image
@@ -155,11 +156,11 @@ def built(monkeypatch):
 
 def test_a_file_entry_carries_its_platform(product):
     # arrange: the catalogue checks the section's keys at load, and the command binds the task's ports
-    text = ("product: demo\n"
-            "ci:\n  build:\n    commands:\n"
-            "      firn-arm64: { task: \"build:image-file\", consumes: { image: firn-image }, "
+    text = ("product: demo\nwords: 2\n"
+            "ci:\n  build:\n    tasks:\n"
+            "      firn-arm64: { command: \"build:image-file\", consumes: { image: firn-image }, "
             "produces: { file: firn-arm64 }, with: { inside: /firn } }\n"
-            + _MANIFEST.split("product: demo\n", 1)[1])
+            + _MANIFEST.split("product: demo\nwords: 2\n", 1)[1])
 
     # act
     loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
@@ -241,7 +242,7 @@ def test_extract_without_a_build_names_the_product_command_that_builds_the_image
                                                                                   capsys):
     # arrange: si#494 - a command builds `firn-image`, so that is the way out, in the product's words
     (product / "demo.yaml").write_text(_MANIFEST.replace(
-        "artifacts:\n", 'ci:\n  build:\n    commands:\n      image: { task: "build:image", with: { name: firn-image } }\n'
+        "artifacts:\n", 'ci:\n  build:\n    tasks:\n      image: { command: "build:image", with: { name: firn-image } }\n'
                         "artifacts:\n", 1), encoding="utf-8")
     monkeypatch.setattr(image, "read_built", lambda name, ref: {})
 

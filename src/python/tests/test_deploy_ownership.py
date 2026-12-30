@@ -22,7 +22,7 @@ WORDS = {"up": lambda: deploy.up("v1.4.0"), "down": deploy.down, "stop": lambda:
 @pytest.fixture
 def stack(tmp_path, monkeypatch):
     """The product `shop` and its Portainer; the returned function says which variables the stack there holds."""
-    document = {"product": "shop", "deploy": {"kind": "server", "source": {"artifacts": "app"}},
+    document = {"product": "shop", "words": 2, "deploy": {"kind": "server", "source": {"artifacts": "app"}},
                 "artifacts": {"app": {"kind": "image", "registry": "registry.example.org", "repository": "shop"}},
                 "carriers": {"box": {"portainer": {"url_from": "BOX"}}},
                 "cd": {"default": "prod", "estates": {"paths": {"home": "home.yaml", "cabin": "cabin.yaml"}},

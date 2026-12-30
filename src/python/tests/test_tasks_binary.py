@@ -56,6 +56,7 @@ HOST = binary.host_platform() or "unknown/unknown"
 def _manifest(platform: str) -> str:
     return f"""
 product: demo
+words: 2
 artifacts:
   tool:
     kind: binary
@@ -266,8 +267,8 @@ def test_a_header_laid_out_as_a_linker_writes_it_names_its_platform(tmp_path):
 
 
 @pytest.mark.parametrize("payload, said", [
-    (b"#!/bin/sh\n", "no executable this task reads"),
-    (b"\xca\xfe\xba\xbe" + bytes(16), "no executable this task reads"),
+    (b"#!/bin/sh\n", "no executable this command reads"),
+    (b"\xca\xfe\xba\xbe" + bytes(16), "no executable this command reads"),
     (_elf(0x28), "an ELF file for machine 0x28"),
 ])
 def test_a_file_that_is_no_executable_for_a_known_platform_says_what_it_is(tmp_path, payload, said):
@@ -421,17 +422,18 @@ def test_a_manifest_binds_a_compiled_binary_from_build_compile_to_a_gate():
     # arrange: the shape a product writes - one command compiles, the gate consumes what it produced
     text = """
 product: demo
+words: 2
 ci:
   build:
-    commands:
+    tasks:
       native:
-        task: "build:compile"
+        command: "build:compile"
         produces: { binary: tool }
         with: { tool: gradle, target: ":cli:nativeCompile" }
   test:
-    commands:
+    tasks:
       unit:
-        task: "test:gate"
+        command: "test:gate"
         consumes: { binary: tool }
         with: { name: unit }
 artifacts:
@@ -448,13 +450,14 @@ artifacts:
 
 def test_a_gate_consuming_a_binary_no_command_compiles_is_refused_at_load():
     # act / assert
-    with pytest.raises(ValueError, match="consumes 'tool', and no command produces it"):
+    with pytest.raises(ValueError, match="consumes 'tool', and no task produces it"):
         manifest_mod.load("""
 product: demo
+words: 2
 ci:
   test:
-    commands:
-      unit: { task: "test:gate", consumes: { binary: tool }, with: { name: unit } }
+    tasks:
+      unit: { command: "test:gate", consumes: { binary: tool }, with: { name: unit } }
 artifacts:
   tool: { kind: binary, path: build/tool, platform: linux/amd64 }
 """, catalogue=catalogue.load(), manifest_path="demo.yaml")

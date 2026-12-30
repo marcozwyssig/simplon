@@ -2138,7 +2138,7 @@ def _install(directory: "Directory") -> str:
 # made (`Directory.uid`/`gid`/`mode` are ints), or the path, which has passed `environments.carrier_path`
 # at load or, written as `${NAME}`, after resolution (si#809, `resolved_directories`). MEASURED 2026-11-21 with this image on Docker 29.10: `install -d -o 1000 -g 1000 -m 02770
 # /probe/a/b/c` made `a` and `b` `0:0 755` and `c` `1000:1000 2770`, so one run makes the parents plainly,
-# the way `deploy carrier`'s parents task does. The directory is then checked again, so a daemon that did
+# the way `deploy carrier`'s parents command does. The directory is then checked again, so a daemon that did
 # something else (userns-remap, an Agent that proxies differently) is a refusal, not a "created".
 #
 # NOT `/`. When no parent below `/` exists, the helper would have to bind the carrier's root writable.
@@ -2146,7 +2146,7 @@ def _install(directory: "Directory") -> str:
 # deployment should be laying out by itself.
 
 #: What the directories are made with: `install` and nothing it needs from outside. The same pin as
-#: `tasks.imagefile.FILE_TEST_IMAGE` (an adapter does not import a task); the index digest, so each
+#: `tasks.imagefile.FILE_TEST_IMAGE` (an adapter does not import a command); the index digest, so each
 #: platform resolves to its own manifest.
 INSTALL_IMAGE = pins.image("busybox")
 

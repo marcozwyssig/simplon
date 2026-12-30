@@ -134,7 +134,7 @@ def known(data: Mapping[str, object], secret: Iterable[str]) -> dict[str, str]:
     """Every name anything in this library reads: `roles`, and what its own commands take through `env: pass:`, secret
     where the library says so in `secret`."""
     found, hidden = roles(data), set(secret)
-    for name in launcherenv.declared(data, derive=lambda task: ()):
+    for name in launcherenv.declared(data, derive=lambda command: ()):
         found.setdefault(name, secrets.SECRET if name in hidden else secrets.PLAIN)
     return found
 

@@ -9,8 +9,8 @@ SUPPORTS those five rather than a sixth phase. The rule still covers it, because
 otherwise be the one placed coordinate nothing governed, so the rule is stated over GROUPS and "phase"
 keeps meaning the five things it means in getting-started.md and in `bootstrap`.
 
-Two axes survive it, which is the whole reason this rule was chosen over the two cheaper ones. `docs:site`
-sits under `build` in simplon and could sit under `release` in another product; `build:image` sits under
+Two axes survive it, which is the whole reason this rule was chosen over the two cheaper ones. `toolchain:run`
+sits under `build` for a compiler and under `test` for its test runner; `build:image` sits under
 `build`, always. What the rule removes is the third state - a namespace that reads like a group and is
 placed somewhere else - because that is the only case where a reader cannot tell which of the two axes a
 name is on.
@@ -64,10 +64,11 @@ def test_build_image_under_ci_test_is_still_refused_through_the_transparent_leve
     # arrange
     text = textwrap.dedent("""\
         product: demo
+        words: 2
         ci:
           test:
-            commands:
-              image: { task: "build:image", with: { name: kernel } }
+            tasks:
+              image: { command: "build:image", with: { name: kernel } }
     """)
 
     # act / assert
@@ -79,7 +80,7 @@ def test_the_old_first_segment_comparison_would_have_let_it_through():
     """The failure si#344 measured, shown rather than asserted away: compared against the catalogue's
     TOP-LEVEL keys, `build:image` is a family and the misplacement loads green."""
     # arrange
-    flat = {"test": {"image": {"task": "build:image"}}}
+    flat = {"test": {"image": {"command": "build:image"}}}
 
     # act
     ruled = treeform.check_coordinate_placement(flat, frozenset(catalogue_mod.load().groups))
@@ -94,7 +95,7 @@ def test_support_is_a_group_the_rule_covers_and_not_a_sixth_phase():
     message and no page may count six of those."""
     # arrange / act / assert: covered by the rule
     with pytest.raises(ValueError):
-        treeform.check_coordinate_placement({"test": {"install": {"task": "support:install"}}},
+        treeform.check_coordinate_placement({"test": {"install": {"command": "support:install"}}},
                                             PLATFORM_GROUPS)
 
     # assert: and not one of the loop's phases
@@ -107,7 +108,7 @@ def test_support_is_a_group_the_rule_covers_and_not_a_sixth_phase():
 
 def test_a_group_named_coordinate_placed_in_another_group_is_rejected():
     # arrange: `build:image` is a placement, not a family - it says `build` and means it
-    flat = {"test": {"image": {"task": "build:image"}}}
+    flat = {"test": {"image": {"command": "build:image"}}}
 
     # act / assert
     with pytest.raises(ValueError, match="one of the platform's own group names"):
@@ -117,9 +118,9 @@ def test_a_group_named_coordinate_placed_in_another_group_is_rejected():
 def test_the_rejection_names_both_coordinates_the_allowed_group_and_the_way_out():
     """The repository's error form: a refusal that names only the offence leaves the reader to guess the
     fix. This one carries the placement it found, the coordinate that forbids it, the group it does
-    belong in, and the two ways out."""
+    belong in, the place to write it, and what is typed after that."""
     # arrange
-    flat = {"test": {"image": {"task": "build:image"}}}
+    flat = {"test": {"image": {"command": "build:image"}}}
 
     # act
     with pytest.raises(ValueError) as caught:
@@ -131,10 +132,9 @@ def test_the_rejection_names_both_coordinates_the_allowed_group_and_the_way_out(
     assert "'build:image'" in message
     # the allowed group, named where the manifest writes it (si#344)
     assert "`ci: build:`" in message
-    # and both ways out: move the command, or make the namespace a family
-    assert "`ci: build: commands: image:`" in message
-    assert "names no group" in message
-    assert "docs:site" in message
+    # and the way out, with the word a person types after it
+    assert "Move the task to `ci: build: tasks: image:`" in message
+    assert "typed `build image` and no longer `test image`" in message
     # the group set itself, so "does my namespace name one?" is answerable from the message alone -
     # and the enumeration carries the difference rather than flattening six groups into six phases
     assert "build, deploy, monitor, release, support, test" in message
@@ -146,7 +146,7 @@ def test_the_rejection_never_calls_support_a_phase():
     """The contradiction this correction removes: a user who read getting-started.md learned five
     phases, so a refusal listing six would teach them a vocabulary the rest of the site does not use."""
     # arrange: the one coordinate that would make the mistake visible
-    flat = {"test": {"install": {"task": "support:install"}}}
+    flat = {"test": {"install": {"command": "support:install"}}}
 
     # act
     with pytest.raises(ValueError) as caught:
@@ -162,7 +162,7 @@ def test_the_rejection_spells_a_nested_group_the_way_the_manifest_does():
     """The tree is dotted; the CLI and every manifest are spaced. `support.git` appears in no file the
     reader can edit, so the message must not send them looking for it."""
     # arrange
-    flat = {"support.git": {"image": {"task": "build:image"}}}
+    flat = {"support.git": {"image": {"command": "build:image"}}}
 
     # act
     with pytest.raises(ValueError) as caught:
@@ -170,7 +170,7 @@ def test_the_rejection_spells_a_nested_group_the_way_the_manifest_does():
     message = str(caught.value)
 
     # assert
-    assert "command 'support git image'" in message
+    assert "task 'support git image'" in message
     assert "under 'support git'" in message
     assert "support.git" not in message
 
@@ -180,7 +180,7 @@ def test_the_rejection_reaches_a_product_through_the_loader():
     `treeform.merge`, and a rule wired anywhere else would hold over nothing a product actually runs."""
     # arrange: a catalogue with a real group-named coordinate, and a manifest that misfiles it
     catalogue = catalogue_mod.loads(textwrap.dedent("""
-        tasks:
+        commands:
           build:image: { impl: "simplon.tasks.image:build", help: "Build the image." }
         groups:
           ci:
@@ -192,10 +192,11 @@ def test_the_rejection_reaches_a_product_through_the_loader():
     """))
     text = textwrap.dedent("""
         product: demo
+        words: 2
         ci:
           test:
-            commands:
-              image: { task: "build:image" }
+            tasks:
+              image: { command: "build:image" }
     """)
 
     # act / assert
@@ -209,22 +210,23 @@ def test_a_runner_task_under_test_is_refused_naming_its_shelf():
     # arrange: the real catalogue, which declares `support runner`
     text = textwrap.dedent("""
         product: demo
+        words: 2
         ci:
           test:
-            commands:
-              preflight: { task: "runner:disk-preflight" }
+            tasks:
+              preflight: { command: "runner:disk-preflight" }
     """)
 
     # act / assert: the message names the shelf the way the manifest writes it
     with pytest.raises(ValueError, match=r"'test preflight' places the coordinate 'runner:disk-preflight' "
-                                         r"under 'test'.*Move the command to "
-                                         r"`support: groups: runner: commands: preflight:`"):
+                                         r"under 'test'.*Move the task to "
+                                         r"`support: groups: runner: tasks: preflight:`"):
         manifest_mod.load(text, catalogue=catalogue_mod.load())
 
 
 def test_a_runner_task_on_its_shelf_is_ruled_on():
     # arrange
-    flat = {"support.runner": {"disk-preflight": {"task": "runner:disk-preflight"}}}
+    flat = {"support.runner": {"disk-preflight": {"command": "runner:disk-preflight"}}}
 
     # act
     ruled = treeform.check_coordinate_placement(flat, PLATFORM_GROUPS, shelves=treeform.namespace_shelves(
@@ -247,7 +249,7 @@ def test_the_same_coordinate_under_its_own_group_loads():
     manifest with the command moved must load, or the rule would be a ban rather than a rule."""
     # arrange
     catalogue = catalogue_mod.loads(textwrap.dedent("""
-        tasks:
+        commands:
           build:image: { impl: "simplon.tasks.image:build", help: "Build the image." }
         groups:
           ci:
@@ -258,42 +260,43 @@ def test_the_same_coordinate_under_its_own_group_loads():
     """))
     text = textwrap.dedent("""
         product: demo
+        words: 2
         ci:
           build:
-            commands:
-              image: { task: "build:image" }
+            tasks:
+              image: { command: "build:image" }
     """)
 
     # act
     mf = manifest_mod.load(text, catalogue=catalogue)
 
     # assert
-    assert mf.commands["build"]["image"].impl == "simplon.tasks.image:build"
+    assert mf.tasks["build"]["image"].impl == "simplon.tasks.image:build"
 
 
 # --- the two axes, which the rule exists to keep -------------------------------------------------------
 
 
 def test_one_family_coordinate_placed_in_two_different_groups_passes():
-    """The capability the two rejected alternatives would have cost. `docs:site` is a family: it says
+    """The capability the two rejected alternatives would have cost. `toolchain:run` is a family: it says
     what the task IS and nothing about where it runs, so two products may file it differently and this
     check must have no opinion about either."""
     # arrange: the same coordinate, two groups - as it would look across two products
-    under_build = {"build": {"site": {"task": "docs:site"}}}
-    under_release = {"release": {"site": {"task": "docs:site"}}}
+    under_build = {"build": {"compile": {"command": "toolchain:run"}}}
+    under_test = {"test": {"unit": {"command": "toolchain:run"}}}
 
     # act
     ruled_build = treeform.check_coordinate_placement(under_build, PLATFORM_GROUPS)
-    ruled_release = treeform.check_coordinate_placement(under_release, PLATFORM_GROUPS)
+    ruled_test = treeform.check_coordinate_placement(under_test, PLATFORM_GROUPS)
 
     # assert: neither is rejected, and the count says the rule ruled on NEITHER - a family is outside it
-    assert (ruled_build, ruled_release) == (0, 0)
+    assert (ruled_build, ruled_test) == (0, 0)
 
 
 def test_a_group_named_coordinate_under_its_own_group_is_ruled_on_rather_than_merely_not_rejected():
     """The count is the difference between "the rule agreed" and "the rule never looked"."""
     # arrange
-    flat = {"build": {"image": {"task": "build:image"}}}
+    flat = {"build": {"image": {"command": "build:image"}}}
 
     # act
     ruled = treeform.check_coordinate_placement(flat, PLATFORM_GROUPS)
@@ -306,7 +309,7 @@ def test_a_group_named_coordinate_in_a_subgroup_of_its_group_passes():
     """Only the first path segment decides. `support git` is still `support`, so a coordinate filed one
     shelf deeper inside its own group runs in the group it names."""
     # arrange
-    flat = {"support.git": {"install": {"task": "support:install"}}}
+    flat = {"support.git": {"install": {"command": "support:install"}}}
 
     # act
     ruled = treeform.check_coordinate_placement(flat, PLATFORM_GROUPS)
@@ -319,7 +322,7 @@ def test_a_bare_task_name_is_outside_the_rule_entirely():
     """A name without a colon is this manifest's own task, not a coordinate - there is no namespace to
     read, and a product's `wheel` under any group it likes is none of this rule's business."""
     # arrange
-    flat = {"test": {"wheel": {"task": "wheel"}, "all": {"depends_on": ["wheel"]}}}
+    flat = {"test": {"wheel": {"command": "wheel"}, "all": {"depends_on": ["wheel"]}}}
 
     # act
     ruled = treeform.check_coordinate_placement(flat, PLATFORM_GROUPS)
@@ -333,7 +336,7 @@ def test_with_no_catalogue_there_are_no_groups_and_every_namespace_is_a_family()
     platform, so `build:image` under `test` is not a violation there - it is a coordinate that resolves
     to nothing, which `resolve` reports in its own words rather than this rule pre-empting it."""
     # arrange
-    flat = {"test": {"image": {"task": "build:image"}}}
+    flat = {"test": {"image": {"command": "build:image"}}}
 
     # act
     ruled = treeform.check_coordinate_placement(flat, frozenset())
@@ -362,8 +365,8 @@ def _placements(text: str) -> dict:
               for area, node in catalogue.groups.items() if node.get("transparent")}
     tree = treeform.tree_from_areas(data, phases)
     merged = treeform.merge(catalogue.groups, tree,
-                            product_tasks=dict(data.get("tasks") or {}),
-                            catalogue_tasks=catalogue.tasks, locked=True)
+                            product_commands=dict(data.get("commands") or {}),
+                            catalogue_commands=catalogue.commands, locked=True)
     return treeform.lower(treeform.elide_transparent(merged)[0])[1]
 
 
@@ -392,45 +395,46 @@ def test_this_repositorys_own_manifest_still_loads_with_the_rule_on_the_load_pat
     mf = manifest_mod.load(text, catalogue=catalogue_mod.load())
 
     # assert: the two-axis case is the one to name - a family coordinate filed under `build`
-    assert mf.commands["build"]["site"].impl
+    assert mf.tasks["build"]["site"].impl
 
 
 #: agile-cockpit's placements, reproduced here because the manifest itself lives in another repository
 #: and this public kernel cannot read it. Every command that carries a COORDINATE is copied verbatim -
-#: which is the whole of what this rule reads - and the product-local bodies behind its bare `task:`
+#: which is the whole of what this rule reads - and the product-local bodies behind its bare `command:`
 #: names are stubbed, since the rule never looks at them.
 AGILE_COCKPIT = textwrap.dedent("""
     product: agile-cockpit
-    tasks:
+    words: 2
+    commands:
       serve: { impl: "orchestrator.cli:serve", help: "Serve it." }
       up:    { impl: "orchestrator.cli:up",    help: "Bring it up." }
       down:  { impl: "orchestrator.cli:down",  help: "Take it down." }
     ci:
       build:
-        commands:
-          build: { task: "build:image", with: { name: app } }
+        tasks:
+          build: { command: "build:image", with: { name: app } }
       test:
-        commands:
-          typecheck-python: { task: "test:typecheck-python" }
-          unit:   { task: "test:gate", with: { name: unit } }
-          system: { task: "test:gate", with: { name: system } }
-          report: { task: "test:report" }
-          image:  { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+        tasks:
+          typecheck-python: { command: "test:typecheck-python" }
+          unit:   { command: "test:gate", with: { name: unit } }
+          system: { command: "test:gate", with: { name: system } }
+          report: { command: "test:report" }
+          image:  { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
       release:
-        commands:
-          image: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }
+        tasks:
+          image: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
     cd:
       deploy:
-        commands:
-          up:   { task: up }
-          down: { task: down }
+        tasks:
+          up:   { command: up }
+          down: { command: down }
           all:  { help: "Build and start.", depends_on: [build, up], stop_on_failure: true }
     support:
-      commands:
-        serve: { task: serve }
+      tasks:
+        serve: { command: serve }
       groups:
         git:
-          commands:
+          tasks:
             commit: {}
             push: {}
             prune-branches: {}
@@ -460,8 +464,8 @@ def test_the_agile_cockpit_manifest_still_loads_with_the_rule_on_the_load_path()
     mf = manifest_mod.load(AGILE_COCKPIT, catalogue=catalogue_mod.load())
 
     # assert
-    assert mf.commands["build"]["build"].impl
-    assert mf.commands["release"]["image"].impl
+    assert mf.tasks["build"]["build"].impl
+    assert mf.tasks["release"]["image"].impl
 
 
 # --- the website quotes the refusal, so the website is held to it --------------------------------------
@@ -492,7 +496,7 @@ def _quoted_refusal() -> str:
 
 def test_the_website_quotes_the_refusal_word_for_word():
     # arrange: the very placement the page uses as its example
-    flat = {"test": {"image": {"task": "build:image"}}}
+    flat = {"test": {"image": {"command": "build:image"}}}
 
     # act
     with pytest.raises(ValueError) as caught:
@@ -528,7 +532,8 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
     against that shelf (38). Since si#1272 simplon places `build:m2-library`, `build:maven-pack`, `test:maven` and
     `release:maven`, and the catalogue `support:model-show` (si#1333) and `support:model-migrate` (si#1219).
     Since si#1399 simplon places `support:pins` on itself, and since si#1418 `build:model` and `test:model-verify` a second
-    time each, for its architecture, and `build:model-decorate`."""
+    time each, for its architecture, and `build:model-decorate`. Since si#1422 the four `docs:` tasks it places are
+    `build:` and `support:` ones, so the rule holds them too."""
     # arrange
     calls = []
     original = treeform.check_coordinate_placement
@@ -543,4 +548,4 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
         ownmanifest.loaded()
 
     # assert
-    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 32]
+    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 36]

@@ -1,4 +1,4 @@
-"""`docs:workflows-census` (si#1022): per reachable product, which workflows the kernel derives and which stay the
+"""`support:workflows-census` (si#1022): per reachable product, which workflows the kernel derives and which stay the
 product's own, and why - measured over the GitHub API and written to a dated data file a site renders.
 
 WHY A TASK AND NOT A PAGE. The 2026-12-08 consistency review computed this table once with a scratch script.
@@ -73,7 +73,7 @@ import yaml
 
 from simplon.adapters import github, githubpackages, modelstart
 from simplon.kernel import log, secrets
-from simplon.manifest import context, modelfiles
+from simplon.manifest import context, modelfiles, treeform, yamlwords
 from simplon.manifest.layout import validate_relative_dir
 from simplon.tasks import gitops, workflowgen
 
@@ -156,6 +156,10 @@ def classify(manifest: str, workflows: Mapping[str, str], where: str) -> tuple[R
         raise github.Unanswered(f"{where} is not YAML, so its workflows cannot be classified: {broken}") from None
     if not isinstance(data, Mapping):
         raise github.Unanswered(f"{where} is not a mapping, so its workflows cannot be classified")
+    try:
+        treeform.check_words(data, where)
+    except ValueError as other:
+        raise github.Unanswered(f"its workflows cannot be classified: {other}") from None
     section = data.get("workflows") or {}
     if not isinstance(section, Mapping):
         raise github.Unanswered(f"{where}: `workflows:` is not a mapping, so its workflows cannot be classified")
@@ -189,8 +193,8 @@ def is_estate(manifest: str) -> bool:
     artifacts = data.get("artifacts") or {}
     built = [one for one in artifacts.values()
              if not (isinstance(one, Mapping) and one.get("kind") == "image" and "dockerfile" not in one)]
-    commands = [phase for phase in (data.get("ci") or {}).values() if isinstance(phase, Mapping) and phase.get("commands")]
-    return bool(data.get("cd") or data.get("carriers")) and not (built or commands or data.get("suites") or data.get("tasks"))
+    commands = [phase for phase in (data.get("ci") or {}).values() if isinstance(phase, Mapping) and phase.get(yamlwords.MEMBERS)]
+    return bool(data.get("cd") or data.get("carriers")) and not (built or commands or data.get("suites") or data.get(yamlwords.BODIES))
 
 
 def _listing(get: Get, repository: str, path: str) -> list[Mapping[str, object]]:

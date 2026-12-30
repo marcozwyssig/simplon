@@ -1077,7 +1077,7 @@ class _Answerable(Protocol):
     """What `_WalkApp` needs of the thing on the other side of a keypress - `tasks.walk.Prompt`.
 
     STRUCTURAL AND NOT AN IMPORT, deliberately. A `tasks` module imports the orchestrator and never the
-    other way round, and a walk's vocabulary is a task's business: the runner's business is only that
+    other way round, and a walk's vocabulary is a command's business: the runner's business is only that
     something is waiting for a yes or a no. Taking it by shape keeps that layering intact with no
     `TYPE_CHECKING` back-reference.
     """

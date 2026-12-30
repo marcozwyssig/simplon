@@ -10,7 +10,7 @@ the design is shaped this way before adopting it.
 > reusability.**
 
 That sentence is the design, and it is a blueprint rather than a figure of speech. Every noun in it
-names something you can point at: the process is a fixed set of groups, the technologies are what a task
+names something you can point at: the process is a fixed set of groups, the technologies are what a command
 body shells out to, the link is a resolution step in the loader with a name, and *structure* and
 *reusability* are each a short list of things the loader refuses to do. This chapter takes it apart noun
 by noun, and only then gets to the question a hand-written delivery script answers by default - why not
@@ -54,13 +54,13 @@ There is one tree, so there is no second way to bring a group into existence. Th
 vocabulary hold: `test` means *verify* in every product that uses the kernel, and `deploy prod up` reads
 the same to somebody who has never seen this particular product before.
 
-### The technologies are behind a task, never in the vocabulary
+### The technologies are behind a command, never in the vocabulary
 
 Nothing above mentions pytest, Hugo, Docker, Allure, mypy, git or a package registry. Those live one
-layer down, each behind a **task**: a body plus a coordinate that names it.
+layer down, each behind a **command**: a body plus a coordinate that names it.
 
 ```yaml
-docs:site:
+build:site:
   impl: simplon.tasks.site:build
   help: "Build the documentation website with Hugo in Docker"
 test:gate:
@@ -71,7 +71,7 @@ vcs:commit:
   help: "git add -A + git commit -m."
 ```
 
-A coordinate is deliberately **not** a module path. `docs:site` is a name in the catalogue's coordinate
+A coordinate is deliberately **not** a module path. `build:site` is a name in the catalogue's coordinate
 space, and the body it points at can move inside the kernel without breaking a single product manifest.
 The technology is an implementation detail of the body, which is why swapping one is a kernel change and
 not a change to six manifests.
@@ -80,13 +80,13 @@ not a change to six manifests.
 
 Between the vocabulary and the technologies sits the manifest, and the linking is not a metaphor for
 "gluing things together" - it is one function. `treeform.resolve` walks every command in the tree and
-replaces its `task:` with the `impl:` the template names. On one side of that step there is a group path
+replaces its `command:` with the `impl:` the template names. On one side of that step there is a group path
 and a command name; on the other there is a `module:function`. Nothing in between is inferred:
 
 | what you wrote | what the step does |
 |---|---|
-| `task: "wheel"` — no colon | looks it up in **this manifest's** own `tasks:` |
-| `task: "docs:site"` — a colon | looks it up in the **platform catalogue** |
+| `command: "wheel"` (no colon) | looks it up in **this manifest's** own `commands:` |
+| `command: "build:site"` (a colon) | looks it up in the **platform catalogue** |
 
 One resolution rule, two sources, and the two name spaces cannot intersect - so nothing shadows anything
 and there is no precedence to remember. A name that resolves in neither is a load error that lists what
@@ -105,14 +105,14 @@ removes one way for a command line to lie about itself.
   offers, which your tree never mentions, is dropped from the assembled CLI instead - a menu entry that
   leads nowhere is worse than no entry.
 - **A command is an instance, never a body.** A command that writes `impl:` is refused with *"declare the
-  body once under `tasks:` and point this command at it with `task:`"*. There is one place a body is
+  body once under `commands:` and point this command at it with `command:`"*. There is one place a body is
   declared, so there is one place to change it.
 - **A collision breaks loudly.** Two different bodies under one command name is a load error that prints
   both by their real `module:function`, not a silent win for whichever dictionary was merged last.
 - **The group's shape is the platform's.** A product may add commands and sub-groups to a group it
   inherits; it may not rewrite that group's `help:` or its `env_first:`. Turning `env_first` off quietly
   would ungate every command underneath it.
-- **A declaration that renders nowhere fails.** A task key nobody reads, a `with:` pinning a parameter
+- **A declaration that renders nowhere fails.** A command key nobody reads, a `with:` pinning a parameter
   the body does not take, a parameter both pinned and given a `params:` entry it can no longer show - all
   of them are errors rather than silent no-ops.
 
@@ -129,25 +129,25 @@ in one product or in twenty:
 ```yaml
 ci:
   test:
-    commands:
-      unit:   { task: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
-      system: { task: "test:gate", with: { name: "system" }, help: "Run the system suite." }
+    tasks:
+      unit:   { command: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
+      system: { command: "test:gate", with: { name: "system" }, help: "Run the system suite." }
 ```
 
 Two commands, one body, and the difference between them is data. What a product supplies is exactly
 that: the pinned image tag, where its sources are, which suite level to run. The mechanism is the
 kernel's; the values are the product's; the manifest section where they meet is the seam that makes a
-catalogue task a promise to several products rather than a convenience for one.
+catalogue command a promise to several products rather than a convenience for one.
 
 The consequence that matters is the one you feel on a bad day: the fix to a body reaches every product
 on the next version bump, and **there is no second copy to forget.** The test for whether a body belongs
-in the kernel at all is written down in [Writing a task](../../how/tasks/) - can it be written
+in the kernel at all is written down in [Writing a command](../../how/tasks/) - can it be written
 without naming this product's directories, images or services?
 
 ## The same five verbs over very different work
 
 The vocabulary is fixed and the technologies are not. What makes that trade worth making is not visible
-from either half on its own - it becomes visible when you ask what *kind of work* the tasks are.
+from either half on its own - it becomes visible when you ask what *kind of work* the commands are.
 
 Delivering a component is not one activity. Version control, testing, documentation, packaging, the
 machine everything runs on: these are separate kinds of work, done with separate tools, frequently by
@@ -162,7 +162,7 @@ by the kind of work instead of by the phase it runs in:
 |---|---|---|
 | version control | `git`, `gh` | `vcs:commit`, `vcs:push`, `vcs:prune-branches`, `vcs:clean`, `vcs:submodules`, `vcs:maven-pin`, `vcs:auth-scopes`, `support:default-branch`, `release:tag`, `release:check`, `test:release-notes`, `test:stale-branch`, `test:denylist`, `support:sources` |
 | testing | pytest, mypy, Allure, docker, `brew`, PlantUML and Asciidoctor in their pinned images - and, for `test:walk`, a person at the terminal; nothing at all for `test:kernel-pins`, which only reads two pin files | `test:gate`, `test:accept`, `test:report`, `test:failures`, `test:typecheck-python`, `test:unit`, `test:walk`, `test:generated`, `test:image`, `test:image-provenance`, `test:file`, `test:homebrew-formula`, `test:homebrew-binary-formula`, `test:vsix`, `test:maven`, `test:nuget`, `test:kernel-pins`, `test:wheel`, `test:directory`, `test:host-file`, `test:host-gradle`, `test:host-msi`, `test:choco`, `test:plantuml`, `test:asciidoc` |
-| documentation | Hugo, docToolchain, the assembled command line itself, the product's own `.feature` files | `docs:site`, `docs:render`, `docs:reference`, `docs:acceptance`, `docs:workflows-census` |
+| documentation | Hugo, docToolchain, the assembled command line itself, the product's own `.feature` files | `build:site`, `build:documents`, `build:cli-reference`, `build:acceptance-page`, `support:workflows-census` |
 | packaging and publishing | `docker`, `oras`, `gh`, `dotnet`, Gradle on the host (the host's, or pinned by url and sha256 with a GraalVM, for `build:compile`), WiX 3.14 pinned by url and sha256 for `build:msi`, the runner's Chocolatey for `build:choco-pack`, the GitHub API, PyPI, Open VSX | `build:image`, `release:image`, `release:artifact`, `build:library`, `release:library`, `release:asset`, `release:github-unpublished`, `release:github-draft`, `release:github-attach`, `release:github-publish`, `release:notes`, `release:nuget`, `release:maven`, `release:conan`, `build:maven-pack`, `build:nuget-config`, `build:nuget-pack`, `build:nuget-restore`, `build:conan-cache`, `build:fetch`, `build:compile`, `build:msi`, `build:choco-pack`, `build:homebrew-formula`, `build:homebrew-binary-formula`, `build:image-file`, `release:homebrew-tap`, `build:vsix-pack`, `release:open-vsx`, `release:pypi`, `release:pin-pr` |
 | the machine and its services | `oras`, `docker compose`, `claude`, `sudo`/`usermod`, `systemctl`, `docker system prune`, `docker buildx prune`, `docker image prune`, `docker builder prune`, `df`, `systemd-detect-virt`, `apt-get` - and nothing at all for `support:environments`, which only reads the manifest, and `support:layout`, which only lists the product's directories | `support:install`, `support:nexus`, `support:claude-plugins`, `support:claude-md`, `support:environments`, `runner:privileges`, `runner:disk-hygiene`, `runner:arm64`, `runner:disk-preflight`, `runner:disk-cleanup`, `support:docker-preflight`, `support:disk-guard`, `runner:docker-preflight`, `support:toolchain`, `toolchain:run`, `support:layout` |
 | running things | the backend a product registers, `oras` for a client install, and - for the machine underneath - Pulumi and Ansible, each in a pinned container; for `deploy:dev-servers`, the product's own dev servers on the host; for `deploy:compose`, `docker compose` on the host; for the stack operations, Portainer and the Docker it manages | `deploy:up`, `deploy:down`, `deploy:carrier`, `deploy:dev-servers`, `deploy:compose`, `deploy:stop`, `deploy:start`, `deploy:version`, `deploy:run`, `monitor:status`, `monitor:collect-logs` |
@@ -184,7 +184,7 @@ held to it by the suite rather than believed.
 
 The testing row's middle column names one thing that is not a tool, and that is the honest half of
 si#205's change. `test:walk` shells out to nothing: it reads the same `.feature` files the documentation
-row's `docs:acceptance` reads and asks a person to answer each step. It is testing work all the same,
+row's `build:acceptance-page` reads and asks a person to answer each step. It is testing work all the same,
 because it produces the one thing the four beside it produce - a verdict, red or green, addressed to the
 same `<feature file>:<scenario>` key the archive uses - and the row would be lying about what verifies
 this product if it left the only mode a customer can drive out of the list.
@@ -194,20 +194,18 @@ than an untidiness. `release:tag` is version-control work that happens in the re
 `test:release-notes` is version-control work that happens in the test phase - it reads tags and merge
 subjects and shells out to nothing else, so filing it under *testing* would have put `git` in that row's
 middle column and cost this page the one claim it is making;
-`docs:site` is documentation work that simplon files under `build` and another product could file under
-`release`. Which half of a coordinate decides which is the placement-or-family rule, in [The five
+`build:site` is documentation work that happens in the build phase. Which half of a coordinate decides which is the placement-or-family rule, in [The five
 phases](../../with-what/phases/#what-the-catalogue-offers-today).
 
 One word does double duty across the two, and it is worth naming rather than leaving for a reader to
 trip over: **`test` is a phase, and testing is a kind of work.** They are not the same thing said
-twice - `docs:reference` is documentation work that runs in the `build` phase, and a product that
-renders its site as part of shipping puts documentation work in `release`. Where this page says
+twice - `build:cli-reference` is documentation work that runs in the `build` phase. Where this page says
 *phase* it means one of the six groups; where it says *kind of work* it means a row of the table
 above.
 
 {{< callout type="info" >}}
 **A word this page does not use.** The goal this section comes from calls these *disciplines*. That
-word is already spoken for here: [Writing a task](../../how/tasks/) uses "discipline" for
+word is already spoken for here: [Writing a command](../../how/tasks/) uses "discipline" for
 self-restraint - *the discipline that keeps the catalogue honest* - and so does the kernel's own source,
 throughout. Two meanings of one word across one site is worse than a plainer word, so this page says
 **kinds of work**, and "discipline" keeps meaning rigour.
@@ -216,22 +214,22 @@ throughout. Two meanings of one word across one site is worse than a plainer wor
 **Running things** was the row that used to be missing, and half of it still is. si#235 put `deploy:up`
 and `deploy:down` in the table: they say which version goes out and prove it exists. si#5 added the
 third, `deploy:carrier`, which makes the machine the other two deploy onto - and it is the first place
-the kernel drives a tool it does not ship, in a container, the way `docs:render` does. What the
+the kernel drives a tool it does not ship, in a container, the way `build:documents` does. What the
 catalogue still carries little for is the provider half of running things, the part that talks to a Proxmox or a
 cloud account. Not because it is not real work, but because those tools belong
 to the shared environment
 rather than to the product, and who should own them is still open. `deploy` has since gained the two
-tasks that say WHICH version goes out, and `monitor` the two that read back what runs; neither is that half. See
+commands that say WHICH version goes out, and `monitor` the two that read back what runs; neither is that half. See
 [The five phases](../../with-what/phases/#the-empty-rib).
 
 ## Why the technology travels in a container
 
-A task body shells out to a tool, which raises the question the section above walked past: *where does
+A command body shells out to a tool, which raises the question the section above walked past: *where does
 the tool come from?* There are two answers, and the kernel does not give the same one everywhere.
 
 The first is to provision the machine - install Hugo, install docToolchain, write the versions down
 somewhere, and hope the next machine gets the same ones. The second is to **bring the tool with the
-task**: name an image, run the tool inside it, and let the build depend on that image instead of on
+command**: name an image, run the tool inside it, and let the build depend on that image instead of on
 whatever happens to be installed where it runs. The second is what the two documentation renders do,
 and it is what those two catalogue entries mean when they say *in Docker*:
 
@@ -261,7 +259,7 @@ section, are in [The manifest](../../how/manifest/#product-data-sections).
 
 A page that only listed the upside would be recommending something it had not used.
 
-- **The pin fixes the version; a cache is what makes it repeatable.** `docs:site` runs
+- **The pin fixes the version; a cache is what makes it repeatable.** `build:site` runs
   `hugo mod get <module>@<version>` before *every* build, and hugo resolves the module a second time
   while building - so with nothing kept on the host, both went to the network on every run and a build
   with nothing changed since the last one was impossible without one. Reproducible without being
@@ -275,7 +273,7 @@ A page that only listed the upside would be recommending something it had not us
 - **A green Hugo proves nothing about the pictures, so the build checks them separately.** Hugo emits a
   Mermaid block into the HTML whether or not the Mermaid parses, because the diagram is drawn in the
   reader's browser and not during the build. Measured: a one-character error in the source gives exit
-  code 0, a full page count, and the broken text verbatim in the published page. `docs:site` therefore
+  code 0, a full page count, and the broken text verbatim in the published page. `build:site` therefore
   renders every Mermaid block in the site source with a pinned `mermaid-cli` after Hugo has run, and is
   red with the page and the line when one of them does not draw. Two costs come with that: a second
   image is pulled on any build that has a diagram in it, and the version it checks with is not
@@ -286,10 +284,10 @@ A page that only listed the upside would be recommending something it had not us
   the uid that ends up owning the output, and both directions of getting that wrong have been measured
   here. The rule and both measurements are in [A container that writes into a mount runs as
   `--user`](../../with-what/rules/#a-container-that-writes-into-a-mount-runs-as---user).
-- **A container that is not there is not the same as one that failed - and which of the two a task
-  chooses is the task's decision, not the container's.** For `docs:site`, no docker on the host is a
+- **A container that is not there is not the same as one that failed - and which of the two a command
+  chooses is the command's decision, not the container's.** For `build:site`, no docker on the host is a
   hint and a zero exit code, because the machine that runs the loop is not always the one that
-  publishes the page; docker present and no site produced is red. `docs:render` decides the other
+  publishes the page; docker present and no site produced is red. `build:documents` decides the other
   way and dies on a missing docker, so the two renders quoted above are a pair in how they get their
   tool and not in what they do when it is absent. The distinction is a rule of its own: [A missing
   tool is not a failed tool](../../with-what/rules/#a-missing-tool-is-not-a-failed-tool).
@@ -332,7 +330,7 @@ option types, the defaults and the help are all built from it.
 stack to Portainer, or provisioning the host's tooling. It works. It is four hundred lines in one
 product's `scripts/` directory, and the next product that needs it either copies those four hundred lines
 or does without. Copies drift; the second copy is the one that never gets the fix. A capability that is a
-catalogue task has no second copy.
+catalogue command has no second copy.
 
 **Nowhere to put "and be careful about X".** The uid a container writes as, the difference between a tool
 that is missing and a tool that failed, the reason a step must use the interpreter that is running rather

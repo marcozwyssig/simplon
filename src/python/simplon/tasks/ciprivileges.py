@@ -36,7 +36,7 @@ INCLUDEDIR = "#includedir /etc/sudoers.d"
 
 
 def _user_exists(user: str) -> bool:
-    import pwd  # POSIX only; imported here so the CLI that places this task assembles on Windows (si#1263)
+    import pwd  # POSIX only; imported here so the CLI that places this command assembles on Windows (si#1263)
     try:
         pwd.getpwnam(user)
         return True

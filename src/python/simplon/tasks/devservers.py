@@ -1,4 +1,4 @@
-"""`deploy:dev-servers` (si#921): a product's dev servers, parsed, supervised as one group, and the task body.
+"""`deploy:dev-servers` (si#921): a product's dev servers, parsed, supervised as one group, and the command body.
 
 `parse_servers` is PURE, like `toolchain`'s `_mounts` and `declared_caches`: it reads a value and either returns the
 servers or raises `ValueError` naming the server and the key. The body turns the error into the refusal.
@@ -30,7 +30,7 @@ the run as it would have anyway. One not ready in time ends the group with rc 1,
 probe result. A server without `ready:` is said once to have no readiness check: nothing checked is not
 "ready".
 
-`dev_servers` is the task body. Its order is the refusal order: the container route, a non-local environment,
+`dev_servers` is the command body. Its order is the refusal order: the container route, a non-local environment,
 a missing `cwd`, every `venv:` (a failed pip install is pip's rc, nothing starts), a program that is missing
 (or, for a known toolchain program, does not run), then every `prepare` (under the same supervisor, as a
 one-member group), then `ports.free` for every declared port, then the group. Each refusal is a
@@ -265,7 +265,7 @@ _SIGNAL_WHY = {signal.SIGINT: "Ctrl-C", signal.SIGTERM: "SIGTERM",
 
 @dataclass(frozen=True)
 class Ending:
-    """Why the run ended. `server` is the server that ended it, None when a signal did; `rc` the task's exit
+    """Why the run ended. `server` is the server that ended it, None when a signal did; `rc` the command's exit
     code; `why` a short sentence for the last line."""
     server: str | None
     rc: int
@@ -544,7 +544,7 @@ def _wait_empty(alive: Sequence[_Running], selector: selectors.BaseSelector,
     return left
 
 
-# --- the task body ---------------------------------------------------------------------------------------
+# --- the command body ---------------------------------------------------------------------------------------
 
 #: The toolchain that provides a program, for the refusal's hint. A run-time message, not a load-time rule
 #: tying `argv[0]` to a toolchain (spec 4.2): a program this table does not know is refused without a hint.
@@ -726,7 +726,7 @@ def _hint(program: str) -> str:
 def _prepare(server: Server, root: Path, path_prefix: Path, where: str) -> int | None:
     """Run `server.prepare` in the foreground, in the server's cwd and environment, its output prefixed
     `[<name> prepare] `, under the group's own supervisor as a one-member group: a Ctrl-C ends it and its
-    process group. None when it succeeded; otherwise the task's rc, after the last line saying so."""
+    process group. None when it succeeded; otherwise the command's rc, after the last line saying so."""
     step = replace(server, name=f"{server.name} prepare", argv=server.prepare, port=None, prepare=(), ready=None)
     log.info(f"{server.name}: prepare: {shlex.join(server.prepare)}")
     ending, _, returncode = _supervise([step], root, path_prefix, GRACE_S, where, None)

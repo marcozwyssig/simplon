@@ -21,6 +21,7 @@ COMMAND = "democtl deploy up"
 
 _MANIFEST = """\
 product: democtl
+words: 2
 cd:
   default: dev
   environments:
@@ -174,6 +175,7 @@ def test_a_malformed_venv_names_server_and_key(raw: object) -> None:
 
 _VENV_MANIFEST = """\
 product: democtl
+words: 2
 cd:
   default: dev
   environments:

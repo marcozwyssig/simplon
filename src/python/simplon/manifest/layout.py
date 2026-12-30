@@ -27,7 +27,7 @@ WHY THESE KEYS. Every key here has a reader, and a key with no reader is decorat
 release has to keep working. `build_root` and `tests` are read by the toolchain runner and the test
 report today. `template`, `projects`, `project_tests` and `outputs` (si#936, the `src/<technology>/<project>`
 directory template) have these readers today: `template` is read by `testrun` (the reports default and the
-suite venvs), the docs task (its output directory) and `init`; `outputs` by `outputs.for_kind(kind, project)`
+suite venvs), the docs command (its output directory) and `init`; `outputs` by `outputs.for_kind(kind, project)`
 (no kernel caller yet) and the layout report; `projects` and `project_tests` only by the layout report
 (`support layout`) for now. The generators (e.g. the build-file generator's `src/<name>/` assumption) do not
 read them yet. `python_roots` (si#1053) is read by the renderer of the launchers: each goes on PYTHONPATH after the
@@ -36,7 +36,7 @@ orchestrator's own root. `sources:`,
 not kept.
 
 LIBRARY BY INTENT, in `simplon.cli.surface`'s sense, and it names no product: a manifest-section vocabulary
-that is pure and has no I/O in it, the same shape as `carrierspec` and `deployment`. A product's own task
+that is pure and has no I/O in it, the same shape as `carrierspec` and `deployment`. A product's own command
 body has the same question the kernel's do - where does my build run, where do my tests live - and this is
 the one place that answers it. No product imports it today.
 
@@ -254,7 +254,7 @@ def validate_relative_dir(value: str, what: str, hint: str, *, inside: str = "th
     and `output` are read from a manifest and then handed to `shutil.rmtree` (#2), so the second one turns
     a leading slash into a deleted directory somewhere else entirely. Same rule, same escape, one place.
 
-    It lives in `layout`, beside the other answer to "where in the tree", and not in `bootstrap`: tasks
+    It lives in `layout`, beside the other answer to "where in the tree", and not in `bootstrap`: commands
     and `outputs` share it, and `bootstrap` is the cli component they may not import (si#392).
     """
     trimmed = (value or "").strip()

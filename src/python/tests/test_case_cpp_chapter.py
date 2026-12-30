@@ -176,7 +176,7 @@ def _raw() -> dict:
 
 def _bodies() -> dict[str, dict]:
     """The `with: body:` block of every build command the fixture declares, by command name."""
-    commands = _raw()["ci"]["build"]["commands"]
+    commands = _raw()["ci"]["build"]["tasks"]
     found = {name: spec["with"]["body"] for name, spec in commands.items()}
     if not found:
         raise ValueError(f"{FIXTURE} declares no build command, so nothing could be compared")
@@ -404,7 +404,7 @@ def test_every_catalogue_coordinate_the_chapter_names_exists():
     """
     # arrange
     catalogue = catalogue_mod.load()
-    known = set(catalogue.tasks)
+    known = set(catalogue.commands)
     namespaces = {coordinate.split(":")[0] for coordinate in known}
     assert namespaces, "the catalogue carries no task at all, so this test is ruling on nothing"
     pattern = rf"`(({'|'.join(sorted(namespaces))}):[a-z][a-z0-9-]*)`"
@@ -513,9 +513,9 @@ def test_the_block_the_chapter_shows_the_scaffolder_writing_is_the_one_it_writes
     """
     # arrange
     manifest = tmp_path / "cppdemo.yaml"
-    manifest.write_text("product: cppdemo\nci:\n  build:\n    commands: {}\n", encoding="utf-8")
+    manifest.write_text("product: cppdemo\nwords: 2\nci:\n  build:\n    tasks: {}\n", encoding="utf-8")
     monkeypatch.setattr(toolchain, "_manifest_path", lambda: manifest)
-    quoted = [block for block in _blocks("text") if "task: toolchain:run" in block]
+    quoted = [block for block in _blocks("text") if "command: toolchain:run" in block]
 
     # act
     toolchain.scaffold(LANGUAGE, version=VERSION)
@@ -568,7 +568,7 @@ def test_the_scaffolded_manifest_now_assembles_and_the_chapter_says_so(tmp_path,
     """
     # arrange
     manifest = tmp_path / "cppdemo.yaml"
-    manifest.write_text("product: cppdemo\nci:\n  build:\n    commands: {}\n", encoding="utf-8")
+    manifest.write_text("product: cppdemo\nwords: 2\nci:\n  build:\n    tasks: {}\n", encoding="utf-8")
     monkeypatch.setattr(toolchain, "_manifest_path", lambda: manifest)
     toolchain.scaffold(LANGUAGE, version=VERSION)
     parsed = manifest_mod.load(manifest.read_text(encoding="utf-8"), catalogue=catalogue_mod.load())
@@ -748,7 +748,7 @@ def test_the_empty_ribs_count_the_chapter_names_is_the_catalogues_own():
     # arrange
     catalogue = catalogue_mod.load()
     empty = {group for group in catalogue.groups
-             if not any(coordinate.startswith(f"{group}:") for coordinate in catalogue.tasks)}
+             if not any(coordinate.startswith(f"{group}:") for coordinate in catalogue.commands)}
 
     # act / assert: `deploy` is no longer one of them - si#235 gave it `deploy:up` and `deploy:down` -
     # so the chapter says ALL BUT empty rather than naming it as one of a pair. The count is still read

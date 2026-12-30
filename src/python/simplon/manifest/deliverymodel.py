@@ -11,7 +11,7 @@ is never refused for a key: the loader judges keys, and it reads the same ones a
 class of its resource (si#647), so it is the one value that must be known here.
 
 ORDER. The keys of a record (a command's `task:`, `with:`) are read by name, so they come in the M2's order. Names an
-author chose (commands, artifacts, tasks, `with:` keys) and lists keep the order written, and `Exported.ordered` names
+author chose (commands, artifacts, commands, `with:` keys) and lists keep the order written, and `Exported.ordered` names
 those mappings for the comparison.
 
 COMMENTS. Every comment line becomes a `//` line above the entry it stood above, or, for one behind a value, above that
@@ -34,10 +34,11 @@ from typing import NamedTuple
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
+from simplon.manifest import yamlwords
 from simplon.manifest.catalogue import Catalogue
 from simplon.manifest.manifestmodel import KERNEL_SECTIONS, ModelExportError
 from simplon.manifest.modelschema import KINDS, RECORDS, SECTIONS, Field
-from simplon.model.task import mangle
+from simplon.model.work import mangle
 
 Path = tuple[str | int, ...]
 
@@ -154,7 +155,7 @@ class _Export:
             for name, group, path in self.groups_of(area):
                 self.name_group(name, group, path, self.names, "group", self.root, ())
         self.artifacts = self.refs("artifacts", "artifact")
-        self.tasks = self.refs("tasks", "task")
+        self.tasks = self.refs(yamlwords.BODIES, "task")
         self.members = {self.member(command): command.ref for command in self.commands}
         self.paths = {" ".join(command.words): command.ref for command in self.commands}
 
@@ -189,7 +190,7 @@ class _Export:
                    above: tuple[str, ...]) -> None:
         own = self.group_names[path] = names(name, prefix)
         ref, words, inner = f"{owner}.{own}", (*above, name), _Names()
-        for kind in ("commands", "groups"):
+        for kind in (yamlwords.MEMBERS, "groups"):
             below = group.get(kind)
             if not isinstance(below, Mapping) or not all(isinstance(v, Mapping) for v in below.values()):
                 continue
@@ -305,8 +306,8 @@ class _Export:
             return [self.texts(prop, value, path)] if fits else None  # type: ignore[arg-type]
         if shape == "kind":
             return [_Assign(prop, [(KINDS[value], path)], path)] if isinstance(value, str) and value in KINDS else None
-        if shape == "task":
-            ref = self.task(value)
+        if shape == "command":
+            ref = self.command_ref(value)
             return [_Assign(prop, [(ref, path)], path)] if ref else None
         if shape == "plan":
             return self.plan(prop, value, path, self.members)
@@ -332,7 +333,7 @@ class _Export:
             block.prop = prop
         return blocks
 
-    def task(self, value: object) -> str:
+    def command_ref(self, value: object) -> str:
         if not isinstance(value, str):
             return ""
         if value in self.tasks:
@@ -396,7 +397,7 @@ class _Export:
             text = self.printable(rest.pop("help"), (*path, "help"))
             block.items.append(_Assign("help", [(_q(text), (*path, "help"))], (*path, "help")))
         placed: list[_Item] = []
-        for kind in ("commands", "groups"):
+        for kind in (yamlwords.MEMBERS, "groups"):
             below = rest.get(kind)
             if not isinstance(below, Mapping) or not below or not all(isinstance(v, Mapping) for v in below.values()):
                 continue
@@ -413,17 +414,17 @@ class _Export:
         return block
 
     def command(self, key: str, spec: Mapping, path: Path) -> _Block:
-        """`run` a task, `plan` other commands, or `bundle` what a plan built into the release."""
-        prop, cls = "run", "simplon.pipeline.TaskCommand"
-        if "task" not in spec and "depends_on" in spec:
-            prop, cls = (("bundle", "simplon.pipeline.ReleaseCommand") if "produces" in spec
-                         else ("plan", "simplon.pipeline.AggregateCommand"))
+        """`run` a command, `plan` other tasks, or `bundle` what a plan built into the release."""
+        prop, cls = "run", "simplon.pipeline.Task"
+        if yamlwords.RUNS not in spec and "depends_on" in spec:
+            prop, cls = (("bundle", "simplon.pipeline.ReleaseTask") if "produces" in spec
+                         else ("plan", "simplon.pipeline.AggregateTask"))
         return self._with(_keyed(prop, self.command_names[path], key, path), self.record(spec, path, cls))
 
     def top(self) -> _Block:
         root = _keyed("", self.product, self.key, ("product",))
         document = self.document
-        left = [key for key in document if key != "product"]
+        left = [key for key in document if key not in ("product", yamlwords.KEY)]  # the template writes the key line
         for area in _AREAS:
             node = document.get(area)
             if not isinstance(node, Mapping) or not node:
@@ -452,7 +453,7 @@ class _Export:
 
     def known(self, section: Field, value: object, path: Path) -> list[_Item] | None:
         """One kernel section. The entries of `artifacts` and `tasks` were named before anything referred to them."""
-        named = {"artifacts": self.artifacts, "tasks": self.tasks}.get(section.key)
+        named = {"artifacts": self.artifacts, yamlwords.BODIES: self.tasks}.get(section.key)
         if named is None:
             return self.typed(section, value, path, self.names)
         if not named or not isinstance(value, Mapping) or not all(isinstance(v, Mapping) for v in value.values()):
@@ -672,7 +673,7 @@ def _placed_words(groups: Mapping[str, dict]) -> set[str]:
     """The words of the commands the catalogue places, at any depth."""
     words: set[str] = set()
     for node in groups.values():
-        words |= {*(node.get("commands") or {}), *_placed_words(node.get("groups") or {})}
+        words |= {*(node.get(yamlwords.MEMBERS) or {}), *_placed_words(node.get("groups") or {})}
     return words
 
 
@@ -694,7 +695,7 @@ def export(text: str, document: Mapping[str, object], catalogue: Catalogue) -> E
 
     ModelExportError when the document holds something the model cannot say, or when a comment was lost on the way: the
     count is taken from both texts, not from what this module believes it wrote."""
-    export_ = _Export(document, frozenset(catalogue.tasks), frozenset(_placed_words(catalogue.groups)))
+    export_ = _Export(document, frozenset(catalogue.commands), frozenset(_placed_words(catalogue.groups)))
     root = export_.top()
     comments = yaml_comments(text)
     render = _Render(root, _placed(comments, _entries(yaml.compose(text, Loader=yaml.SafeLoader))))

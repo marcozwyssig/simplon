@@ -9,19 +9,20 @@ from simplon.manifest import load as manifest_mod
 
 _PRODUCT = """
 product: app
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/owner, repository: app, tag: "1", dockerfile: Dockerfile }
   site: { kind: directory, path: build/site, media_type: application/zip, registry: ghcr.io/owner, repository: s, tag: a }
   checked: { kind: test-result, path: build/test/u.json }
-tasks:
+commands:
   probe: { impl: "simplon.test_impls:nullary", help: probe, input: { it: { accepts: %(kind)s } }, output: { res: { accepts: test-result } } }
 ci:
   test:
-    commands:
-      it: { task: probe, consumes: { it: %(name)s }, produces: { res: checked } }
+    tasks:
+      it: { command: probe, consumes: { it: %(name)s }, produces: { res: checked } }
   release:
-    commands:
-      push: { task: "release:%(task)s", consumes: { %(kind)s: %(name)s, evidence: [checked] }, with: { also: %(also)s } }
+    tasks:
+      push: { command: "release:%(task)s", consumes: { %(kind)s: %(name)s, evidence: [checked] }, with: { also: %(also)s } }
 """
 TASKS = [("image", "image", "app"), ("artifact", "directory", "site")]
 
@@ -41,4 +42,4 @@ def test_anything_but_a_list_of_tags_is_refused_with_the_command_and_the_way_to_
 @pytest.mark.parametrize("task,kind,name", TASKS)
 @pytest.mark.parametrize("also,read", [("[latest]", ["latest"]), ("[latest, stable]", ["latest", "stable"]), ("[]", [])])
 def test_a_list_of_tags_is_read_as_written(task, kind, name, also, read):
-    assert _load(task, kind, name, also).commands["release"]["push"].with_["also"] == read
+    assert _load(task, kind, name, also).tasks["release"]["push"].with_["also"] == read

@@ -58,7 +58,7 @@ class _Other:
 
 
 def _product(root: Path, monkeypatch, extra: str = "") -> None:
-    (root / "sample.yaml").write_text("product: sample\n" + extra)
+    (root / "sample.yaml").write_text("product: sample\nwords: 2\n" + extra)
     monkeypatch.setattr(context_mod, "_current", ProductContext("sample", root, root / "sample.yaml"))
 
 
@@ -250,8 +250,8 @@ def test_the_command_a_product_places_takes_the_pairs_on_its_command_line(projec
     # arrange
     root = project.parent
     (root / "sample.yaml").write_text(
-        "product: sample\nsupport:\n  groups:\n    firn:\n      commands:\n"
-        f"        regions-move: {{ task: \"support:firn-regions-move\", with: {{ image: \"{IMAGE}\", network: none }} }}\n")
+        "product: sample\nwords: 2\nsupport:\n  groups:\n    firn:\n      tasks:\n"
+        f"        regions-move: {{ command: \"support:firn-regions-move\", with: {{ image: \"{IMAGE}\", network: none }} }}\n")
     _rename(project, ("one", "uno"), ("two", "dos"))
     typed = ["--no-tui", "support", "firn", "regions-move", "--cwd", "app"]
     pairs = [word for pair in BOTH for word in ("--pairs", pair)]

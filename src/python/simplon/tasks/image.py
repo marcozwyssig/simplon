@@ -130,7 +130,7 @@ from typing import Any
 
 from simplon.manifest import artifactsection, context, outputs, ports
 from simplon.model import artifactschema
-from simplon.model.command import TaskCommand
+from simplon.model.work import Task
 from simplon.manifest import results as results_mod
 from simplon.adapters import docker, github, githubpackages, hostpath, labinstance, nexusclient, pins, systempackages
 from simplon.kernel import limits, log, secrets
@@ -207,7 +207,7 @@ class Image:
 
 
 def _for_a_local_image(coordinate: str) -> bool:
-    """si#1056: whether the task is one an image with only a `local:` name is for: its build and its two tests.
+    """si#1056: whether the command is one an image with only a `local:` name is for: its build and its two tests.
     `release:image` has nowhere to push it."""
     return coordinate == "build:image" or coordinate.startswith("test:image")
 
@@ -373,7 +373,7 @@ def declared(data: Mapping[str, object], name: str, source: str = "manifest",
     """The image `name` declares, validated LOUDLY.
 
     The four required keys are required to BE declared rather than defaulted, for the reason every
-    catalogue task states: each is a statement about a product's own tree or its own publishing target,
+    catalogue command states: each is a statement about a product's own tree or its own publishing target,
     and a kernel that assumed `Dockerfile` at the root would build the wrong thing - or nothing - for the
     next product. `registry` is required of every image a release may push, deliberately: the reference a
     build tags is the reference a release pushes, and an unqualified one is what docker resolves against
@@ -381,7 +381,7 @@ def declared(data: Mapping[str, object], name: str, source: str = "manifest",
     and publishing under another is how an image gets pushed somewhere nobody meant. An image that never leaves the
     machine says so with `local:` and neither registry key (si#1056), and `release:image` refuses it.
 
-    `coordinate` is the catalogue task asking - its NEEDS apply; a product's own call keeps `build:image`'s,
+    `coordinate` is the catalogue command asking - its NEEDS apply; a product's own call keeps `build:image`'s,
     the four keys it was always held to.
     """
     section, blame, _ = context.section(data, SECTION)
@@ -513,16 +513,16 @@ def missing_declared_paths(cfg: Image, root: Path) -> list[MissingPath]:
 
 def _outdated(cfg: Image, root: Path) -> list[str]:
     """si#1128: each `contexts:` file that is the firn editor's binary and was built from other sources than these, with
-    the command that builds it. A file another task makes is asked nothing: a fetched one is held to its sha256."""
+    the command that builds it. A file another command makes is asked nothing: a fetched one is held to its sha256."""
     from simplon.tasks import firnaggregate    # imports this module through imagefile
     manifest = context.current().manifest()
     lines = []
     for name, path in cfg.files:
-        makers = [manifest.commands[group][command] for group, command in ports.producers(manifest, name)]
-        if any(isinstance(spec, TaskCommand) and spec.task == firnaggregate.TASK for spec in makers):
+        makers = [manifest.tasks[group][command] for group, command in ports.producers(manifest, name)]
+        if any(isinstance(spec, Task) and spec.command == firnaggregate.COMMAND for spec in makers):
             why = firnaggregate.stale(name, root)
             if why:
-                lines.append(f"contexts: {name} - {path}: {why}; {run_first(name, firnaggregate.TASK)}")
+                lines.append(f"contexts: {name} - {path}: {why}; {run_first(name, firnaggregate.COMMAND)}")
     return lines
 
 
@@ -557,9 +557,9 @@ def run_platforms(name: str, declared: Sequence[str]) -> dict[str, list[tuple[st
     declared one"). A new image key would be a second source for what these commands already say.
     Reopens when a product runs an emulated image outside `test:image`."""
     out: dict[str, list[tuple[str, str]]] = {}
-    for group, members in context.current().manifest().commands.items():
+    for group, members in context.current().manifest().tasks.items():
         for command, spec in members.items():
-            if not (isinstance(spec, TaskCommand) and spec.task == "test:image"
+            if not (isinstance(spec, Task) and spec.command == "test:image"
                     and name in spec.consumes.get("image", ())):
                 continue
             pinned = str(spec.with_.get("platform") or "")
@@ -578,7 +578,7 @@ def resolve_tag(cfg: Image, tag: str, derived: str = "") -> str:
 
     The first two, for the reason `release:artifact` gives and then reuses here: most products know their
     tag as a constant and should not retype it on every call, while some only learn it after a build and
-    could not have declared one. A task that supported only the manifest would exclude the second kind.
+    could not have declared one. A command that supported only the manifest would exclude the second kind.
 
     THE THIRD IS si#200's, and it is what makes a product that declares neither work at all. This module
     already derives a VERSION from the product's own `git describe` and stamps it into the image; taking
@@ -886,7 +886,7 @@ def build_secrets(images: Iterable[Image]) -> Iterator[None]:
 
     AN UNSET ONE IS REFUSED HERE BECAUSE DOCKER DOES NOT. Measured 2026-12-27 with buildx 0.39.1, `docker build` and
     `buildx bake` alike: `--secret id=X,env=X` with X unset mounts an EMPTY secret, `required=true` accepts it, and the
-    build is green. GITHUB_TOKEN is the token every kernel task uses (`githubpackages.token`: the variable, then `gh`),
+    build is green. GITHUB_TOKEN is the token every kernel command uses (`githubpackages.token`: the variable, then `gh`),
     set for the build alone where only `gh` had it."""
     added: list[str] = []
     try:
@@ -1318,7 +1318,7 @@ def smoke(name: str = "", tag: str = "", argv: str = "", mount: str = "", expect
     directory, so the only thing a product can bind is a directory of its own checkout, and a
     command that wrote into it would leave the tree dirty. firn#110 therefore proves its image's
     runtime stage with a read-only `check` and says in its own notes that the write path stays
-    unproven. A scratch mount would close it; until there is one, the claim is not this task's to
+    unproven. A scratch mount would close it; until there is one, the claim is not this command's to
     make.
 
     **Every declared platform starts once** (si#347). For an image with `platforms:` the run is repeated
@@ -1532,7 +1532,7 @@ def _indented(result: Result) -> str:
 def unsaid(subject: str, result: Result, expect: str) -> str | None:
     """si#1264: the refusal when `expect` is not on `result`'s stdout; None when it is, or when none was given.
 
-    `expect:` SEARCHES STDOUT, AND ONLY STDOUT, in all three run-and-expect tasks (`test:image`, `test:file`,
+    `expect:` SEARCHES STDOUT, AND ONLY STDOUT, in all three run-and-expect commands (`test:image`, `test:file`,
     `test:host-file`), and this is the one wording they share. The refusal names the stream it searched, shows
     each stream under its own name, and says so when the text stood on stderr: firn's `gen` prints its summary
     there, and the refusal used to show that text among both streams, unlabelled, while saying it was missing.
@@ -1860,7 +1860,7 @@ def _credentialed(cfg: Image, ref: str, login: Callable[..., None], push: Callab
             return push()
     else:
         # A GITHUB token goes to GITHUB and nowhere else. `registry:` is a manifest key, so a product
-        # writing `registry: registry.example.com/team` would otherwise have this task mint a GitHub PAT
+        # writing `registry: registry.example.com/team` would otherwise have this command mint a GitHub PAT
         # and hand it to a third party - and then answer the 401 with `gh auth refresh`, advice that
         # means nothing there. The module this credential comes from exists because a token leaked once;
         # sending it to whatever host a YAML file names is the same mistake with more steps.

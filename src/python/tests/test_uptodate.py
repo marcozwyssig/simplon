@@ -17,15 +17,16 @@ from simplon.tasks import buildcopy, toolchain, uptodate
 IMAGE = "busybox:1.36"
 TEXT = """
 product: demo
+words: 2
 artifacts:
   out: { kind: file, path: gen/out }
   gate: { kind: image, local: "demo-gate:1", dockerfile: Dockerfile, context: . }
 ci:
   build:
-    commands:
-      made: { task: "toolchain:run", produces: { out: out }, with: { image: "busybox:1.36", argv: [make] } }
-      bare: { task: "toolchain:run", with: { image: "busybox:1.36", argv: [make] } }
-      gate-image: { task: "build:image", with: { name: gate } }
+    tasks:
+      made: { command: "toolchain:run", produces: { out: out }, with: { image: "busybox:1.36", argv: [make] } }
+      bare: { command: "toolchain:run", with: { image: "busybox:1.36", argv: [make] } }
+      gate-image: { command: "build:image", with: { name: gate } }
 """
 PREPARE = {"argv": ["npm", "ci"], "inputs": ["package-lock.json"], "makes": ["node_modules"]}
 

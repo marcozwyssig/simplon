@@ -44,19 +44,19 @@ artifacts:
 _COMMANDS = """\
 ci:
   build:
-    commands:
-      extension: { task: "build:vsix-pack", produces: { vsix: ext } }
+    tasks:
+      extension: { command: "build:vsix-pack", produces: { vsix: ext } }
   test:
-    commands:
-      vsix: { task: "test:vsix", consumes: { vsix: ext }, produces: { test-result: ext-check } }
+    tasks:
+      vsix: { command: "test:vsix", consumes: { vsix: ext }, produces: { test-result: ext-check } }
   release:
-    commands:
-      open-vsx: { task: "release:open-vsx", unattended: true, consumes: { vsix: ext, evidence: [ext-check] } }
+    tasks:
+      open-vsx: { command: "release:open-vsx", unattended: true, consumes: { vsix: ext, evidence: [ext-check] } }
 """
 
 
 def _document(entry: str = _ENTRY, commands: str = _COMMANDS) -> dict:
-    return yaml.safe_load("product: demo\n" + entry + commands)
+    return yaml.safe_load("product: demo\nwords: 2\n" + entry + commands)
 
 
 # --- the derivation ---------------------------------------------------------------------------------------------
@@ -96,7 +96,7 @@ def test_a_rendered_launcher_forwards_the_url_variable_and_the_token_by_name(tmp
     extra = _document()
     document["artifacts"] = extra["artifacts"]
     for group, body in extra["ci"].items():
-        document.setdefault("ci", {}).setdefault(group, {}).setdefault("commands", {}).update(body["commands"])
+        document.setdefault("ci", {}).setdefault(group, {}).setdefault("tasks", {}).update(body["tasks"])
     path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     assert bootstrap.main(["init", "democtl", "--dir", str(root), "--launchers-only"]) == 0
 

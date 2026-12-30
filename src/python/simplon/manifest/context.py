@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import os
 import posixpath
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from typing import NamedTuple
 
 import yaml
 
+import simplon
 from simplon.kernel.steps import TaskRefused  # noqa: F401 - its documented address; defined in the kernel (si#912)
 from simplon.manifest import modelfiles, yamlkeys
 from simplon.manifest.load import Manifest
@@ -141,6 +143,11 @@ def environment_name() -> str:
 
 #: The file beside a product's model that names the firn image, if the product names one.
 IMAGE_PIN = f"{modelfiles.PROJECT_DIR}/firn.pin"
+#: What a launcher exports as `LAUNCH_IMAGE_PIN` and `LAUNCH_ORCH_DIR`, where it wrote them (`templates/launch.sh.j2`).
+LAUNCHERS_IMAGE_PIN = "deploy/image/image.pin"
+_LAUNCHERS_ORCH_LINE = re.compile(r'^LAUNCH_ORCH_DIR="\$ROOT/([^"$]+)"', re.MULTILINE)
+#: The kernel's published image, without a tag: the tag is a version of simplon.
+KERNEL_REPOSITORY = "ghcr.io/marcozwyssig/simplon"
 
 
 def model_path(product: str, root: Path) -> Path | None:
@@ -272,15 +279,25 @@ class ProductContext:
         if self.from_model():
             text = self.manifest_text()
             try:
-                return yaml.load(text, Loader=yamlkeys.UniqueKeyLoader) or {}
+                return self.in_these_words(yaml.load(text, Loader=yamlkeys.UniqueKeyLoader) or {})
             except yaml.YAMLError as exc:
                 raise ManifestUnreadable(f"simplon: cannot read the manifest firn made of {self.manifest_path}: "
                                          f"{exc}") from exc
         try:
             with self.manifest_path.open(encoding="utf-8") as stream:
-                return yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}
+                return self.in_these_words(yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {})
         except (OSError, yaml.YAMLError) as exc:
             raise ManifestUnreadable(f"simplon: cannot read manifest {self.manifest_path}: {exc}") from exc
+
+    def in_these_words(self, data: dict) -> dict:
+        """`data`, once it says which words it is written in (si#1422): a product that reads `commands:` at import
+        would else read the old list of that name. An empty document says nothing a word could be wrong in."""
+        if data:
+            try:
+                _treeform.check_words(data, str(self.manifest_path))
+            except ValueError as refused:
+                raise ManifestUnreadable(self.with_the_launchers_paths(str(refused))) from None
+        return data
 
     def from_model(self) -> bool:
         """Whether this product's manifest is a firn model (si#1333). One with a hand-written YAML and a model is
@@ -319,7 +336,7 @@ class ProductContext:
         """The parsed + validated command manifest the CLI engine assembles the product's CLI from
         (delegates to ``simplon.manifest.load.load``).
 
-        The kernel's task CATALOGUE is passed in, and it is not optional in practice: it carries both the
+        The kernel's command CATALOGUE is passed in, and it is not optional in practice: it carries both the
         coordinate space a command names instead of a module path (`task: "vcs:commit"`, netctl#1437) and
         the command TREE every product's groups hang off (netctl#1469). Without it a product would declare
         its own loop and reach no platform body at all.
@@ -347,10 +364,10 @@ class ProductContext:
         except ValueError as exc:
             message = str(exc)
             if _treeform.MIGRATE_COMMAND in message:
-                message = self._with_the_launchers_paths(message)
+                message = self.with_the_launchers_paths(message)
             raise ManifestRefused(message) from None
 
-    def _with_the_launchers_paths(self, message: str) -> str:
+    def with_the_launchers_paths(self, message: str) -> str:
         """The si#344 cut's way out, with the two placeholders the loader could not fill filled in.
 
         HERE AND NOT IN `simplon.cli.main`, which is where it was first planned: a product's composition
@@ -361,8 +378,9 @@ class ProductContext:
         Both commands are run from the product root (`$PWD:/src`), so every path in them is written
         relative to it: the orchestrator block from `LAUNCH_ORCH_DIR`, the manifest itself, and on the
         container route the image read from the file `LAUNCH_IMAGE_PIN` names - the launcher exports both
-        (si#344). A placeholder whose source is unset or unreadable is LEFT, so the message never prints
-        an empty path where one belongs.
+        (si#344). Without a launcher, in `simplon manifest migrate` and `simplon init --launchers-only`, both are read
+        from the product's files. A placeholder whose source is unset or unreadable is LEFT, so the message never
+        prints an empty path where one belongs.
         """
         def relative(path: str) -> str | None:
             # None when the path has no spelling relative to the root at all - `relpath` raises across
@@ -374,10 +392,12 @@ class ProductContext:
             return path if rel.startswith("..") else rel
 
         exported = os.environ.get("LAUNCH_ORCH_DIR", "").strip()
-        orch = relative(exported) if exported else None
+        orch = relative(exported) if exported else self._launchers_orch_dir()
         if orch:
             message = message.replace(_treeform.ORCH_DIR_PLACEHOLDER, orch)
-        image = first_reference(os.environ.get("LAUNCH_IMAGE_PIN", "").strip())
+        image = first_reference(os.environ.get("LAUNCH_IMAGE_PIN", "").strip() or str(self.root / LAUNCHERS_IMAGE_PIN))
+        if not image and re.fullmatch(r"\d+\.\d+\.\d+", simplon.__version__):
+            image = f"{KERNEL_REPOSITORY}:v{simplon.__version__}"     # the product pins none, and the migration needs any
         if image:
             message = message.replace(_treeform.IMAGE_PLACEHOLDER, image)
         command = _treeform.MIGRATE_COMMAND
@@ -385,6 +405,15 @@ class ProductContext:
         if manifest is None:
             return message
         return message.replace(f"{command} {self.manifest_path}", f"{command} {manifest}")
+
+    def _launchers_orch_dir(self) -> str | None:
+        """The orchestrator's folder as the shell launcher at the root names it. Whatever that launcher is called: the
+        migration knows no product name."""
+        for launcher in sorted(self.root.glob("*.sh")):
+            found = _LAUNCHERS_ORCH_LINE.search(launcher.read_text(encoding="utf-8", errors="replace"))
+            if found:
+                return found[1]
+        return None
 
     @classmethod
     def resolve(cls, name: str, root: Path, manifest_path: Path) -> "ProductContext":

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class TaxonomyNode:
-    """One node of the command tree: the commands it owns, its child groups, whether it is env-first, and
+    """One node of the command tree: the tasks it owns, its child groups, whether it is env-first, and
     the wording the manifest that declared it gave it.
 
     A node is addressed by its dotted PATH from the root (`support`, `support.git`). `env_first` marks the
@@ -25,7 +25,7 @@ class TaxonomyNode:
     node declared none", which is a real answer (`group_help` falls back), not a missing one.
     """
     name: str
-    commands: tuple[str, ...] = ()
+    tasks: tuple[str, ...] = ()
     groups: Mapping[str, "TaxonomyNode"] = field(default_factory=dict)
     env_first: bool = False
     help: str = ""
@@ -201,7 +201,7 @@ class CommandTaxonomy:
         # The DECLARED shape is flat (group -> commands), which is a tree of depth one. Building it here
         # rather than at every call site means the flat and the nested constructors share one engine.
         self.tree: dict[str, TaxonomyNode] = {
-            name: TaxonomyNode(name=name, commands=tuple(cmds), env_first=name in env_groups)
+            name: TaxonomyNode(name=name, tasks=tuple(cmds), env_first=name in env_groups)
             for name, cmds in groups.items()
         }
         self._index()
@@ -215,7 +215,7 @@ class CommandTaxonomy:
         """
         obj = cls.__new__(cls)
         obj.tree = tree
-        obj.groups = {name: node.commands for name, node in tree.items()}
+        obj.groups = {name: node.tasks for name, node in tree.items()}
         obj.env_groups = frozenset(name for name, node in tree.items() if node.env_first)
         obj._index()
         return obj
@@ -253,8 +253,8 @@ class CommandTaxonomy:
         def walk(children: Mapping[str, TaxonomyNode], prefix: str) -> None:
             for name, node in children.items():
                 here = f"{prefix}.{name}" if prefix else name
-                collapsed = len(node.commands) == 1 and node.commands[0] == name
-                for cmd in node.commands:
+                collapsed = len(node.tasks) == 1 and node.tasks[0] == name
+                for cmd in node.tasks:
                     word = cmd if collapsed else flat_alias(here, cmd)
                     owners[word] = (*owners.get(word, ()), here)
                     pairs[word] = (*pairs.get(word, ()), (here, cmd))
@@ -305,7 +305,7 @@ class CommandTaxonomy:
         # Compare against the node's own SEGMENT, not the full path: `support.doctor` collapses when its
         # single member is `doctor`. Resolving by path rather than reading the top-level projection is
         # what makes this answer correct at depth > 1 instead of silently False.
-        return len(node.commands) == 1 and node.commands[0] == group.rsplit(".", 1)[-1]
+        return len(node.tasks) == 1 and node.tasks[0] == group.rsplit(".", 1)[-1]
 
     def is_group_default_command(self, group: str) -> bool:
         """True for a MULTI-member group that ALSO contains a member whose name equals the group name.
@@ -319,7 +319,7 @@ class CommandTaxonomy:
         node = self.resolve_path(group)
         if node is None:
             return False
-        return len(node.commands) > 1 and group.rsplit(".", 1)[-1] in node.commands
+        return len(node.tasks) > 1 and group.rsplit(".", 1)[-1] in node.tasks
 
     def resolve_group(self, token: str | None) -> str | None:
         """The group a leading command token belongs to: the token itself if it names a group, else the

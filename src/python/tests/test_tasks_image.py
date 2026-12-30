@@ -42,6 +42,7 @@ _REAL_ENSURE_DOCKER = docker.ensure_docker
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   app:
     kind: image
@@ -891,7 +892,7 @@ def test_a_build_that_exits_zero_without_producing_the_image_is_red(monkeypatch,
 
 
 def test_a_missing_docker_kills_the_build_rather_than_hinting(monkeypatch, capsys):
-    """The opposite decision from `docs:site`, and #31 acceptance 4. There a missing tool is a hint and
+    """The opposite decision from `build:site`, and #31 acceptance 4. There a missing tool is a hint and
     rc 0, because the output is not the point of the run; here it is the whole point."""
     # arrange: the real gate, with no docker anywhere and no bootstrap opt-in
     monkeypatch.setattr(docker, "ensure_docker", _REAL_ENSURE_DOCKER)
@@ -2359,7 +2360,7 @@ def test_a_bake_target_is_handed_the_files_directory_under_the_entrys_name(tmp_p
 
 
 def _with_file_context(product, commands=""):
-    manifest = _MANIFEST.replace("artifacts:\n", f"ci:\n  build:\n    commands:\n{commands}artifacts:\n", 1) \
+    manifest = _MANIFEST.replace("artifacts:\n", f"ci:\n  build:\n    tasks:\n{commands}artifacts:\n", 1) \
         if commands else _MANIFEST
     (product / "demo.yaml").write_text(manifest + f"""\
   tool:
@@ -2406,8 +2407,8 @@ def test_a_file_context_not_yet_fetched_is_named_before_docker_is_started(cli, _
 def test_a_file_context_not_yet_fetched_names_the_product_command_that_fetches_it(cli, _no_provenance,
                                                                                   _product, capsys):
     # arrange: si#494 - the product's own words, as firn places it (`build gradle`)
-    _with_file_context(_product, '      gradle: { task: "build:fetch", with: { name: gradle-dist } }\n'
-                                 '      tool-image: { task: "build:image", produces: { image: tool } }\n')
+    _with_file_context(_product, '      gradle: { command: "build:fetch", with: { name: gradle-dist } }\n'
+                                 '      tool-image: { command: "build:image", produces: { image: tool } }\n')
 
     # act
     rc = image.build(name="tool", tag="1")
@@ -2420,8 +2421,8 @@ def test_a_file_context_not_yet_fetched_names_the_product_command_that_fetches_i
     assert "build:fetch" not in err
 
 
-_FETCHES_GRADLE = ('      gradle: { task: "build:fetch", with: { name: gradle-dist } }\n'
-                   '      tool-image: { task: "build:image", produces: { image: tool } }\n')
+_FETCHES_GRADLE = ('      gradle: { command: "build:fetch", with: { name: gradle-dist } }\n'
+                   '      tool-image: { command: "build:image", produces: { image: tool } }\n')
 
 
 def test_a_file_context_a_command_makes_ends_with_that_command_and_nothing_else(cli, _no_provenance,
@@ -2606,7 +2607,7 @@ def test_the_dependency_not_built_yet_is_answered_with_the_product_command_that_
         monkeypatch, _no_provenance, _multi, capsys):
     # arrange: si#494 - a command places `build:image` for `base`, so that command is the way out
     manifest = (_MANIFEST + _MULTI.lstrip("\n")).replace(
-        "artifacts:\n", 'ci:\n  build:\n    commands:\n      base-image: { task: "build:image", with: { name: base } }\n'
+        "artifacts:\n", 'ci:\n  build:\n    tasks:\n      base-image: { command: "build:image", with: { name: base } }\n'
                         "artifacts:\n", 1)
     (_multi / "demo.yaml").write_text(manifest, encoding="utf-8")
     _fake(monkeypatch, verdict={("docker", "image", "inspect", "ghcr.io/owner/demo-base:25"): 1})
@@ -3047,10 +3048,10 @@ _EXEC_FORMAT = "[FATAL tini (6)] exec true failed: Exec format error"
 def _tested(product, commands):
     """The `_multi` manifest with `test:image` commands placed under `ci: test:`."""
     (product / "demo.yaml").write_text((_MANIFEST + _MULTI.lstrip("\n")).replace(
-        "artifacts:\n", f"ci:\n  test:\n    commands:\n{commands}artifacts:\n", 1), encoding="utf-8")
+        "artifacts:\n", f"ci:\n  test:\n    tasks:\n{commands}artifacts:\n", 1), encoding="utf-8")
 
 
-_ARM64_TEST = '      arm-check: { task: "test:image", consumes: { image: multi }, with: { platform: linux/arm64 } }\n'
+_ARM64_TEST = '      arm-check: { command: "test:image", consumes: { image: multi }, with: { platform: linux/arm64 } }\n'
 
 
 def test_an_image_a_test_runs_on_a_platform_this_host_cannot_run_is_refused_before_the_build(
@@ -3088,7 +3089,7 @@ def test_an_image_a_test_runs_on_a_platform_this_host_runs_is_built(monkeypatch,
 def test_a_test_without_platform_runs_every_declared_platform_so_it_declares_arm64_too(
         monkeypatch, _no_provenance, _multi, capsys):
     # arrange: `test:image` without `platform:` starts every declared platform (simplon's own `test image`)
-    _tested(_multi, '      all-check: { task: "test:image", consumes: { image: multi } }\n')
+    _tested(_multi, '      all-check: { command: "test:image", consumes: { image: multi } }\n')
     _fake(monkeypatch, verdict={_ARM64_PROBE: 1}, outputs={_ARM64_PROBE: _EXEC_FORMAT})
 
     # act
@@ -3102,7 +3103,7 @@ def test_a_test_without_platform_runs_every_declared_platform_so_it_declares_arm
 def test_the_daemons_own_platform_and_a_platform_not_built_here_are_not_probed(monkeypatch, _no_provenance,
                                                                                 _multi):
     # arrange: tests run both platforms; this build is narrowed to the native one
-    _tested(_multi, '      all-check: { task: "test:image", consumes: { image: multi } }\n')
+    _tested(_multi, '      all-check: { command: "test:image", consumes: { image: multi } }\n')
     fake = _fake(monkeypatch, verdict={_ARM64_PROBE: 1}, outputs={_ARM64_PROBE: _EXEC_FORMAT})
 
     # act
@@ -4413,7 +4414,7 @@ def test_an_entry_of_another_kind_is_not_an_image(tmp_path):
 
     # assert
     assert str(caught.value) == (
-        "manifest: 'artifacts.site' is of kind 'directory', and this task reads a 'image' or a kind that "
+        "manifest: 'artifacts.site' is of kind 'directory', and this command reads a 'image' or a kind that "
         "refines it - name an entry of that kind, or change the entry's `kind:`")
 
 

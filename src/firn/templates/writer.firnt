@@ -43,10 +43,10 @@ template Writer {
       if p.range.name == "ArtifactKind" {
         |kind
       }
-      if p.range.name == "Task" {
-        |task
+      if p.range.name == "CommandBase" {
+        |command
       }
-      if p.range.name == "Command" {
+      if p.range.name == "TaskBase" {
         |plan
       }
       if p.range.name == "ArtifactEntry" {
@@ -57,10 +57,10 @@ template Writer {
 
   // The key a property is written under: its name, but for the three the manifest calls otherwise.
   function yamlKey(p) {
-    if p.fullName() == "simplon.pipeline.Task.body" {
+    if p.fullName() == "simplon.pipeline.CommandBase.body" {
       |impl
     }
-    if p.fullName() != "simplon.pipeline.Task.body" and p.range.name != "Binding" {
+    if p.fullName() != "simplon.pipeline.CommandBase.body" and p.range.name != "Binding" {
       |${p.name}
     }
     if p.range.name == "Binding" and p.name == "input" {
@@ -73,12 +73,12 @@ template Writer {
 
   // The template lines that write property `p` of `x`.
   function write(p) {
-    if p.fullName() == "simplon.pipeline.ReleaseCommand.release" {
+    if p.fullName() == "simplon.pipeline.ReleaseTask.release" {
       |for v : x.release {
       |  |produces: { release: ${"${"}@label("", v)} }
       |}
     }
-    if p.fullName() != "simplon.pipeline.ReleaseCommand.release" and p.typeOf().name == "Composition" and p.range.name != "Binding" {
+    if p.fullName() != "simplon.pipeline.ReleaseTask.release" and p.typeOf().name == "Composition" and p.range.name != "Binding" {
       if not p.subjectCardinality.name.endsWith("_N") {
         |for v : x.${p.name} {
         |  |${"${"}@pair${p.range.name}("${p.name}", v)}
@@ -129,12 +129,12 @@ template Writer {
       |  |${p.name}: ${"${"}v.word}
       |}
     }
-    if p.typeOf().name == "Association" and p.range.name == "Task" {
+    if p.typeOf().name == "Association" and p.range.name == "CommandBase" {
       |for v : x.${p.name} {
-      |  |${p.name}: ${"${"}@quoted(v.key else v.name())}
+      |  |${@yamlKey(p)}: ${"${"}@quoted(v.key else v.name())}
       |}
     }
-    if p.typeOf().name == "Association" and p.range.name == "Command" {
+    if p.typeOf().name == "Association" and p.range.name == "TaskBase" {
       |if x.${p.name} {
       |  |${p.name}:
       |  for v : x.${p.name} {
@@ -281,10 +281,10 @@ template Writer {
     |  // places too gets the path, which always names one.
     |  function member(x) {
     |    for w : (x.key else x.name()) {
-    |      if `simplon.pipeline.Command`[(.key else .name()) == w].count() == 1 and not `simplon.pipeline.CatalogueCommand`[.name().replace("_", "-") == w] {
+    |      if `simplon.pipeline.TaskBase`[(.key else .name()) == w].count() == 1 and not `simplon.pipeline.PlacedTask`[.name().replace("_", "-") == w] {
     |        |"${"${"}w}"
     |      }
-    |      if `simplon.pipeline.Command`[(.key else .name()) == w].count() > 1 or `simplon.pipeline.CatalogueCommand`[.name().replace("_", "-") == w] {
+    |      if `simplon.pipeline.TaskBase`[(.key else .name()) == w].count() > 1 or `simplon.pipeline.PlacedTask`[.name().replace("_", "-") == w] {
     |        |"${"${"}@path(x)}"
     |      }
     |    }
@@ -299,17 +299,17 @@ template Writer {
     |    for v : x.entry {
     |      |${"${"}@pairValue("", v)}
     |    }
-    |    if `simplon.pipeline.Command`[.owner() == x] {
-    |      |commands:
-    |      for v : `simplon.pipeline.Command`[.owner() == x] {
-    |        for r : v:ReleaseCommand {
-    |          |  ${"${"}@pairReleaseCommand("", r)}
+    |    if `simplon.pipeline.TaskBase`[.owner() == x] {
+    |      |tasks:
+    |      for v : `simplon.pipeline.TaskBase`[.owner() == x] {
+    |        for r : v:ReleaseTask {
+    |          |  ${"${"}@pairReleaseTask("", r)}
     |        }
-    |        for r : v:AggregateCommand[not .:ReleaseCommand] {
-    |          |  ${"${"}@pairAggregateCommand("", r)}
+    |        for r : v:AggregateTask[not .:ReleaseTask] {
+    |          |  ${"${"}@pairAggregateTask("", r)}
     |        }
-    |        for r : v:TaskCommand {
-    |          |  ${"${"}@pairTaskCommand("", r)}
+    |        for r : v:Task {
+    |          |  ${"${"}@pairTask("", r)}
     |        }
     |      }
     |    }
@@ -322,11 +322,11 @@ template Writer {
     |  }
     |
     |  function pairGroup(x) {
-    |    if (x.help union x.entry union x.group union `simplon.pipeline.Command`[.owner() == x]).count() > 0 {
+    |    if (x.help union x.entry union x.group union `simplon.pipeline.TaskBase`[.owner() == x]).count() > 0 {
     |      |${"${"}@label("", x)}:
     |      |  ${"${"}@group(x)}
     |    }
-    |    if (x.help union x.entry union x.group union `simplon.pipeline.Command`[.owner() == x]).count() == 0 {
+    |    if (x.help union x.entry union x.group union `simplon.pipeline.TaskBase`[.owner() == x]).count() == 0 {
     |      |${"${"}@label("", x)}: {}
     |    }
     |  }
@@ -357,10 +357,10 @@ template Writer {
         |  }
       }
     }
-    for c : `firn.core.Class`[.allSuperTypes().fullName() contains "simplon.pipeline.Keyed"][not (.modifier.name == "Abstract")][.typeOf().fullName() != "simplon.pipeline.ArtifactKind"][.fullName() != "simplon.manifest.Product"][.fullName() != "simplon.pipeline.Group"][.fullName() != "simplon.pipeline.Binding"][.fullName() != "simplon.pipeline.CatalogueTask"][.fullName() != "simplon.pipeline.Deploy"] {
+    for c : `firn.core.Class`[.allSuperTypes().fullName() contains "simplon.pipeline.Keyed"][not (.modifier.name == "Abstract")][.typeOf().fullName() != "simplon.pipeline.ArtifactKind"][.fullName() != "simplon.manifest.Product"][.fullName() != "simplon.pipeline.Group"][.fullName() != "simplon.pipeline.Binding"][.fullName() != "simplon.pipeline.Command"][.fullName() != "simplon.pipeline.Deploy"] {
       |
       |  function record${c.name}(x) {
-      for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")] {
+      for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.TaskBase.ci"][not (.fullName() == "simplon.pipeline.AggregateTask.ci" and c.name == "ReleaseTask")] {
         |    ${@write(p)}
       }
       |    for v : x.entry {
@@ -381,10 +381,10 @@ template Writer {
         |    if not x.name and x.name().contains("$") == false {
         |      |name: ${"${"}@quoted(x.name())}
         |    }
-        |    if (x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")]>> union x.${p.name}<<end>>).count() > 0 {
+        |    if (x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.TaskBase.ci"][not (.fullName() == "simplon.pipeline.AggregateTask.ci" and c.name == "ReleaseTask")]>> union x.${p.name}<<end>>).count() > 0 {
         |      |${"${"}@record${c.name}(x)}
         |    }
-        |    if (x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")]>> union x.${p.name}<<end>>).count() == 0 and not x.name and x.name().contains("$") == true {
+        |    if (x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.TaskBase.ci"][not (.fullName() == "simplon.pipeline.AggregateTask.ci" and c.name == "ReleaseTask")]>> union x.${p.name}<<end>>).count() == 0 and not x.name and x.name().contains("$") == true {
         |      |{}
         |    }
         |  }
@@ -397,11 +397,11 @@ template Writer {
           |      |${"${"}@plain(k, x)}
           |    }
         }
-        |    if (x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")]>> union x.${p.name}<<end>>).count() > 0 {
+        |    if (x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.TaskBase.ci"][not (.fullName() == "simplon.pipeline.AggregateTask.ci" and c.name == "ReleaseTask")]>> union x.${p.name}<<end>>).count() > 0 {
         |      |${"${"}@label(k, x)}:
         |      |  ${"${"}@record${c.name}(x)}
         |    }
-        |    if (<<if (c.allSuperTypes() union c).fullName() contains "simplon.pipeline.Value">>x.text union x.number union x.flag union x.texts union x.item union x.empty union <<end>>x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")]>> union x.${p.name}<<end>>).count() == 0 {
+        |    if (<<if (c.allSuperTypes() union c).fullName() contains "simplon.pipeline.Value">>x.text union x.number union x.flag union x.texts union x.item union x.empty union <<end>>x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.TaskBase.ci"][not (.fullName() == "simplon.pipeline.AggregateTask.ci" and c.name == "ReleaseTask")]>> union x.${p.name}<<end>>).count() == 0 {
         |      |${"${"}@label(k, x)}: {}
         |    }
         |  }
@@ -412,6 +412,7 @@ template Writer {
     |    file "manifest.yaml" language yaml {
     |      |# GENERATED from the product's delivery model by the Simplon kernel. Do not edit: change the model.
     |      |product: ${"${"}@quoted(p.key else p.name())}
+    |      |words: 2
     |      if (p.ci union p.main_queue union p.trigger union p.take_over union p.prepare).count() > 0 {
     |        |ci:
     |        for v : p.main_queue {
@@ -457,7 +458,7 @@ template Writer {
     for p : `firn.core.Class`[.fullName() == "simplon.manifest.Product"].property:Composition[.name != "ci"][.name != "cd"][.name != "support"][.name != "data"][.name != "environments"][.name != "estates"] {
       if p.subjectCardinality.name.endsWith("_N") {
         |      if p.${p.name} {
-        |        |${p.name}:
+        |        |${@yamlKey(p)}:
         |        for v : p.${p.name} {
         |          |  ${"${"}@pair${p.range.name}("", v)}
         |        }
@@ -465,7 +466,7 @@ template Writer {
       }
       if not p.subjectCardinality.name.endsWith("_N") {
         |      for v : p.${p.name} {
-        |        |${"${"}@pair${p.range.name}("${p.name}", v)}
+        |        |${"${"}@pair${p.range.name}("${@yamlKey(p)}", v)}
         |      }
       }
     }
@@ -508,9 +509,9 @@ template Writer {
     |
     |
     |RECORDS: dict[str, Record] = {
-    for c : `firn.core.Class`[.allSuperTypes().fullName() contains "simplon.pipeline.Keyed"][not (.modifier.name == "Abstract")][.fullName() != "simplon.manifest.Product"][.fullName() != "simplon.pipeline.Group"][.fullName() != "simplon.pipeline.Binding"][.fullName() != "simplon.pipeline.CatalogueTask"][.fullName() != "simplon.pipeline.Deploy"] {
+    for c : `firn.core.Class`[.allSuperTypes().fullName() contains "simplon.pipeline.Keyed"][not (.modifier.name == "Abstract")][.fullName() != "simplon.manifest.Product"][.fullName() != "simplon.pipeline.Group"][.fullName() != "simplon.pipeline.Binding"][.fullName() != "simplon.pipeline.Command"][.fullName() != "simplon.pipeline.Deploy"] {
       |    "${c.fullName()}": Record(${((c.allSuperTypes() union c).fullName() contains "simplon.pipeline.Value") then "True" else "False"}, "${c.property[.name == "entry"].range.fullName() else "simplon.pipeline.Value"}", (
-      for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")] {
+      for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.TaskBase.ci"][not (.fullName() == "simplon.pipeline.AggregateTask.ci" and c.name == "ReleaseTask")] {
         |        Field("${@yamlKey(p)}", "${p.name}", "${@shape(p)}", "${p.range.fullName()}"),
       }
       |    )),
@@ -528,7 +529,7 @@ template Writer {
     |#: manifest nests them (`ci: build:`), the model does not.
     |SECTIONS: tuple[Field, ...] = (
     for p : `firn.core.Class`[.fullName() == "simplon.manifest.Product"].property:Composition[.name != "ci"][.name != "cd"][.name != "support"][.name != "data"][.name != "environments"][.name != "estates"] {
-      |    Field("${p.name}", "${p.name}", "${@shape(p)}", "${p.range.fullName()}"),
+      |    Field("${@yamlKey(p)}", "${p.name}", "${@shape(p)}", "${p.range.fullName()}"),
     }
     |)
   }

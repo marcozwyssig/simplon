@@ -3,7 +3,7 @@ generated starter manifest validates through the real delivery loader, the file 
 substitution are exact) and the file-writing (every file lands, the shim is executable, an existing tree is
 not clobbered). No Typer, no product deps; AAA throughout, incl. negative cases.
 """
-from simplon.model.command import AggregateCommand
+from simplon.model.work import AggregateTask
 import os
 import re
 import subprocess
@@ -78,12 +78,12 @@ def test_generated_manifest_validates_through_the_delivery_loader():
     # assert: ALL FIVE phases of the loop plus support, each holding at least one command (si#33) - the
     # corset a newcomer is meant to see on day one, not two ribs of it. `support git`/`support tasks`
     # come from the catalogue with no line in the scaffold at all.
-    assert set(mf.commands) >= {"build", "test", "release", "deploy", "monitor", "support"}
+    assert set(mf.tasks) >= {"build", "test", "release", "deploy", "monitor", "support"}
     assert mf.groups["build"] == ("build",)
     assert mf.groups["test"] == ("check",)
     assert mf.groups["release"] == ("tag",)
     assert mf.groups["monitor"] == ("status",)
-    assert set(mf.commands["deploy"]) == {"up", "down", "all"}
+    assert set(mf.tasks["deploy"]) == {"up", "down", "all"}
     assert mf.spec_for("deploy", "all").depends_on == ("build", "up")
 
 
@@ -91,7 +91,7 @@ def test_generated_manifest_impls_reference_the_kernels_placeholders():
     # arrange / act
     mf = _load_scaffold()
 
-    # assert: each leaf impl is a resolvable "module:function", resolved from the `tasks:` block the command
+    # assert: each leaf impl is a resolvable "module:function", resolved from the `commands:` block the command
     # instantiates rather than written on the command - the kernel's placeholders, because a fresh product has no
     # package (si#671); `all` is the impl-less aggregate the kernel binds itself, and `release tag` is the
     # catalogue's own body
@@ -100,7 +100,7 @@ def test_generated_manifest_impls_reference_the_kernels_placeholders():
     assert mf.spec_for("deploy", "up").impl == "simplon.cli.placeholder:up"
     assert mf.spec_for("deploy", "down").impl == "simplon.cli.placeholder:down"
     assert mf.spec_for("monitor", "status").impl == "simplon.cli.placeholder:status"
-    assert isinstance(mf.spec_for("deploy", "all"), AggregateCommand)   # runs no body (si#400 4d)
+    assert isinstance(mf.spec_for("deploy", "all"), AggregateTask)   # runs no body (si#400 4d)
     assert mf.spec_for("release", "tag").impl == "simplon.tasks.release_tag:ReleaseTag"   # its class (si#400 4c)
 
 
@@ -214,7 +214,7 @@ def test_write_force_restores_a_missing_file_over_an_unchanged_tree(tmp_path):
 
     # assert
     assert (tmp_path / "fooctl.cmd").is_file()
-    assert "product: fooctl" in (tmp_path / "fooctl.yaml").read_text(encoding="utf-8")
+    assert "product: fooctl\nwords: 2" in (tmp_path / "fooctl.yaml").read_text(encoding="utf-8")
 
 
 def test_init_force_over_a_grown_product_is_rc_2_naming_the_file(tmp_path, capsys):
@@ -435,8 +435,8 @@ def test_the_scaffolded_pin_is_a_plain_release_whatever_this_kernel_calls_itself
 def test_scaffolded_manifest_declares_no_dead_aggregate():
     # arrange
     mf = _load_scaffold()
-    aggregates = {name: spec for members in mf.commands.values()
-                  for name, spec in members.items() if isinstance(spec, AggregateCommand)}
+    aggregates = {name: spec for members in mf.tasks.values()
+                  for name, spec in members.items() if isinstance(spec, AggregateTask)}
 
     # assert: the starter declares a live aggregate and its plan expands to real leaves
     assert aggregates, "starter should exercise the aggregate feature"
@@ -544,13 +544,13 @@ def test_a_scaffolded_placeholder_body_exits_non_zero_naming_the_file_to_fill_in
 
     # assert: not green, and the way out is the file that names the body
     assert res.returncode != 0, res.stdout + res.stderr
-    assert f"tasks: {argv[-1]}:` in fooctl.yaml" in res.stdout + res.stderr
+    assert f"commands: {argv[-1]}:` in fooctl.yaml" in res.stdout + res.stderr
     assert "placeholder" in res.stdout + res.stderr
 
 
 def test_simplon_manifest_migrate_runs_without_loading_the_manifest(tmp_path, monkeypatch):
     # arrange: an OLD-form manifest that the cut kernel will refuse to load - this entry point must not care
-    (tmp_path / "demo.yaml").write_text("product: demo\ngroups:\n  build:\n    commands:\n      w: { task: x }\n")
+    (tmp_path / "demo.yaml").write_text("product: demo\nwords: 2\ngroups:\n  build:\n    tasks:\n      w: { command: x }\n")
     monkeypatch.chdir(tmp_path)
 
     # act
@@ -558,7 +558,7 @@ def test_simplon_manifest_migrate_runs_without_loading_the_manifest(tmp_path, mo
 
     # assert
     assert rc == 0
-    assert (tmp_path / "demo.yaml").read_text().startswith("product: demo\nci:\n")
+    assert (tmp_path / "demo.yaml").read_text().startswith("product: demo\nwords: 2\nci:\n")
 
 
 def test_simplon_manifest_migrate_names_the_candidates_when_it_cannot_choose(tmp_path, monkeypatch, capsys):
@@ -579,7 +579,7 @@ def test_simplon_manifest_migrate_names_the_candidates_when_it_cannot_choose(tmp
 def test_simplon_manifest_migrate_help_is_help_and_reads_no_file(tmp_path, monkeypatch, capsys, flag):
     """si#403: `--help` was handed to `migrate` as the manifest's file name and refused as unreadable."""
     # arrange: a directory with one manifest, which a migration would otherwise default to
-    (tmp_path / "demo.yaml").write_text("product: demo\ngroups: {}\n", encoding="utf-8")
+    (tmp_path / "demo.yaml").write_text("product: demo\nwords: 2\ngroups: {}\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 
     # act
@@ -590,7 +590,7 @@ def test_simplon_manifest_migrate_help_is_help_and_reads_no_file(tmp_path, monke
     assert rc == 0
     assert out.startswith("usage: simplon manifest migrate [MANIFEST]\n")
     assert "cannot read it" not in out
-    assert (tmp_path / "demo.yaml").read_text(encoding="utf-8") == "product: demo\ngroups: {}\n"
+    assert (tmp_path / "demo.yaml").read_text(encoding="utf-8") == "product: demo\nwords: 2\ngroups: {}\n"
 
 
 def test_simplon_manifest_migrate_help_says_what_support_manifest_migrate_says(capsys):
@@ -686,7 +686,7 @@ def test_every_support_command_the_scaffold_names_exists_in_the_scaffolded_produ
     # assert: each is a command under `support`, or a subgroup of it
     assert named, "the scaffold names no support command, so this test checks nothing"
     missing = {word for word in named
-               if word not in mf.commands["support"] and f"support.{word}" not in mf.commands}
+               if word not in mf.tasks["support"] and f"support.{word}" not in mf.tasks}
     assert not missing, f"the scaffold names `support {sorted(missing)}`, which a scaffolded product does not have"
 
 
@@ -746,4 +746,4 @@ def test_a_freshly_rendered_manifest_places_support_layout():
     loaded = manifest_mod.load(bootstrap.render("demo")["demo.yaml"], catalogue=catalogue_mod.load())
 
     # assert
-    assert loaded.commands["support"]["layout"].task == "support:layout"
+    assert loaded.tasks["support"]["layout"].command == "support:layout"

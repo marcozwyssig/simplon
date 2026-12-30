@@ -16,7 +16,7 @@ from simplon.manifest import bound, context, results
 from simplon.tasks import gitops, githubrelease
 
 NOTES = "## v1.0.0\n\n- a merge\n"
-MANIFEST = "product: sample\nartifacts:\n  notes: { kind: release-notes, path: build/release/notes.md }\n"
+MANIFEST = "product: sample\nwords: 2\nartifacts:\n  notes: { kind: release-notes, path: build/release/notes.md }\n"
 
 
 @pytest.fixture
@@ -258,6 +258,7 @@ def test_reuse_and_publish_keep_a_prerelease_a_prerelease(api, monkeypatch):
 # --- attach: every refusal before GitHub is asked (si#553) ----------------------------------------------
 
 ATTACH_MANIFEST = """product: sample
+words: 2
 artifacts:
   linux: { kind: file, path: build/tool-linux, asset_name: "tool-{tag}-linux" }
   mac: { kind: file, path: build/tool-mac, asset_name: "tool-{tag}-mac" }
@@ -595,15 +596,15 @@ def test_attach_command_hands_the_bound_release_assets_name_to_the_body():
 
     from simplon.manifest import catalogue
     from simplon.manifest import load as manifest_mod
-    text = ("product: demo\n"
+    text = ("product: demo\nwords: 2\n"
             "ci:\n"
-            "  build:\n    commands:\n"
-            "      tool: { task: \"build:image-file\", consumes: { image: img }, produces: { file: linux } }\n"
-            "  test:\n    commands:\n"
-            "      tool: { task: \"test:file\", consumes: { file: linux }, produces: { test-result: proof } }\n"
-            "  release:\n    commands:\n"
+            "  build:\n    tasks:\n"
+            "      tool: { command: \"build:image-file\", consumes: { image: img }, produces: { file: linux } }\n"
+            "  test:\n    tasks:\n"
+            "      tool: { command: \"test:file\", consumes: { file: linux }, produces: { test-result: proof } }\n"
+            "  release:\n    tasks:\n"
             "      attach:\n"
-            "        task: \"release:github-attach\"\n"
+            "        command: \"release:github-attach\"\n"
             "        consumes: { files: [linux], evidence: [proof] }\n"
             "        produces: { release-assets: shipped }\n"
             "artifacts:\n"
@@ -836,15 +837,15 @@ def test_a_manifest_attaching_a_site_loads_with_its_test_and_not_without():
     """Rule 6 holds for a site as for a file: the release command loads only beside a test about it."""
     from simplon.manifest import catalogue
     from simplon.manifest import load as manifest_mod
-    text = ("product: demo\n"
+    text = ("product: demo\nwords: 2\n"
             "ci:\n"
-            "  build:\n    commands:\n"
-            "      site: { task: \"docs:site\", produces: { site: site } }\n"
-            "  test:\n    commands:\n"
-            "      site: { task: \"test:directory\", consumes: { directory: site }, produces: { test-result: proof } }\n"
-            "  release:\n    commands:\n"
+            "  build:\n    tasks:\n"
+            "      site: { command: \"build:site\", produces: { site: site } }\n"
+            "  test:\n    tasks:\n"
+            "      site: { command: \"test:directory\", consumes: { directory: site }, produces: { test-result: proof } }\n"
+            "  release:\n    tasks:\n"
             "      attach:\n"
-            "        task: \"release:github-attach\"\n"
+            "        command: \"release:github-attach\"\n"
             "        consumes: { directories: [site], evidence: [proof] }\n"
             "        produces: { release-assets: shipped }\n"
             "artifacts:\n"

@@ -60,20 +60,21 @@ def test_asking_for_the_help_still_answers_0_on_stdout(argv):
 
 
 _MANIFEST = """
-tasks:
+words: 2
+commands:
   seed: { impl: "simplon.test_impls:seed", help: "Seed the lab." }
   commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
 
 ci:
   lab:
-    commands:
-      seed: { task: "seed", with: { sites: "zh" } }
-      reseed: { task: "seed", with: { sites: "be" } }
+    tasks:
+      seed: { command: "seed", with: { sites: "zh" } }
+      reseed: { command: "seed", with: { sites: "be" } }
 support:
   groups:
     git:
-      commands:
-        commit: { task: "commit" }
+      tasks:
+        commit: { command: "commit" }
 """
 
 

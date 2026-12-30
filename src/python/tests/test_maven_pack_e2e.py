@@ -64,7 +64,7 @@ def _product(monkeypatch, tmp_path, tree, modules, plugins=()):
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    manifest = {"product": "e2emaven", "artifacts": {"jars": {
+    manifest = {"product": "e2emaven", "words": 2, "artifacts": {"jars": {
         "kind": "maven", "registry": "maven.pkg.github.com/o/r", "image": IMAGE,
         "group": "g.h", "modules": list(modules), "gradle_plugins": list(plugins),
         "path": "build/maven"}}}

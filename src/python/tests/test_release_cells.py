@@ -24,7 +24,8 @@ _RELEASE = ".github/workflows/release.yml"
 
 #: asbundle-shaped: every cell builds, checks and publishes a bundle, and one image is made from the two Linux cells'.
 _TEXT = """
-tasks:
+words: 2
+commands:
   make: { impl: "simplon.test_impls:nullary", help: "Make.", unattended: true, output: { dist: { accepts: directory } } }
   check: { impl: "simplon.test_impls:nullary", help: "Check.", unattended: true, input: { dist: { accepts: directory } }, output: { result: { accepts: test-result } } }
   stage: { impl: "simplon.test_impls:nullary", help: "Stage.", unattended: true, input: { dist: { accepts: directory } } }
@@ -36,17 +37,17 @@ assets:
   dist: { source: "build/dist/*.zip", tag_from: { file: build/dist/tags.env, key: TAG } }
 ci:
   build:
-    commands:
-      make: { task: make, produces: { dist: dist } }
-      stage: { task: stage, consumes: { dist: dist }, ci: { skip: "it takes what the release's cells hand over" } }
+    tasks:
+      make: { command: make, produces: { dist: dist } }
+      stage: { command: stage, consumes: { dist: dist }, ci: { skip: "it takes what the release's cells hand over" } }
   test:
-    commands:
-      check: { task: check, consumes: { dist: dist }, produces: { result: checked } }
+    tasks:
+      check: { command: check, consumes: { dist: dist }, produces: { result: checked } }
   release:
-    commands:
-      dist: { task: "release:artifact", consumes: { directory: dist, evidence: checked } }
-      asset: { task: "release:asset", with: { name: dist } }
-      image: { task: ship }
+    tasks:
+      dist: { command: "release:artifact", consumes: { directory: dist, evidence: checked } }
+      asset: { command: "release:asset", with: { name: dist } }
+      image: { command: ship }
       each: { help: "Each.", depends_on: [build make, test check, release dist, release asset], stop_on_failure: true, ci: { %(cells)s } }
       later: { help: "Once.", depends_on: [build stage, release image], ci: { %(later)s } }
 """
@@ -141,8 +142,8 @@ def test_no_version_is_handed_to_a_member_that_takes_a_tag():
 
 
 def test_a_nightly_runs_on_the_same_commit_before_any_cell():
-    text = _text().replace("      check: { task: check,", '      night: { help: "N.", depends_on: [test unit], ci: { '
-                           'cadence: nightly } }\n      unit: { task: stage, unattended: true }\n      check: { task: check,')
+    text = _text().replace("      check: { command: check,", '      night: { help: "N.", depends_on: [test unit], ci: { '
+                           'cadence: nightly } }\n      unit: { command: stage, unattended: true }\n      check: { command: check,')
     jobs = _release(text)["jobs"]
     (nightly,) = [name for name, job in jobs.items() if "uses" in job]
 
@@ -171,8 +172,9 @@ def test_a_publishing_command_nothing_plans_is_named_in_the_plans_note():
 
 def test_a_missing_secret_is_red_in_the_plan_before_a_cell_starts():
     text = _text().replace(
-        "image: { task: ship }", 'image: { task: "docs:workflows-census", token: app, unattended: true, '
-                                 'env: { pass: [FEED_KEY] }, with: { owner: o, output: census.json } }')
+        "image: { command: ship }", 'image: { command: "census", token: app, unattended: true, '
+                                 'env: { pass: [FEED_KEY] }, with: { owner: o, output: census.json } }').replace(
+        "commands:\n", 'commands:\n  census: { impl: "simplon.tasks.workflowscensus:census", help: "Measure.", publishes: false }\n')
     steps = _release(text)["jobs"]["plan"]["steps"]
 
     named = [step["name"] for step in steps]
@@ -324,13 +326,23 @@ def test_the_summary_of_a_real_run_with_every_cell_says_neither(tmp_path):
     assert "Dry run" not in summary and "**release later**: runs after linux-x64, linux-arm64" in summary
 
 
+def test_the_cells_and_the_job_after_them_get_the_reads_their_own_commands_name():
+    """si#1451: `make` in each cell, `stage` in the job after them."""
+    text = _text().replace("unattended: true, output: { dist: {", "unattended: true, token: github, publishes: false, token_reads: [checks], output: { dist: {", 1)
+    text = text.replace('help: "Stage.", unattended: true', 'help: "Stage.", unattended: true, token: github, publishes: false, token_reads: [issues]')
+    jobs, before = _release(text)["jobs"], _release(_text())["jobs"]
+    for key, scope in (("each", "checks"), ("later", "issues")):
+        (name,) = [each for each in jobs if (jobs[each].get("permissions") or {}).get(scope) == "read"]
+        assert {k: v for k, v in jobs[name]["permissions"].items() if k != scope} == before[name]["permissions"]
+
+
 # --- what is refused ------------------------------------------------------------------------------------------------
 
-_COMMAND = '      verify: { task: "release:check" }\n      cut: { task: "release:tag" }\n      all: { help: "All.", depends_on: [verify, cut], passes: [tag], stop_on_failure: true, produces: { release: rel } }\n'
+_COMMAND = '      verify: { command: "release:check" }\n      cut: { command: "release:tag" }\n      all: { help: "All.", depends_on: [verify, cut], passes: [tag], stop_on_failure: true, produces: { release: rel } }\n'
 
 
 def _with_command(text: str) -> str:
-    return text.replace("      image: { task: ship }\n", "      image: { task: ship }\n" + _COMMAND).replace(
+    return text.replace("      image: { command: ship }\n", "      image: { command: ship }\n" + _COMMAND).replace(
         "  checked: {", "  rel: { kind: release }\n  checked: {")
 
 
@@ -348,7 +360,7 @@ def _with_command(text: str) -> str:
     (_text().replace("stage: { impl: \"simplon.test_impls:nullary\", help: \"Stage.\", unattended: true",
                      "stage: { impl: \"simplon.test_impls:nullary\", help: \"Stage.\", unattended: false"),
      r"'release later': 'build stage' cannot run in the release unattended"),
-    (_text().replace("      image: { task: ship }\n", '      image: { task: "release:tag" }\n'),
+    (_text().replace("      image: { command: ship }\n", '      image: { command: "release:tag" }\n'),
      r"'release image' runs `release:tag`, which cannot run without `tag`.*started with no version"),
     (_text(tail='\nworkflows:\n  release: { exception: "ours" }\n'), r"kernel derives no release.yml and the key would shape"),
     (_text(tail="\nworkflows:\n  release: { exception: 'si#1: ours', on: { push: {} }, jobs: { own: { runs-on: x, steps: [{ run: x }] } } }\n"),
@@ -381,12 +393,12 @@ def test_a_matrix_of_the_products_own_is_no_cell_and_still_hands_nothing_over():
 
 
 @pytest.mark.parametrize("place, says", [
-    ("make: { task: make, produces: { dist: dist }, ci: { cells: [linux-x64] } }", r"'build make' declares `ci:` key cells"),
-    ("bundle: { depends_on: [make], help: x, ci: { cells: [linux-x64] } }\n      make: { task: make, produces: { dist: dist } }",
+    ("make: { command: make, produces: { dist: dist }, ci: { cells: [linux-x64] } }", r"'build make' declares `ci:` key cells"),
+    ("bundle: { depends_on: [make], help: x, ci: { cells: [linux-x64] } }\n      make: { command: make, produces: { dist: dist } }",
      r"aggregate 'build bundle' declares `ci: cells:`")], ids=["a-leaf", "a-build-aggregate"])
 def test_cells_belong_to_an_aggregate_of_the_release(place, says):
     with pytest.raises(ValueError, match=says):
-        _files(_text().replace("make: { task: make, produces: { dist: dist } }", place))
+        _files(_text().replace("make: { command: make, produces: { dist: dist } }", place))
 
 
 # --- the website that includes what this release publishes (si#1223) ------------------------------------------------
@@ -400,7 +412,7 @@ def _with_site(text: str, publisher: str) -> str:
     return text.replace("tag_from: { file: build/dist/tags.env, key: TAG } }\n  checked", "tag: latest }\n  checked").replace(
         "consumes: { directory: dist, evidence: checked } }", "consumes: { directory: dist, evidence: checked }, with: { "
         "also: [latest], tag: x } }").replace("[build stage, release image]", publisher).replace(
-        "  test:\n    commands:\n", '      site: { task: "docs:site" }\n  test:\n    commands:\n') + textwrap.dedent(_SITE)
+        "  test:\n    tasks:\n", '      site: { command: "build:site" }\n  test:\n    tasks:\n') + textwrap.dedent(_SITE)
 
 
 def test_the_website_is_built_again_after_the_cells_that_published_what_it_includes():
@@ -452,10 +464,10 @@ _AXES = {"platforms": "[linux-x64, macos-arm64], cadence: manual", "python": '["
 @pytest.mark.parametrize("place", ["each", "later"])
 def test_a_member_with_an_axis_of_its_own_is_refused_and_not_run_once(place, axis, aggregate):
     keys = f"ci: {{ {axis}: {_AXES[axis]} }}"
-    member = (f"      probe: {{ help: P., depends_on: [one], {keys} }}\n      one: {{ task: plain }}\n" if aggregate else
-              f"      probe: {{ task: plain, {keys} }}\n")
-    text = _text().replace("  test:\n    commands:\n", "  test:\n    commands:\n" + member).replace(
-        "\ntasks:\n", '\ntasks:\n  plain: { impl: "simplon.test_impls:nullary", help: "P.", unattended: true }\n')
+    member = (f"      probe: {{ help: P., depends_on: [one], {keys} }}\n      one: {{ command: plain }}\n" if aggregate else
+              f"      probe: {{ command: plain, {keys} }}\n")
+    text = _text().replace("  test:\n    tasks:\n", "  test:\n    tasks:\n" + member).replace(
+        "\ncommands:\n", '\ncommands:\n  plain: { impl: "simplon.test_impls:nullary", help: "P.", unattended: true }\n')
     first = "depends_on: [build make," if place == "each" else "depends_on: [build stage,"
     text = text.replace(first, first + " test probe,")
 
@@ -465,7 +477,7 @@ def test_a_member_with_an_axis_of_its_own_is_refused_and_not_run_once(place, axi
 
 @pytest.mark.parametrize("place", ["each", "later"])
 def test_a_member_with_a_machine_of_its_own_is_refused(place):
-    text = _text().replace("  test:\n    commands:\n", "  test:\n    commands:\n      probe: { help: P., depends_on: [check], "
+    text = _text().replace("  test:\n    tasks:\n", "  test:\n    tasks:\n      probe: { help: P., depends_on: [check], "
                            "ci: { cadence: manual, runner: github-macos-arm64 } }\n")
     text = (text.replace("[build make, test check,", "[build make, test probe,") if place == "each" else
             text.replace("[build stage, release image]", "[build make, test probe, release image]"))
@@ -476,19 +488,19 @@ def test_a_member_with_a_machine_of_its_own_is_refused(place):
 
 # --- what a dry run may run ---------------------------------------------------------------------------------------
 
-_FETCH = '\ntasks:\n  fetch: { impl: "simplon.test_impls:nullary", help: "F.", unattended: true%s }\n'
+_FETCH = '\ncommands:\n  fetch: { impl: "simplon.test_impls:nullary", help: "F.", unattended: true%s }\n'
 
 
-def _fetching(task: str, command: str = "{ task: fetch }") -> str:
-    return _text().replace("\ntasks:\n", "\ntasks:\n" if "toolchain:run" in command else _FETCH % task).replace(
-        "    commands:\n      make:", f"    commands:\n      fetch: {command}\n      make:").replace(
+def _fetching(task: str, command: str = "{ command: fetch }") -> str:
+    return _text().replace("\ncommands:\n", "\ncommands:\n" if "toolchain:run" in command else _FETCH % task).replace(
+        "    tasks:\n      make:", f"    tasks:\n      fetch: {command}\n      make:").replace(
         "depends_on: [build make,", "depends_on: [build fetch, build make,")
 
 
 @pytest.mark.parametrize("task, command, handed", [
-    (", token: github", "{ task: fetch }", "`token: github`"),
-    ("", "{ task: fetch, env: { pass: [KEY] } }", r"`env: pass:` \(KEY\)"),
-    ("", '{ task: "toolchain:run", env: { pass: [KEY] } }', r"`env: pass:` \(KEY\)")], ids=["token", "secret", "own-line"])
+    (", token: github", "{ command: fetch }", "`token: github`"),
+    ("", "{ command: fetch, env: { pass: [KEY] } }", r"`env: pass:` \(KEY\)"),
+    ("", '{ command: "toolchain:run", env: { pass: [KEY] } }', r"`env: pass:` \(KEY\)")], ids=["token", "secret", "own-line"])
 def test_a_products_command_with_a_token_says_whether_it_publishes(task, command, handed):
     with pytest.raises(ValueError, match=rf"'build fetch' runs `[a-z:]*`, which is handed {handed} and does not say"):
         _files(_fetching(task, command))
@@ -498,7 +510,7 @@ def test_said_not_to_publish_it_runs_on_a_dry_run_and_said_to_publish_it_is_skip
     reads = _release(_fetching(", token: github, publishes: false"))["jobs"]["cells"]
     pushes = _release(_fetching(", token: github, publishes: true"))["jobs"]["cells"]
 
-    line = _release(_fetching("", '{ task: "toolchain:run", publishes: false, env: { pass: [KEY] }, produces: { out: got } }')
+    line = _release(_fetching("", '{ command: "toolchain:run", publishes: false, env: { pass: [KEY] }, produces: { out: got } }')
                     .replace("\nartifacts:\n", "\nartifacts:\n  got: { kind: file, path: build/got }\n"))["jobs"]["cells"]
 
     assert "if" not in _step(reads, "build fetch") and "if" not in _step(line, "build fetch")
@@ -513,10 +525,10 @@ workflows:
 
 
 @pytest.mark.parametrize("task, command, arrives", [
-    (", publishes: true", "{ task: fetch }", True),
-    (", publishes: false", "{ task: fetch, env: { pass: [KEY] } }", True),
-    (", token: github, publishes: false", "{ task: fetch }", True),
-    (", publishes: false", "{ task: fetch }", False), ("", "{ task: fetch }", False)],
+    (", publishes: true", "{ command: fetch }", True),
+    (", publishes: false", "{ command: fetch, env: { pass: [KEY] } }", True),
+    (", token: github, publishes: false", "{ command: fetch }", True),
+    (", publishes: false", "{ command: fetch }", False), ("", "{ command: fetch }", False)],
     ids=["it-publishes", "it-is-handed-a-secret", "it-is-handed-the-token", "it-says-it-does-not", "it-says-nothing"])
 def test_the_entrys_writes_reach_a_job_whose_own_command_may_need_them(task, command, arrives):
     """A command that signs keyless declares no `token:`: the runner hands `id-token: write` to every step of the job."""

@@ -157,7 +157,7 @@ def _project(root: Path, image: str, *, loop: bool = False) -> Path:
 
 @pytest.fixture
 def product(tmp_path, monkeypatch):
-    (tmp_path / "sample.yaml").write_text("product: sample\n")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\n")
     monkeypatch.setattr(context_mod, "_current", ProductContext("sample", tmp_path, tmp_path / "sample.yaml"))
     return tmp_path
 

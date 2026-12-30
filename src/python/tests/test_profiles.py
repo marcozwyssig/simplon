@@ -35,15 +35,15 @@ def test_every_profile_declares_a_body_the_toolchain_gate_will_accept():
         assert "{" not in resolved.image and resolved.image.endswith("1")
         for name, body in prof.commands.items():
             where = f"{language}.{name}"
-            if "task" in body:
+            if "command" in body:
                 # si#522: a body that names its own catalogue task is that task's `with:` minus the image;
                 # si#568: what else it carries must be a parameter that task declares
                 from simplon.manifest import catalogue
-                task = catalogue.load().tasks.get(body["task"])
+                task = catalogue.load().commands.get(body["command"])
                 assert task is not None, where
                 # si#1061: `image: None` says the task takes none, and only then
                 taken = set(task.get("params") or {})
-                assert {k for k, v in body.items() if v is not None} - {"task"} <= taken, where
+                assert {k for k, v in body.items() if v is not None} - {"command"} <= taken, where
                 assert (body.get("image", prof.image) is not None) == ("image" in taken), where
                 continue
             assert isinstance(body["argv"], list) and body["argv"], where
@@ -144,7 +144,7 @@ def test_the_java_compile_command_does_not_run_the_tests():
 
     # assert
     assert "build" not in argv, f"`gradle build` depends on `check`, so this runs the tests: {argv}"
-    assert "test" not in argv, f"a compile command may not run a test task: {argv}"
+    assert "test" not in argv, f"a compile command may not run a test command: {argv}"
     assert "testClasses" in argv, (
         f"without `testClasses` a test source that does not compile is green here: {argv}")
 
@@ -372,12 +372,12 @@ def test_the_firn_profile_runs_the_pinned_firn_image_in_its_own_workspace():
     # assert: a release tag, never a moving one
     assert prof.image == "ghcr.io/marcozwyssig/firn:v0.2.0"
     assert prof.commands == {
-        "validate": {"task": "test:model", "network": "none"},
-        "gen": {"task": "build:model", "network": "none"},
-        "format": {"task": "test:model-format", "network": "none"},
-        "verify": {"task": "test:model-verify", "network": "none"},
-        "manifest-model": {"task": "test:manifest-model"},
-        "editor": {"task": "support:firn-editor", "image": None},
+        "validate": {"command": "test:model", "network": "none"},
+        "gen": {"command": "build:model", "network": "none"},
+        "format": {"command": "test:model-format", "network": "none"},
+        "verify": {"command": "test:model-verify", "network": "none"},
+        "manifest-model": {"command": "test:manifest-model"},
+        "editor": {"command": "support:firn-editor", "image": None},
     }
 
 
@@ -398,13 +398,13 @@ def test_the_firn_binary_profile_uses_the_builder_image_of_the_same_tag():
 
     # assert
     assert prof.image == "ghcr.io/marcozwyssig/firn-builder:v0.5.0"
-    assert prof.commands["model-binary"] == {"task": "build:model-binary"}
-    assert prof.commands["gen-binary"] == {"task": "build:model", "network": "none", "binary": "build/firn/firn"}
-    assert prof.commands["validate-binary"] == {"task": "test:model", "network": "none",
+    assert prof.commands["model-binary"] == {"command": "build:model-binary"}
+    assert prof.commands["gen-binary"] == {"command": "build:model", "network": "none", "binary": "build/firn/firn"}
+    assert prof.commands["validate-binary"] == {"command": "test:model", "network": "none",
                                                 "binary": "build/firn/firn"}
-    assert prof.commands["verify-binary"] == {"task": "test:model-verify", "network": "none",
+    assert prof.commands["verify-binary"] == {"command": "test:model-verify", "network": "none",
                                               "binary": "build/firn/firn"}
-    assert prof.commands["editor-binary"] == {"task": "build:editor-binary"}  # si#930
+    assert prof.commands["editor-binary"] == {"command": "build:editor-binary"}  # si#930
     assert {prof.placement(k) for k in prof.commands} == {
         ("build", "model-binary"), ("build", "model-gen-binary"), ("test", "model-binary"),
         ("test", "model-verify-binary"), ("build", "editor")}

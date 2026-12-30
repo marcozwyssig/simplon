@@ -1,11 +1,13 @@
 """The eight frozen manifests (fixtures/manifests), as their products hand them to the migration.
 
-FOUR hand edits, and each is the product's, not the kernel's. The fixture files stay frozen (README: "Do not
+The hand edits, and each is the product's, not the kernel's. The fixture files stay frozen (README: "Do not
 refresh these files"); each edit is made in memory, the way the product makes it.
 
 - cleon's `updatesite` is published by cleon's own code (`orchestrator.cli:publish_updatesite`), so no
   catalogue coordinate says which kind it is, and the migration refuses it by name (si#344 B2, decision 5).
   cleon writes `kind: directory` itself.
+- cleon builds its site as `support site`, with `docs:site`. That is `build:site` since si#1422 and may stand under `ci:
+  build:` alone, so cleon moves the command; `site_back` folds it back, and the rest is still held to the golden.
 - firn's `build toolchain` collides with `support toolchain`, which the kernel places since si#550:
   `deploy devcontainer` names it by bare name, and the load refuses the ambiguity. firn renames its
   command (firn#1126); `toolchain-image` stands in for whatever name firn picks, and `RENAMED` lets a
@@ -22,7 +24,8 @@ from pathlib import Path
 
 import yaml
 
-from simplon.model import task
+from simplon.manifest import yamlwords
+from simplon.model import work
 
 #: What si#1194 moved, old -> new, for rewriting the frozen fixtures below. The kernel carried the same table for its
 #: refusal until si#1220; the fixtures stay frozen on the old names, so the edit that moves them lives here.
@@ -40,7 +43,11 @@ FIXTURES = Path(__file__).parent / "fixtures" / "manifests"
 #: product -> [(the anchor, what the product's own edit makes of it), ...]
 HAND_EDITS = {
     "agile-cockpit": [("          submodules: {}\n", "")],
-    "cleon": [("  updatesite:\n", "  updatesite:\n    kind: directory\n")],
+    "cleon": [("  updatesite:\n", "  updatesite:\n    kind: directory\n"),
+              ('    commands:\n      site: { task: "docs:site" }\n  release:\n', "  release:\n"),
+              ('    commands:\n      site: { task: "docs:site" }\n  deploy:\n', "  deploy:\n"),
+              ("                      stop_on_failure: true }\n",
+               '                      stop_on_failure: true }\n      site: { task: "docs:site" }\n')],
     "firn": [('      toolchain:\n        task: "build:image"\n',
               '      toolchain-image:\n        task: "build:image"\n'),
              ("depends_on: [preflight, toolchain, extension, devcontainer-only]",
@@ -79,6 +86,13 @@ def shelve_back(surface: dict, golden: dict) -> None:
     surface["commands"]["support"] = dict(sorted(surface["commands"]["support"].items()))
 
 
+def site_back(surface: dict) -> None:
+    """Put cleon's `build site` back under `support`, in place: the move is cleon's own edit (`HAND_EDITS`, si#1422)."""
+    surface["groups"]["build"].remove("site")
+    surface["groups"]["support"].append("site")
+    surface["commands"]["support"]["site"] = surface["commands"]["build"].pop("site")
+
+
 def without_submodules(golden: dict, surface: dict) -> None:
     """Take `support git submodules` out of the golden, in place (si#1387); a product that names the task itself has it
     behind the kernel's commands instead of among them."""
@@ -90,8 +104,8 @@ def without_submodules(golden: dict, surface: dict) -> None:
 
 
 def moved_impl(impl: str) -> str:
-    """The class a frozen golden names for `impl`: the old coordinate's, where si#1194 moved the coordinate."""
-    back = {task.class_ref(new): task.class_ref(old) for old, new in MOVED.items()}
+    """The class a frozen golden names for `impl`: the old coordinate's, where si#1194 or si#1422 moved the coordinate."""
+    back = {work.class_ref(new): work.class_ref(old) for old, new in (MOVED | yamlwords.COORDINATES).items()}
     return back.get(impl, impl)
 
 
@@ -135,10 +149,10 @@ def answer_release_rule(product: str, migrated: str) -> str:
     leaf, image = RELEASE_RULE_ANSWERS[product]
     data = yaml.safe_load(migrated)
     result = f"{image}-checked"
-    commands = data["ci"]["test"].setdefault("commands", {})
+    commands = data["ci"]["test"].setdefault("tasks", {})
     assert ADDED_TEST_COMMAND not in commands and result not in data["artifacts"]
-    commands[ADDED_TEST_COMMAND] = {"task": "test:image", "consumes": {"image": image},
+    commands[ADDED_TEST_COMMAND] = {"command": "test:image", "consumes": {"image": image},
                                     "produces": {"test-result": result}}
     data["artifacts"][result] = {"kind": "test-result", "path": f"build/test/{result}.json"}
-    data["ci"]["release"]["commands"][leaf]["consumes"]["evidence"] = [result]
+    data["ci"]["release"]["tasks"][leaf]["consumes"]["evidence"] = [result]
     return yaml.safe_dump(data, sort_keys=False)

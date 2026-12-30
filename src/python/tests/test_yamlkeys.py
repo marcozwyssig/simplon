@@ -71,7 +71,7 @@ def test_the_products_load_fills_the_way_out_with_the_launchers_paths(tmp_path, 
     monkeypatch.setenv("LAUNCH_ORCH_DIR", str(tmp_path / "deploy" / "orchestrator"))
     monkeypatch.setenv("LAUNCH_IMAGE_PIN", str(tmp_path / "image.pin"))
     path = tmp_path / "demo.yaml"
-    path.write_text("product: demo\nproduct: demo\n", encoding="utf-8")
+    path.write_text("product: demo\nproduct: demo\nwords: 2\n", encoding="utf-8")
 
     # act
     with pytest.raises(ValueError) as caught:
@@ -87,7 +87,7 @@ def test_the_products_load_fills_the_way_out_with_the_launchers_paths(tmp_path, 
 #: Review finding I1: `common` merged into an anchored mapping that overrides it, and that mapping merged
 #: elsewhere. `yaml.safe_load` accepts it; PyYAML's `flatten_mapping` rewrites the anchored node in place,
 #: so a check made during construction saw the merged-in `retries` and the override as two copies.
-MERGED_OVERRIDE = ("product: demo\n"
+MERGED_OVERRIDE = ("product: demo\nwords: 2\n"
                    "common: &common {retries: 1}\n"
                    "ci:\n"
                    "  build:\n"
@@ -109,7 +109,7 @@ def test_an_override_beside_a_merge_in_a_mapping_merged_elsewhere_is_not_a_dupli
 def test_the_product_context_refuses_it_too_and_names_the_file(tmp_path, monkeypatch):
     # arrange
     path = tmp_path / "demo.yaml"
-    path.write_text("product: demo\nproduct: other\n", encoding="utf-8")
+    path.write_text("product: demo\nproduct: other\nwords: 2\n", encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, path))
 
     # act

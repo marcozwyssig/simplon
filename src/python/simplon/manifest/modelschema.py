@@ -245,12 +245,12 @@ RECORDS: dict[str, Record] = {
         Field("verifies_against_evidence", "verifies_against_evidence", "flag", "firn.core.BooleanLiteral"),
         Field("compares_evidence", "compares_evidence", "flag", "firn.core.BooleanLiteral"),
     )),
-    "simplon.pipeline.Task": Record(False, "simplon.pipeline.Value", (
+    "simplon.pipeline.CommandBase": Record(False, "simplon.pipeline.Value", (
         Field("impl", "body", "text", "firn.core.StringLiteral"),
         Field("input", "input", "map", "simplon.pipeline.Port"),
         Field("output", "output", "map", "simplon.pipeline.Port"),
     )),
-    "simplon.pipeline.ProductTask": Record(False, "simplon.pipeline.Value", (
+    "simplon.pipeline.ProductCommand": Record(False, "simplon.pipeline.Value", (
         Field("impl", "body", "text", "firn.core.StringLiteral"),
         Field("input", "input", "map", "simplon.pipeline.Port"),
         Field("output", "output", "map", "simplon.pipeline.Port"),
@@ -260,6 +260,7 @@ RECORDS: dict[str, Record] = {
         Field("unattended", "unattended", "flag", "firn.core.BooleanLiteral"),
         Field("publishes", "publishes", "flag", "firn.core.BooleanLiteral"),
         Field("token", "token", "text", "firn.core.StringLiteral"),
+        Field("token_reads", "token_reads", "texts", "firn.core.StringLiteral"),
         Field("after_all", "after_all", "flag", "firn.core.BooleanLiteral"),
     )),
     "simplon.pipeline.ParamPresentation": Record(False, "simplon.pipeline.Value", (
@@ -313,14 +314,14 @@ RECORDS: dict[str, Record] = {
         Field("artifacts_timeout_minutes", "artifacts_timeout_minutes", "number", "firn.core.IntegerLiteral"),
         Field("runner", "runner", "one", "simplon.pipeline.CiRunner"),
     )),
-    "simplon.pipeline.CommandEnv": Record(False, "simplon.pipeline.Value", (
+    "simplon.pipeline.TaskEnv": Record(False, "simplon.pipeline.Value", (
         Field("pass", "pass", "texts", "firn.core.StringLiteral"),
     )),
-    "simplon.pipeline.TaskCommand": Record(False, "simplon.pipeline.Value", (
+    "simplon.pipeline.Task": Record(False, "simplon.pipeline.Value", (
         Field("help", "help", "text", "firn.core.TextLiteral"),
         Field("hidden", "hidden", "flag", "firn.core.BooleanLiteral"),
         Field("unattended", "unattended", "flag", "firn.core.BooleanLiteral"),
-        Field("task", "task", "task", "simplon.pipeline.Task"),
+        Field("command", "command", "command", "simplon.pipeline.CommandBase"),
         Field("consumes", "consumes", "artifacts", "simplon.pipeline.ArtifactEntry"),
         Field("produces", "produces", "artifacts", "simplon.pipeline.ArtifactEntry"),
         Field("consumes", "input", "ports", "simplon.pipeline.Binding"),
@@ -335,29 +336,30 @@ RECORDS: dict[str, Record] = {
         Field("before_all", "before_all", "flag", "firn.core.BooleanLiteral"),
         Field("advisory", "advisory", "flag", "firn.core.BooleanLiteral"),
         Field("token", "token", "text", "firn.core.StringLiteral"),
-        Field("env", "env", "one", "simplon.pipeline.CommandEnv"),
-        Field("depends_on", "depends_on", "plan", "simplon.pipeline.Command"),
+        Field("token_reads", "token_reads", "texts", "firn.core.StringLiteral"),
+        Field("env", "env", "one", "simplon.pipeline.TaskEnv"),
+        Field("depends_on", "depends_on", "plan", "simplon.pipeline.TaskBase"),
         Field("passes", "passes", "texts", "firn.core.StringLiteral"),
         Field("stop_on_failure", "stop_on_failure", "flag", "firn.core.BooleanLiteral"),
         Field("parallel", "parallel", "flag", "firn.core.BooleanLiteral"),
         Field("keep_awake", "keep_awake", "flag", "firn.core.BooleanLiteral"),
     )),
-    "simplon.pipeline.AggregateCommand": Record(False, "simplon.pipeline.Value", (
+    "simplon.pipeline.AggregateTask": Record(False, "simplon.pipeline.Value", (
         Field("help", "help", "text", "firn.core.TextLiteral"),
         Field("hidden", "hidden", "flag", "firn.core.BooleanLiteral"),
         Field("unattended", "unattended", "flag", "firn.core.BooleanLiteral"),
-        Field("depends_on", "depends_on", "plan", "simplon.pipeline.Command"),
+        Field("depends_on", "depends_on", "plan", "simplon.pipeline.TaskBase"),
         Field("passes", "passes", "texts", "firn.core.StringLiteral"),
         Field("stop_on_failure", "stop_on_failure", "flag", "firn.core.BooleanLiteral"),
         Field("parallel", "parallel", "flag", "firn.core.BooleanLiteral"),
         Field("keep_awake", "keep_awake", "flag", "firn.core.BooleanLiteral"),
         Field("ci", "ci", "one", "simplon.pipeline.CiMatrix"),
     )),
-    "simplon.pipeline.ReleaseCommand": Record(False, "simplon.pipeline.Value", (
+    "simplon.pipeline.ReleaseTask": Record(False, "simplon.pipeline.Value", (
         Field("help", "help", "text", "firn.core.TextLiteral"),
         Field("hidden", "hidden", "flag", "firn.core.BooleanLiteral"),
         Field("unattended", "unattended", "flag", "firn.core.BooleanLiteral"),
-        Field("depends_on", "depends_on", "plan", "simplon.pipeline.Command"),
+        Field("depends_on", "depends_on", "plan", "simplon.pipeline.TaskBase"),
         Field("passes", "passes", "texts", "firn.core.StringLiteral"),
         Field("stop_on_failure", "stop_on_failure", "flag", "firn.core.BooleanLiteral"),
         Field("parallel", "parallel", "flag", "firn.core.BooleanLiteral"),
@@ -648,11 +650,11 @@ SECTIONS: tuple[Field, ...] = (
     Field("sources", "sources", "one", "simplon.manifest.Sources"),
     Field("suites", "suites", "one", "simplon.manifest.Suites"),
     Field("system_packages", "system_packages", "one", "simplon.manifest.SystemPackages"),
-    Field("tasks", "tasks", "map", "simplon.pipeline.ProductTask"),
+    Field("commands", "commands", "map", "simplon.pipeline.ProductCommand"),
     Field("taxonomy", "taxonomy", "one", "simplon.manifest.Taxonomy"),
     Field("toolchains", "toolchains", "one", "simplon.manifest.Toolchains"),
     Field("tracker", "tracker", "one", "simplon.manifest.Tracker"),
     Field("website", "website", "one", "simplon.manifest.Website"),
     Field("workflows", "workflows", "one", "simplon.manifest.Workflows"),
 )
-# Generated by firn, do not edit outside protected regions. id=[Writer:,6a9e61dd2a32a5cd]
+# Generated by firn, do not edit outside protected regions. id=[Writer:,a63414aa4d81ee69]

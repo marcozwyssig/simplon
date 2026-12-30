@@ -46,7 +46,8 @@ _SLEEP = 0.25
 
 
 _FAN_MANIFEST = """
-tasks:
+words: 2
+commands:
   a: { impl: "demo.impls:a", help: "Image a." }
   b: { impl: "demo.impls:b", help: "Image b." }
   c: { impl: "demo.impls:c", help: "Image c." }
@@ -54,11 +55,11 @@ tasks:
 
 ci:
   build:
-    commands:
-      a: { task: "a" }
-      b: { task: "b" }
-      c: { task: "c" }
-      verify: { task: "verify" }
+    tasks:
+      a: { command: "a" }
+      b: { command: "b" }
+      c: { command: "c" }
+      verify: { command: "verify" }
       images:
         help: "The three images."
         depends_on: ["a", "b", "c"]
@@ -78,7 +79,8 @@ ci:
 #       build.left          -> left-first, left-second
 #       build.right         -> right-first, right-second
 _CHAINED_FAN_MANIFEST = """
-tasks:
+words: 2
+commands:
   left-first: { impl: "demo.impls:lf", help: "Left, first." }
   left-second: { impl: "demo.impls:ls", help: "Left, second." }
   right-first: { impl: "demo.impls:rf", help: "Right, first." }
@@ -86,11 +88,11 @@ tasks:
 
 ci:
   build:
-    commands:
-      left-first: { task: "left-first" }
-      left-second: { task: "left-second" }
-      right-first: { task: "right-first" }
-      right-second: { task: "right-second" }
+    tasks:
+      left-first: { command: "left-first" }
+      left-second: { command: "left-second" }
+      right-first: { command: "right-first" }
+      right-second: { command: "right-second" }
       left: { help: "The left chain.", depends_on: ["left-first", "left-second"] }
       right: { help: "The right chain.", depends_on: ["right-first", "right-second"] }
       both: { help: "Both chains at once.", depends_on: ["left", "right"], parallel: true }
@@ -531,7 +533,8 @@ def test_the_hooks_report_every_step_exactly_once_whichever_branch_it_ran_on():
 # --- the shapes a code review found untested ---------------------------------------------------------
 
 _NESTED_FAN_MANIFEST = """
-tasks:
+words: 2
+commands:
   a1: { impl: "demo.impls:a1", help: "Inner one." }
   a2: { impl: "demo.impls:a2", help: "Inner two." }
   b: { impl: "demo.impls:b", help: "The inner fan's sibling." }
@@ -539,11 +542,11 @@ tasks:
 
 ci:
   build:
-    commands:
-      a1: { task: "a1" }
-      a2: { task: "a2" }
-      b: { task: "b" }
-      tail: { task: "tail" }
+    tasks:
+      a1: { command: "a1" }
+      a2: { command: "a2" }
+      b: { command: "b" }
+      tail: { command: "tail" }
       inner: { help: "Two at once.", depends_on: ["a1", "a2"], parallel: true }
       outer: { help: "The inner fan beside b.", depends_on: ["inner", "b"], parallel: true }
       whole: { help: "Then the tail.", depends_on: ["outer", "tail"] }

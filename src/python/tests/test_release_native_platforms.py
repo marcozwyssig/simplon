@@ -18,6 +18,7 @@ from simplon.tasks import cipipeline, workflowgen
 
 DEMO = """
 product: demo
+words: 2
 runner: { kind: self-hosted-container, labels: [self-hosted, demo] }
 artifacts:
   app: { kind: image, registry: ghcr.io/owner, repository: app, dockerfile: Dockerfile, context: ., platforms: [linux/amd64, linux/arm64] }
@@ -34,25 +35,25 @@ artifacts:
   release: { kind: release }
 ci:
   build:
-    commands:
-      lib: { task: "toolchain:run", produces: { out: lib }, with: { image: "busybox:1", argv: [make] } }
-      app: { task: "build:image", produces: { image: app, archive: app-oci } }
-      bin-arm: { task: "build:image-file", consumes: { image: app }, produces: { file: bin-arm }, with: { inside: /app } }
-      one: { task: "build:image", produces: { image: one, archive: one-oci } }
+    tasks:
+      lib: { command: "toolchain:run", produces: { out: lib }, with: { image: "busybox:1", argv: [make] } }
+      app: { command: "build:image", produces: { image: app, archive: app-oci } }
+      bin-arm: { command: "build:image-file", consumes: { image: app }, produces: { file: bin-arm }, with: { inside: /app } }
+      one: { command: "build:image", produces: { image: one, archive: one-oci } }
   test:
-    commands:
-      app: { task: "test:image", consumes: { image: app, source: lib }, produces: { test-result: app-check } }
-      bin-arm: { task: "test:file", consumes: { file: bin-arm }, produces: { test-result: bin-arm-check } }
-      one: { task: "test:image", consumes: { image: one }, produces: { test-result: one-check } }
+    tasks:
+      app: { command: "test:image", consumes: { image: app, source: lib }, produces: { test-result: app-check } }
+      bin-arm: { command: "test:file", consumes: { file: bin-arm }, produces: { test-result: bin-arm-check } }
+      one: { command: "test:image", consumes: { image: one }, produces: { test-result: one-check } }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: notes } }
-      tag: { task: "release:tag", consumes: { release-notes: notes }, produces: { tag: tag } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: notes } }
+      tag: { command: "release:tag", consumes: { release-notes: notes }, produces: { tag: tag } }
       all: { depends_on: [check, notes, tag], passes: [tag], produces: { release: release }, stop_on_failure: true,
              help: "The release.", ci: { native: [linux/arm64] } }
-      push-app: { task: "release:image", consumes: { image: app, archive: app-oci, evidence: [app-check] } }
-      push-one: { task: "release:image", consumes: { image: one, archive: one-oci, evidence: [one-check] } }
+      push-app: { command: "release:image", consumes: { image: app, archive: app-oci, evidence: [app-check] } }
+      push-one: { command: "release:image", consumes: { image: one, archive: one-oci, evidence: [one-check] } }
 """
 NATIVE = "artifacts-linux-arm64"
 
@@ -141,7 +142,7 @@ def test_the_parts_cross_through_the_cache_too():
 
 def test_a_file_of_the_native_platform_is_made_and_tested_there():
     text = DEMO.replace("      push-app:", """      attach:
-        task: "release:github-attach"
+        command: "release:github-attach"
         consumes: { files: [bin-arm], evidence: [bin-arm-check] }
       push-app:""").replace("kind: file, path: build/bin/app-arm64", "kind: file, asset_name: app-arm64, path: build/bin/app-arm64")
     jobs = _jobs(text)
@@ -169,9 +170,9 @@ def test_what_would_shape_nothing_or_cannot_be_built_is_refused(before, after, s
 
 
 def test_a_command_pinned_to_a_platform_runs_on_that_machine_alone():
-    text = DEMO.replace("      bin-arm: { task: \"test:file\"", "      app-arm: { task: \"test:image\", consumes: { image: app }, "
+    text = DEMO.replace("      bin-arm: { command: \"test:file\"", "      app-arm: { command: \"test:image\", consumes: { image: app }, "
                         "produces: { test-result: app-arm-check }, with: { platform: linux/arm64, argv: more } }\n"
-                        "      bin-arm: { task: \"test:file\"").replace(
+                        "      bin-arm: { command: \"test:file\"").replace(
         "\n  bin-arm: {", "\n  app-arm-check: { kind: test-result, path: build/test/app-arm.json }\n  bin-arm: {").replace(
         "evidence: [app-check]", "evidence: [app-check, app-arm-check]")
     jobs = _jobs(text)
@@ -183,8 +184,9 @@ def test_a_command_pinned_to_a_platform_runs_on_that_machine_alone():
 # command plans everything. `probe` is a task of the product, which the kernel knows only by its `platform:`.
 PLANNED = """
 product: demo
+words: 2
 runner: { kind: self-hosted-container, labels: [self-hosted, demo] }
-tasks:
+commands:
   probe: { impl: "test_release_native_platforms:probe", help: "Ask the image.", unattended: true }
 artifacts:
   app: { kind: image, registry: ghcr.io, repository: owner/app, dockerfile: Dockerfile, context: ., platforms: [linux/amd64, linux/arm64] }
@@ -204,29 +206,29 @@ artifacts:
 ci:
   prepare: [build tools]
   build:
-    commands:
-      tools: { task: "toolchain:run", produces: { out: tools }, with: { image: "busybox:1", argv: [make, tools] }, ci: { skip: "a preparation" } }
-      fixture: { task: "toolchain:run", produces: { out: fixture }, with: { image: "busybox:1", argv: [make] } }
-      app: { task: "build:image", produces: { image: app, archive: app-oci }, ci: { skip: "the release" } }
-      bin-amd64: { task: "build:image-file", consumes: { image: app }, produces: { file: bin-amd64 }, with: { inside: /app, source: local }, ci: { skip: "the release" } }
-      bin-arm64: { task: "build:image-file", consumes: { image: app }, produces: { file: bin-arm64 }, with: { inside: /app, source: local }, ci: { skip: "the release" } }
+    tasks:
+      tools: { command: "toolchain:run", produces: { out: tools }, with: { image: "busybox:1", argv: [make, tools] }, ci: { skip: "a preparation" } }
+      fixture: { command: "toolchain:run", produces: { out: fixture }, with: { image: "busybox:1", argv: [make] } }
+      app: { command: "build:image", produces: { image: app, archive: app-oci }, ci: { skip: "the release" } }
+      bin-amd64: { command: "build:image-file", consumes: { image: app }, produces: { file: bin-amd64 }, with: { inside: /app, source: local }, ci: { skip: "the release" } }
+      bin-arm64: { command: "build:image-file", consumes: { image: app }, produces: { file: bin-arm64 }, with: { inside: /app, source: local }, ci: { skip: "the release" } }
   test:
-    commands:
-      runs-amd64: { task: "test:image", consumes: { image: app }, produces: { test-result: runs-amd64 }, with: { platform: linux/amd64 }, ci: { skip: "the release" } }
-      runs-arm64: { task: "test:image", consumes: { image: app }, produces: { test-result: runs-arm64 }, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
-      probe-amd64: { task: probe, with: { platform: linux/amd64 }, ci: { skip: "the release" } }
-      probe-arm64: { task: probe, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
-      bin-amd64: { task: "test:file", consumes: { file: bin-amd64 }, produces: { test-result: bin-amd64-check }, ci: { skip: "the release" } }
-      bin-arm64: { task: "test:file", consumes: { file: bin-arm64 }, produces: { test-result: bin-arm64-check }, ci: { skip: "the release" } }
+    tasks:
+      runs-amd64: { command: "test:image", consumes: { image: app }, produces: { test-result: runs-amd64 }, with: { platform: linux/amd64 }, ci: { skip: "the release" } }
+      runs-arm64: { command: "test:image", consumes: { image: app }, produces: { test-result: runs-arm64 }, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
+      probe-amd64: { command: probe, with: { platform: linux/amd64 }, ci: { skip: "the release" } }
+      probe-arm64: { command: probe, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
+      bin-amd64: { command: "test:file", consumes: { file: bin-amd64 }, produces: { test-result: bin-amd64-check }, ci: { skip: "the release" } }
+      bin-arm64: { command: "test:file", consumes: { file: bin-arm64 }, produces: { test-result: bin-arm64-check }, ci: { skip: "the release" } }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: notes } }
-      draft: { task: "release:github-draft", consumes: { release-notes: notes } }
-      attach: { task: "release:github-attach", consumes: { files: [bin-amd64, bin-arm64], evidence: [bin-amd64-check, bin-arm64-check] }, produces: { release-assets: assets } }
-      tag: { task: "release:tag", consumes: { release-notes: notes }, produces: { tag: tag } }
-      push: { task: "release:image", consumes: { image: app, archive: app-oci, evidence: [runs-amd64, runs-arm64] } }
-      publish: { task: "release:github-publish" }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: notes } }
+      draft: { command: "release:github-draft", consumes: { release-notes: notes } }
+      attach: { command: "release:github-attach", consumes: { files: [bin-amd64, bin-arm64], evidence: [bin-amd64-check, bin-arm64-check] }, produces: { release-assets: assets } }
+      tag: { command: "release:tag", consumes: { release-notes: notes }, produces: { tag: tag } }
+      push: { command: "release:image", consumes: { image: app, archive: app-oci, evidence: [runs-amd64, runs-arm64] } }
+      publish: { command: "release:github-publish" }
       all:
         depends_on: [check, notes, draft, build fixture, build app, test runs-amd64, test runs-arm64, test probe-amd64, test probe-arm64,
                      build bin-amd64, build bin-arm64, test bin-amd64, test bin-arm64, attach, tag, release push, publish]
@@ -298,8 +300,8 @@ def test_without_the_key_the_planned_release_is_one_job():
      "with: { platform: linux/arm64, mount: \"build/fixture:/work\" }, ci: { skip: \"the release\" } }\n      probe-amd64",
      "'test runs-arm64' mounts 'build/fixture', which 'build fixture' makes"),
     # Reads the published image on a real run, and runs before anything is published.
-    ("bin-arm64: { task: \"build:image-file\", consumes: { image: app }, produces: { file: bin-arm64 }, with: { inside: /app, source: local }",
-     "bin-arm64: { task: \"build:image-file\", consumes: { image: app }, produces: { file: bin-arm64 }, with: { inside: /app }",
+    ("bin-arm64: { command: \"build:image-file\", consumes: { image: app }, produces: { file: bin-arm64 }, with: { inside: /app, source: local }",
+     "bin-arm64: { command: \"build:image-file\", consumes: { image: app }, produces: { file: bin-arm64 }, with: { inside: /app }",
      "Pin `source: local`"),
 ])
 def test_what_cannot_move_is_named_at_generation_with_the_way_out(before, after, said):
@@ -376,14 +378,14 @@ def test_a_command_that_makes_a_file_runs_once_though_its_platform_is_the_machin
 
 
 def test_a_products_own_task_for_the_machines_own_platform_runs_on_every_machine():
-    text = PLANNED.replace("probe-arm64: { task: probe, with: { platform: linux/arm64 }", "probe-arm64: { task: probe, with: { platform: native }")
+    text = PLANNED.replace("probe-arm64: { command: probe, with: { platform: linux/arm64 }", "probe-arm64: { command: probe, with: { platform: native }")
     jobs = _jobs(text)
     assert "test probe-arm64" in _commands(jobs[BEFORE]) and "test probe-arm64" in _commands(jobs["release"])
 
 
 def test_such_a_task_alone_makes_no_machine():
-    text = DEMO.replace("\nartifacts:\n", "\ntasks:\n  probe: { impl: \"test_release_native_platforms:probe\", help: \"Ask.\", unattended: true }\nartifacts:\n", 1)
-    text = text.replace("  test:\n    commands:\n", "  test:\n    commands:\n      probe: { task: probe, with: { platform: native } }\n", 1)
+    text = DEMO.replace("\nartifacts:\n", "\ncommands:\n  probe: { impl: \"test_release_native_platforms:probe\", help: \"Ask.\", unattended: true }\nartifacts:\n", 1)
+    text = text.replace("  test:\n    tasks:\n", "  test:\n    tasks:\n      probe: { command: probe, with: { platform: native } }\n", 1)
     jobs = _jobs(text.replace("depends_on: [check, notes, tag]", "depends_on: [check, notes, test probe, tag]"))
     assert BEFORE not in jobs and "test probe" in _commands(jobs["release"])
 
@@ -404,9 +406,9 @@ def test_the_native_job_holds_no_write_scope_whatever_its_commands_ask_for(monke
 # --- the third review ---------------------------------------------------------------------------------------------------
 
 #: The other platform's file is compiled by a toolchain on the release's machine, not copied out of the image.
-CROSS_MAKER = """      bin-arm64: { task: "toolchain:run", produces: { out: bin-arm64 }, with: { image: "busybox:1", argv: [cross] }, ci: { skip: "the release" } }
+CROSS_MAKER = """      bin-arm64: { command: "toolchain:run", produces: { out: bin-arm64 }, with: { image: "busybox:1", argv: [cross] }, ci: { skip: "the release" } }
 """
-CROSS = re.sub(r"      bin-arm64: \{ task: \"build:image-file\".*\n", lambda _: CROSS_MAKER, PLANNED)
+CROSS = re.sub(r"      bin-arm64: \{ command: \"build:image-file\".*\n", lambda _: CROSS_MAKER, PLANNED)
 
 
 def _taken(job: dict) -> set[str]:
@@ -428,10 +430,10 @@ def test_a_cross_compiled_file_of_a_preparation_is_tested_where_it_is_attached()
 
 def test_a_cross_compiled_file_the_artifacts_job_makes_is_handed_to_the_native_machine():
     """After the tag the file can cross, so the machine of its platform tests the one copy there is."""
-    text = re.sub(r"      bin-arm: \{ task: \"build:image-file\".*\n",
+    text = re.sub(r"      bin-arm: \{ command: \"build:image-file\".*\n",
                   lambda _: CROSS_MAKER.replace("bin-arm64", "bin-arm").replace(', ci: { skip: "the release" }', ""), DEMO)
     text = text.replace("kind: file, path: build/bin/app-arm64", "kind: file, asset_name: app-arm64, path: build/bin/app-arm64")
-    text = text.replace("      push-app:", """      attach: { task: "release:github-attach", consumes: { files: [bin-arm], evidence: [bin-arm-check] } }
+    text = text.replace("      push-app:", """      attach: { command: "release:github-attach", consumes: { files: [bin-arm], evidence: [bin-arm-check] } }
       push-app:""")
     jobs = _jobs(text)
     assert "test bin-arm" in _short(jobs[NATIVE]) and "bin-arm" in _taken(jobs[NATIVE])
@@ -491,7 +493,7 @@ def test_a_mount_of_what_the_artifacts_job_makes_is_refused_and_consuming_it_is_
 #: A package beside the image, pushed by the release command before the image is.
 PACKAGE = PLANNED.replace("  fixture: { kind: directory, path: build/fixture }",
                           "  fixture: { kind: directory, path: build/fixture, registry: ghcr.io, repository: owner/fixture }").replace(
-    "      push: {", "      package: { task: \"release:artifact\", consumes: { directory: fixture, evidence: [runs-amd64] } }\n      push: {").replace(
+    "      push: {", "      package: { command: \"release:artifact\", consumes: { directory: fixture, evidence: [runs-amd64] } }\n      push: {").replace(
     "consumes: { image: app }, produces: { test-result: runs-amd64 }", "consumes: { image: app, source: fixture }, produces: { test-result: runs-amd64 }").replace(
     "attach, tag, release push", "release package, attach, tag, release push")
 
@@ -503,7 +505,7 @@ def test_the_parts_are_joined_before_another_package_is_pushed():
 
 def test_the_parts_are_joined_before_a_command_of_the_products_own_that_says_nothing_about_publishing():
     """The kernel cannot know that it publishes, so the join waits for its inputs and for nothing else."""
-    text = PLANNED.replace("      probe-amd64:", "      own: { task: probe, ci: { skip: \"the release\" } }\n      probe-amd64:", 1).replace(
+    text = PLANNED.replace("      probe-amd64:", "      own: { command: probe, ci: { skip: \"the release\" } }\n      probe-amd64:", 1).replace(
         "test runs-arm64, test probe-amd64,", "test runs-arm64, test own, test probe-amd64,", 1).replace(
         # Listed before the build, the draft would hold the join back to its inputs by itself.
         "notes, draft, build fixture", "notes, build fixture", 1).replace("attach, tag,", "draft, attach, tag,", 1)
@@ -555,8 +557,8 @@ REPORTED = (PLANNED.replace("\nci:\n", """
 suites:
   gates: [{ name: system, suite: tests/system, results: clear, junit: system.xml }]
 ci:
-""", 1).replace("      probe-arm64:", """      acceptance: { task: probe, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
-      report: { task: "test:report" }
+""", 1).replace("      probe-arm64:", """      acceptance: { command: probe, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
+      report: { command: "test:report" }
       probe-arm64:""", 1).replace("attach, tag,", "test acceptance, test report, attach, tag,", 1))
 
 
@@ -570,7 +572,7 @@ def test_the_release_job_knows_which_job_ran_a_level_that_moved():
 
 
 def test_a_level_on_every_machine_is_said_to_be_planned_here_too():
-    text = REPORTED.replace("acceptance: { task: probe, with: { platform: linux/arm64 }", "acceptance: { task: probe, with: { platform: native }")
+    text = REPORTED.replace("acceptance: { command: probe, with: { platform: linux/arm64 }", "acceptance: { command: probe, with: { platform: native }")
     assert _elsewhere(text) == {"test-acceptance": {"": "", BEFORE: "green"}}
 
 

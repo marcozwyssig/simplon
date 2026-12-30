@@ -111,7 +111,8 @@ def writes_results(rc: int = 0, into: str = "", name: str = "ctest-junit.xml") -
 #: gate resolves a command through the product's own tree and a stubbed resolution would verify the stub.
 MANIFEST = """
 product: cppdemo
-tasks:
+words: 2
+commands:
   toolchain: {{ impl: "simplon.test_impls:pinned_rc", help: "Run a pinned toolchain image." }}
   writer:    {{ impl: "test_suites_results_from:writes_results", help: "A runner that writes results." }}
   hollow:    {{ impl: "test_suites_results_from:writes_empty_results", help: "A runner that selects nothing." }}
@@ -119,15 +120,15 @@ tasks:
   gate:      {{ impl: "simplon.tasks.testrun:gate", help: "Run a declared level.", passthrough_args: true }}
 ci:
   build:
-    commands:
-      compile: {{ task: toolchain, with: {{ rc: {compile_rc}, tag: "compile" }}, help: "Compile." }}
-      marked:  {{ task: toolchain, with: {{ rc: 0, tag: "marked", marker: "{marker}" }}, help: "ctest." }}
-      unit:    {{ task: writer, with: {{ rc: {unit_rc}, into: "{into}" }}, help: "ctest." }}
-      hollow:  {{ task: hollow, with: {{ into: "{into}" }}, help: "ctest over a label nothing carries." }}
-      ndjson:  {{ task: ndjson, with: {{ into: "{into}" }}, help: "A runner in a foreign format." }}
+    tasks:
+      compile: {{ command: toolchain, with: {{ rc: {compile_rc}, tag: "compile" }}, help: "Compile." }}
+      marked:  {{ command: toolchain, with: {{ rc: 0, tag: "marked", marker: "{marker}" }}, help: "ctest." }}
+      unit:    {{ command: writer, with: {{ rc: {unit_rc}, into: "{into}" }}, help: "ctest." }}
+      hollow:  {{ command: hollow, with: {{ into: "{into}" }}, help: "ctest over a label nothing carries." }}
+      ndjson:  {{ command: ndjson, with: {{ into: "{into}" }}, help: "A runner in a foreign format." }}
   test:
-    commands:
-      unit: {{ task: gate, with: {{ name: "unit" }}, help: "The gate itself." }}
+    tasks:
+      unit: {{ command: gate, with: {{ name: "unit" }}, help: "The gate itself." }}
 """
 
 #: Where the product's runner is told to write, and what its gate then declares. One constant, because a

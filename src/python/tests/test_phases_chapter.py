@@ -79,7 +79,7 @@ def _catalogue_coordinates() -> dict[str, set[str]]:
     """
     cat = catalogue_mod.load()
     by_namespace: dict[str, set[str]] = {group: set() for group in _visible_groups(cat)}
-    for coordinate in cat.tasks:
+    for coordinate in cat.commands:
         by_namespace.setdefault(coordinate.split(":", 1)[0], set()).add(coordinate)
     return by_namespace
 
@@ -191,8 +191,8 @@ def _placed_words(cat) -> dict[str, str]:
     found: dict[str, str] = {}
 
     def walk(node: dict, words: tuple[str, ...]) -> None:
-        for name, spec in (node.get("commands") or {}).items():
-            found[spec["task"]] = " ".join((*words, name))
+        for name, spec in (node.get("tasks") or {}).items():
+            found[spec["command"]] = " ".join((*words, name))
         for name, child in (node.get("groups") or {}).items():
             walk(child, (*words, name))
 
@@ -305,11 +305,11 @@ def test_the_generated_page_is_the_loaded_catalogue():
     # assert
     assert kinds == {name: (_expected_kind(name), len(tasks)) for name, tasks in expected.items()}
     assert listed == {name: {task: placed.get(task) for task in tasks} for name, tasks in expected.items()}
-    assert f"\nTasks in the catalogue: {len(cat.tasks)}.\n" in COORDINATES.read_text(encoding="utf-8")
+    assert f"\nCommands in the catalogue: {len(cat.commands)}.\n" in COORDINATES.read_text(encoding="utf-8")
 
     # assert: and it ruled on every kind there is and on placed and on offered tasks
     assert {kind for kind, _ in kinds.values()} == {AGNOSTIC_PHASE, ENV_FIRST_PHASE, NOT_A_PHASE, SHELF, FAMILY}
-    assert 0 < len(placed) < len(cat.tasks)
+    assert 0 < len(placed) < len(cat.commands)
 
 
 # --- the chapter points there and copies nothing ---------------------------------------------------------
@@ -323,7 +323,7 @@ def test_each_namespace_has_a_section_that_points_at_its_list_and_repeats_none_o
     section = _section(namespace)
 
     # assert
-    assert f"Its tasks: [`{namespace}`](../coordinates/#{namespace})." in section
+    assert f"Its commands: [`{namespace}`](../coordinates/#{namespace})." in section
     copied = [line for line in section if re.match(r"^(\||[-*]) ?`[a-z]+:[a-z0-9-]+`", line)]
     assert copied == [], f"'{namespace}' lists coordinates again; they are generated onto {COORDINATES.name}"
 

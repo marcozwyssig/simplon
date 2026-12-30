@@ -60,6 +60,7 @@ pytestmark = pytest.mark.skipif(
     reason=f"opt-in: writes to the real repository {REPO}; set SIMPLON_E2E_GITHUB_REPO={REPO} and a token")
 
 MANIFEST = """product: sample
+words: 2
 artifacts:
   notes: { kind: release-notes, path: build/release/notes.md }
   a: { kind: file, path: build/tool-a, asset_name: "si553-{tag}-a" }

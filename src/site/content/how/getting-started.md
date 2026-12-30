@@ -89,7 +89,7 @@ Now run something:
 
 ```text
 $ ./myctl.sh build
-[14:48:58] ERR myctl: build is still the scaffold's placeholder and did nothing - say what it runs under `tasks: build:` in myctl.yaml
+[14:48:58] ERR myctl: build is still the scaffold's placeholder and did nothing - say what it runs under `commands: build:` in myctl.yaml
 $ echo $?
 1
 ```

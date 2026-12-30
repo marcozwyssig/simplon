@@ -12,7 +12,7 @@ zip. `oras` pushes an arbitrary file as an OCI artifact, which a registry stores
 other package - so one registry holds every platform's archive, distinguished by tag.
 
 THE TOKEN. `GITHUB_TOKEN` from the environment. Actions does NOT put it there by itself: a workflow
-passes `secrets.GITHUB_TOKEN` in a step's `env:`, which is what a derived release does for every task
+passes `secrets.GITHUB_TOKEN` in a step's `env:`, which is what a derived release does for every command
 declaring `token: github` (si#490, measured: before it, firn and simplon wrote that line by hand). Locally, someone already logged in with `gh` should not have
 to mint and export a second credential, so `gh auth token` is the fallback. What `gh` does NOT grant is
 the package scopes - `gh auth login` asks for gist, read:org, repo and workflow - so the very first
@@ -55,7 +55,7 @@ READ_SCOPES: tuple = ("read:packages",)
 class PackageError(TaskRefused):
     """A package operation failed. The message is written to be acted on, not just read.
 
-    A `TaskRefused` (si#697), so a task body it leaves reaches the terminal as its message alone, rc 1.
+    A `TaskRefused` (si#697), so a command body it leaves reaches the terminal as its message alone, rc 1.
     As a RuntimeError every one of them - no token, a registry refusal, a failed push - arrived at the
     foot of a traceback, measured through `build maven-pack` and `build nuget-pack` on a host with
     neither GITHUB_TOKEN nor `gh`. No caller caught it as a RuntimeError or a ValueError: every one

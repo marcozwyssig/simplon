@@ -71,7 +71,7 @@ def _notes(text: str, product: str, root: Path) -> list[tuple[str, str, list[str
     """(workflow path, comment line, the command words) for every backquoted span in a comment line of every
     generated workflow that starts with a command's step key; the words are that key, the rest is prose."""
     manifest, data = _load(text, product), yaml.safe_load(text)
-    keys = [f"{group.replace('.', ' ')} {name}".split() for group, members in manifest.commands.items()
+    keys = [f"{group.replace('.', ' ')} {name}".split() for group, members in manifest.tasks.items()
             for name in members]
     out = []
     for workflow in workflows.assemble(manifest, data, product=product, root=root):
@@ -158,6 +158,7 @@ def _refused(text: str, product: str, root: Path) -> list[str]:
 
 _COLLAPSED = """
 product: app
+words: 2
 artifacts:
   app:
     kind: image
@@ -171,20 +172,20 @@ artifacts:
   app-release: { kind: release }
 ci:
   build:
-    commands:
-      build: { task: "build:image", produces: { image: app, archive: app-oci } }
+    tasks:
+      build: { command: "build:image", produces: { image: app, archive: app-oci } }
   test:
-    commands:
-      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
+    tasks:
+      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
                with: { argv: "app --help", expect: "usage" } }
   release:
-    commands:
+    tasks:
       image:
-        task: "release:image"
+        command: "release:image"
         consumes: { image: app, archive: app-oci, evidence: [app-checked] }
         with: { also: [latest] }
-      check: { task: "release:check" }
-      tag: { task: "release:tag" }
+      check: { command: "release:check" }
+      tag: { command: "release:tag" }
       all: { depends_on: [check, tag], passes: [tag], produces: { release: app-release }, stop_on_failure: true,
              help: p }
 """
@@ -194,16 +195,17 @@ again, tagged, in release.yml's `artifacts` job."""
 
 _GROUP_DEFAULT = """
 product: app
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true }
 ci:
   build:
-    commands:
-      build: { task: ship }
-      other: { task: ship }
+    tasks:
+      build: { command: ship }
+      other: { command: ship }
   test:
-    commands:
-      unit: { task: ship }
+    tasks:
+      unit: { command: ship }
 """
 """A group-default namesake: `build` beside a sibling, so the bare `build` token runs it."""
 
@@ -268,16 +270,17 @@ def test_every_derived_run_line_of_simplons_own_manifest_is_a_command_its_cli_ta
 
 _LEFT_OUT = """
 product: app
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true }
 ci:
   build:
-    commands:
-      build: { task: ship, ci: { skip: "a reason" } }
-      other: { task: ship }
+    tasks:
+      build: { command: ship, ci: { skip: "a reason" } }
+      other: { command: ship }
   test:
-    commands:
-      test: { task: ship, ci: { skip: "a reason" } }
+    tasks:
+      test: { command: ship, ci: { skip: "a reason" } }
 """
 """asbundle's shape, both kinds: a group-default namesake (`build`) and a collapsed group's member (`test`) left
 out of CI, so the file's "Left out" note names them."""
@@ -338,7 +341,7 @@ def test_the_line_and_the_cli_words_agree(text, tmp_path):
     manifest = _load(text, "app")
 
     # act
-    words = {" ".join(manifest.cli_words(group, name)) for group, members in manifest.commands.items()
+    words = {" ".join(manifest.cli_words(group, name)) for group, members in manifest.tasks.items()
              for name in members}
 
     # assert: `build` is spelt once, whichever shape put it there
@@ -378,7 +381,7 @@ class _Deeper:
     none named after its parent - with a collapsed `build build` beside subgroup `build.build`'s `z`. A stub of
     the two things `_respelt` reads, so it holds the matching rule alone: the longest key wins."""
 
-    commands = {"build": {"build": None}, "build.build": {"z": None}}
+    tasks = {"build": {"build": None}, "build.build": {"z": None}}
 
     @staticmethod
     def cli_words(group: str, name: str) -> tuple[str, ...]:

@@ -272,8 +272,8 @@ def test_the_app_token_does_not_cross_for_a_product_without_release_tag(tmp_path
     root = _product(tmp_path)
     path = root / "democtl.yaml"
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    commands = document["ci"]["release"]["commands"]
-    tags = [name for name, spec in commands.items() if isinstance(spec, dict) and spec.get("task") == "release:tag"]
+    commands = document["ci"]["release"]["tasks"]
+    tags = [name for name, spec in commands.items() if isinstance(spec, dict) and spec.get("command") == "release:tag"]
     assert tags, "the scaffold binds no release:tag - this test has lost its subject"
     for name in tags:
         del commands[name]

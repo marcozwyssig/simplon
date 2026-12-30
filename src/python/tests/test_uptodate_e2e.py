@@ -16,12 +16,13 @@ pytestmark = pytest.mark.skipif(shutil.which("docker") is None or not run(["dock
 IMAGE = "busybox:1.36"
 TEXT = """
 product: demo
+words: 2
 artifacts:
   out: { kind: file, path: gen/out }
 ci:
   build:
-    commands:
-      made: { task: "toolchain:run", produces: { out: out }, with: { image: "busybox:1.36", argv: [sh] } }
+    tasks:
+      made: { command: "toolchain:run", produces: { out: out }, with: { image: "busybox:1.36", argv: [sh] } }
 """
 
 

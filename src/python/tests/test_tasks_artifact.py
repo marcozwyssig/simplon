@@ -14,6 +14,7 @@ from simplon.tasks import release as release_task
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   updatesite:
     kind: directory
@@ -115,7 +116,7 @@ def test_an_entry_of_another_kind_is_refused_by_the_kind_it_is(published, _produ
 
     # assert
     assert str(caught.value) == (
-        "demo.yaml: 'artifacts.app' is of kind 'image', and this task reads a 'directory' or a kind that "
+        "demo.yaml: 'artifacts.app' is of kind 'image', and this command reads a 'directory' or a kind that "
         "refines it - name an entry of that kind, or change the entry's `kind:`")
     assert published == []
 

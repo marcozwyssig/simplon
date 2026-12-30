@@ -22,8 +22,8 @@ an argument parser:
 
 ```yaml
 build:
-  commands:
-    docs: { task: "docs:site", help: "Build the documentation website." }
+  tasks:
+    docs: { command: "build:site", help: "Build the documentation website." }
 ```
 
 `simplon init` writes the launcher, and the launcher provisions its own virtual environment and installs
@@ -37,7 +37,7 @@ because a product's tree is merged onto the platform's:
 
 > `ci: publish:` names a group the platform's tree does not declare. The platform owns which groups
 > exist, so that the same groups and the same general tasks are there in every product. Available under
-> `ci:`: build, release, test. Either put these commands in one of those, or declare the new group in the
+> `ci:`: build, release, test. Either put these tasks in one of those, or declare the new group in the
 > platform's `groups:` - once, for everybody
 
 So `test` means *verify* in every product, and `deploy prod up` reads the same to somebody who has never
@@ -46,20 +46,20 @@ seen that product before.
 ## Agnostic
 
 The vocabulary names no technology. pytest, Hugo, Docker, Gradle, .NET, clang, Allure, mypy, a package
-registry: every one of them sits behind a **task**, named by a coordinate, and the kernel knows nothing
+registry: every one of them sits behind a **command**, named by a coordinate, and the kernel knows nothing
 about the product it serves.
 
 ```yaml
-docs:site:
+build:site:
   impl: simplon.tasks.site:build
   help: "Build the documentation website with Hugo in Docker"
 ```
 
-Swapping the tool behind `docs:site` is a kernel change. It is not a change to six manifests.
+Swapping the tool behind `build:site` is a kernel change. It is not a change to six manifests.
 
 ## Evolve
 
-A task written once is available to every product that names its coordinate, and a product adds its own
+A command written once is available to every product that names its coordinate, and a product adds its own
 data sections freely. Measured over every manifest this kernel can reach - its own and six in other
 repositories - there are **seventy top-level keys, eleven of them read by a product's own body in
 another repository, and not one read by nobody**.

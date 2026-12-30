@@ -266,10 +266,10 @@ def test_pipeline_still_takes_name_steps_and_stop_on_failure_positionally():
 
 def test_pipeline_carries_the_plan_tree_and_the_invoked_commands_dotted_path():
     # Arrange
-    from simplon.model.command import TaskCommand
+    from simplon.model.work import Task
     from simplon.manifest.load import PlanNode
 
-    node = PlanNode(name="seed", path="deploy.seed", spec=TaskCommand(impl="demo.impls:seed", help="Seed."))
+    node = PlanNode(name="seed", path="deploy.seed", spec=Task(impl="demo.impls:seed", help="Seed."))
     # Act
     p = Pipeline("seed", [_step("seed", 0)], False, node, "deploy.seed")
     # Assert: both ride along on the pipeline - the path purely so a renderer can show the invoked identity,
@@ -297,7 +297,8 @@ def test_pipeline_carries_the_plan_tree_and_the_invoked_commands_dotted_path():
 # Leaf (= step) order is therefore: unit, image, up-preflight, up-deploy, accept.
 
 _GATES_MANIFEST = """
-tasks:
+words: 2
+commands:
   unit: { impl: "demo.impls:unit", help: "The unit gate." }
   image: { impl: "demo.impls:image", help: "Build the image." }
   up-preflight: { impl: "demo.impls:preflight", help: "The image provenance guard." }
@@ -306,25 +307,25 @@ tasks:
 
 ci:
   build:
-    commands:
-      unit: { task: "unit" }
-      image: { task: "image" }
+    tasks:
+      unit: { command: "unit" }
+      image: { command: "image" }
       build:
         help: "The full build."
         depends_on: ["unit", "image"]
         stop_on_failure: BUILD_FLAG
   test:
-    commands:
-      accept: { task: "accept" }
+    tasks:
+      accept: { command: "accept" }
       all:
         help: "Every gate."
         depends_on: ["build", "up", "accept"]
         stop_on_failure: ROOT_FLAG
 cd:
   deploy:
-    commands:
-      up-preflight: { task: "up-preflight" }
-      up-deploy: { task: "up-deploy" }
+    tasks:
+      up-preflight: { command: "up-preflight" }
+      up-deploy: { command: "up-deploy" }
       up:
         help: "Bring the lab up."
         depends_on: ["up-preflight", "up-deploy"]
@@ -344,7 +345,8 @@ cd:
 # Leaf order: a1, a2, b1, tail.
 
 _NESTED_GATES_MANIFEST = """
-tasks:
+words: 2
+commands:
   a1: { impl: "demo.impls:a1", help: "Inner step one." }
   a2: { impl: "demo.impls:a2", help: "Inner step two." }
   b1: { impl: "demo.impls:b1", help: "The inner aggregate's sibling." }
@@ -352,10 +354,10 @@ tasks:
 
 ci:
   gate:
-    commands:
-      a1: { task: "a1" }
-      a2: { task: "a2" }
-      b1: { task: "b1" }
+    tasks:
+      a1: { command: "a1" }
+      a2: { command: "a2" }
+      b1: { command: "b1" }
       inner:
         help: "The inner aggregate."
         depends_on: ["a1", "a2"]
@@ -367,8 +369,8 @@ ci:
 # a non-phase group under cd: loads only because this manifest is loaded without a catalogue
 cd:
   run:
-    commands:
-      tail: { task: "tail" }
+    tasks:
+      tail: { command: "tail" }
       root:
         help: "The whole run."
         depends_on: ["mid", "tail"]
@@ -512,8 +514,8 @@ def test_a_leafs_own_stop_on_failure_is_rejected_at_load_rather_than_silently_sc
     would still be correct, so this pins the LOUD half. The message itself is pinned in test_manifest.py."""
     # Arrange: the flag on the LEAF, on no aggregate above it
     text = _with_flags(_GATES_MANIFEST, root=False, build=False, up=False).replace(
-        'unit: { task: "unit" }',
-        'unit: { task: "unit", stop_on_failure: true }')
+        'unit: { command: "unit" }',
+        'unit: { command: "unit", stop_on_failure: true }')
     # Act / Assert
     with pytest.raises(ValueError, match="stop_on_failure applies to an aggregate"):
         manifest_load(text)
@@ -764,17 +766,18 @@ def test_a_failure_in_the_last_leaf_of_a_flagged_subtree_is_no_abort_at_all():
 #       build.late           <- stop_on_failure, declares aot, carries only image
 #         build.image
 _RELOCATED_DEP_MANIFEST = """
-tasks:
+words: 2
+commands:
   jar: { impl: "demo.impls:jar", help: "Build the jar." }
   aot: { impl: "demo.impls:aot", help: "The shared dependency." }
   image: { impl: "demo.impls:image", help: "Build the image." }
 
 ci:
   build:
-    commands:
-      jar: { task: "jar" }
-      aot: { task: "aot" }
-      image: { task: "image" }
+    tasks:
+      jar: { command: "jar" }
+      aot: { command: "aot" }
+      image: { command: "image" }
       early:
         help: "Planned first."
         depends_on: ["jar", "aot"]
@@ -786,7 +789,7 @@ ci:
 # a non-phase group under cd: loads only because this manifest is loaded without a catalogue
 cd:
   run:
-    commands:
+    tasks:
       root: { help: "The whole run.", depends_on: ["early", "late"] }
 """
 
@@ -836,24 +839,25 @@ def test_a_relocated_dependency_between_agreeing_declarers_keeps_the_scope_of_wh
 #           gate.other
 #       gate.later
 _ANCESTOR_FLAG_MANIFEST = """
-tasks:
+words: 2
+commands:
   shared: { impl: "demo.impls:shared", help: "The shared dependency." }
   other: { impl: "demo.impls:other", help: "What the guard protects." }
   later: { impl: "demo.impls:later", help: "A step after the guard." }
 
 ci:
   gate:
-    commands:
-      shared: { task: "shared" }
-      other: { task: "other" }
-      later: { task: "later" }
+    tasks:
+      shared: { command: "shared" }
+      other: { command: "other" }
+      later: { command: "later" }
       first: { help: "Planned first.", depends_on: ["shared"] }
       mid: { help: "Declares shared too.", depends_on: ["shared", "other"] }
       guarded: { help: "Wants to stop.", depends_on: ["mid"], stop_on_failure: true }
 # a non-phase group under cd: loads only because this manifest is loaded without a catalogue
 cd:
   run:
-    commands:
+    tasks:
       root: { help: "The whole run.", depends_on: ["first", "guarded", "later"] }
 """
 

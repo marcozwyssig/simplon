@@ -1,6 +1,6 @@
 """si#861: `ci: { gate: { paths, label }, env }` on an aggregate (si#1018 moved `env:` beside `gate:`) under `ci build` or `ci test`.
 
-The gate is read into `AggregateCommand.ci`, a `CiMatrix` whose `gate` is a `CiGate` (si#1021); its members run in a
+The gate is read into `AggregateTask.ci`, a `CiMatrix` whose `gate` is a `CiGate` (si#1021); its members run in a
 workflow file of their own.
 Each refusal here is a diagnosis except the gate on a leaf, which is an expression rule (census).
 """
@@ -15,17 +15,18 @@ import pytest
 
 from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
-from simplon.model.command import AggregateCommand, CiGate, CiMatrix, CiRunner
+from simplon.model.work import AggregateTask, CiGate, CiMatrix, CiRunner
 
 import ownmanifest
 from conftest import ROOT
 from ghstub import calls_made, gh_on_path
 
 
-def _loaded(ci: str, placement: str = "ci:\n  test:\n    commands:\n      lab: { task: ship }\n"
+def _loaded(ci: str, placement: str = "ci:\n  test:\n    tasks:\n      lab: { command: ship }\n"
                                        "      all: { depends_on: [lab], help: \"All.\", %s }\n"):
     text = textwrap.dedent("""
-        tasks:
+        words: 2
+        commands:
           ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
         """) + (placement % ci) + "\n"
     return manifest.load(text, catalogue=catalogue.load())
@@ -33,7 +34,7 @@ def _loaded(ci: str, placement: str = "ci:\n  test:\n    commands:\n      lab: {
 
 def _gate(ci: str):
     """The aggregate's `ci:`, a `CiMatrix` holding the gate and, beside it, `cadence:`, `timeout_minutes:`, `env:`."""
-    return _loaded(ci).commands["test"]["all"].ci
+    return _loaded(ci).tasks["test"]["all"].ci
 
 
 def test_gate_reads_paths_label_env():
@@ -54,13 +55,13 @@ def test_gate_env_scalars_are_strings_as_github_reads_them():
 
 
 def test_an_aggregate_without_a_gate_has_none():
-    command = _loaded("hidden: false").commands["test"]["all"]
-    assert isinstance(command, AggregateCommand) and command.ci is None
+    command = _loaded("hidden: false").tasks["test"]["all"]
+    assert isinstance(command, AggregateTask) and command.ci is None
 
 
 def test_gate_on_a_leaf_is_refused_and_names_the_wrapping_form():
     with pytest.raises(ValueError, match=r"`ci: gate:` sits on an aggregate.*depends_on: \[lab\]"):
-        _loaded("hidden: false", "ci:\n  test:\n    commands:\n      lab: { task: ship, ci: { gate: { label: x } } }\n"
+        _loaded("hidden: false", "ci:\n  test:\n    tasks:\n      lab: { command: ship, ci: { gate: { label: x } } }\n"
                            "      all: { depends_on: [lab], help: \"All.\", %s }\n")
 
 
@@ -93,7 +94,7 @@ def test_a_leaf_key_on_an_aggregate_is_refused_even_beside_a_gate(written):
 def test_a_gate_outside_ci_build_or_test_is_refused():
     with pytest.raises(ValueError, match=r"'deploy all' declares `ci: gate:`.*only the leaves under `ci build`"):
         _loaded("ci: { gate: { label: x } }",
-                "cd:\n  deploy:\n    commands:\n      lab: { task: ship }\n"
+                "cd:\n  deploy:\n    tasks:\n      lab: { command: ship }\n"
                 "      all: { depends_on: [lab], help: \"All.\", %s }\n")
 
 
@@ -229,7 +230,7 @@ def test_an_env_value_with_an_expression_points_at_the_secrets_module():
 def test_the_kernels_own_catalogue_and_manifest_declare_no_gate():
     loaded = ownmanifest.loaded()
     assert all(getattr(command, "gate", None) is None
-               for group in loaded.commands.values() for command in group.values())
+               for group in loaded.tasks.values() for command in group.values())
 
 
 def test_an_unquoted_float_env_value_is_refused_and_says_quote_it():
@@ -255,7 +256,7 @@ def test_ci_outside_ci_build_or_test_names_what_was_written(written, said, comma
     """Outside `ci build`/`ci test` the refusal names the `ci:` as written, not a `skip:` nobody wrote."""
     ci = f", ci: {written}"
     lab, all_ = (ci, "") if command == "lab" else ("", ci)
-    placement = (f"cd:\n  deploy:\n    commands:\n      lab: {{ task: ship{lab} }}\n"
+    placement = (f"cd:\n  deploy:\n    tasks:\n      lab: {{ command: ship{lab} }}\n"
                  f"      all: {{ depends_on: [lab], help: \"All.\"{all_} }}\n# %s")
     with pytest.raises(ValueError, match=rf"'deploy {command}' declares {said}, and ") as refused:
         _loaded("", placement)
@@ -265,28 +266,29 @@ def test_ci_outside_ci_build_or_test_names_what_was_written(written, said, comma
 # --- the members of a gate, and where they run (si#861 task 3) --------------------------------------------
 
 _MEMBERS = """
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
 artifacts:
   doc: { kind: file, path: build/doc.txt }
   note: { kind: file, path: build/note.txt, registry: ghcr.io/o/note }
 cd:
   deploy:
-    commands:
-      down: { task: ship, unattended: true }
-      up: { task: ship, unattended: true }
-      seed: { task: ship, unattended: true }
+    tasks:
+      down: { command: ship, unattended: true }
+      up: { command: ship, unattended: true }
+      seed: { command: ship, unattended: true }
 ci:
   build:
-    commands:
-      compile: { task: ship, unattended: true }
-      image: { task: ship, unattended: true }
+    tasks:
+      compile: { command: ship, unattended: true }
+      image: { command: ship, unattended: true }
       all: { depends_on: [compile, image], help: "All." }
   test:
-    commands:
-      unit: { task: ship, unattended: true }
-      system: { task: ship, unattended: true%(system)s }
-      report: { task: ship, unattended: true, after_all: true }
+    tasks:
+      unit: { command: ship, unattended: true }
+      system: { command: ship, unattended: true%(system)s }
+      report: { command: ship, unattended: true, after_all: true }
       lab: { depends_on: [down, up, seed, all, compile, system, report], help: "Lab.",
              ci: { gate: { label: needs-lab } } }
 %(more)s"""
@@ -319,7 +321,7 @@ def test_member_leaves_the_push_run():
 
 def test_member_leaves_the_nightly_run():
     from simplon.tasks import cipipeline
-    loaded = _members(more="      late: { task: ship, unattended: true, ci: { cadence: nightly } }\n")
+    loaded = _members(more="      late: { command: ship, unattended: true, ci: { cadence: nightly } }\n")
     selection = cipipeline.select(loaded, artifacts={}, data={}, cadence="nightly")
     # named with the gate's file, not with ci.yml's "it has no `cadence:`"
     assert cipipeline.Skipped("test system", _IN_LAB) in selection.skipped
@@ -328,7 +330,7 @@ def test_member_leaves_the_nightly_run():
 
 def _system_as(written: str):
     return manifest.load((_MEMBERS % {"system": "", "more": ""}).replace(
-        "system: { task: ship, unattended: true }", "system: { task: ship" + written + " }"), catalogue=catalogue.load())
+        "system: { command: ship, unattended: true }", "system: { command: ship" + written + " }"), catalogue=catalogue.load())
 
 
 def test_attended_member_refused():
@@ -340,7 +342,7 @@ def test_attended_member_refused():
 def test_undecided_member_refused_naming_the_gate():
     from simplon.tasks import cipipeline
     loaded = _system_as("")
-    with pytest.raises(ValueError, match=r"the gate of `test lab`: command 'test system' does not say"):
+    with pytest.raises(ValueError, match=r"the gate of `test lab`: task 'test system' does not say"):
         cipipeline.gates(loaded)
 
 
@@ -368,8 +370,8 @@ def test_member_timeout_and_emulation_are_allowed(written):
 
 def _crossing(system: str, unit: str):
     return manifest.load((_MEMBERS % {"system": system, "more": ""}).replace(
-        "unit: { task: ship, unattended: true }", "unit: { task: \"toolchain:run\", unattended: true" + unit + " }")
-        .replace("system: { task: ship,", "system: { task: \"toolchain:run\","), catalogue=catalogue.load())
+        "unit: { command: ship, unattended: true }", "unit: { command: \"toolchain:run\", unattended: true" + unit + " }")
+        .replace("system: { command: ship,", "system: { command: \"toolchain:run\","), catalogue=catalogue.load())
 
 
 def _declared():
@@ -407,7 +409,7 @@ def test_a_registry_artifact_crosses_the_gate(system, unit):
 def test_every_leaf_gated_names_the_gate_file():
     import yaml
     from simplon.tasks import cipipeline
-    text = (_MEMBERS % {"system": "", "more": ""}).replace("      unit: { task: ship, unattended: true }\n", "")
+    text = (_MEMBERS % {"system": "", "more": ""}).replace("      unit: { command: ship, unattended: true }\n", "")
     loaded = manifest.load(text, catalogue=catalogue.load())
     with pytest.raises(ValueError, match=r"are all members of a gate, so they run in ci-test-lab.yml and the push "
                                          r"path verifies nothing - "):
@@ -417,10 +419,10 @@ def test_every_leaf_gated_names_the_gate_file():
 def test_an_after_all_member_consuming_a_member_artifact_is_not_told_to_join():
     from simplon.tasks import cipipeline
     loaded = manifest.load((_MEMBERS % {"system": "", "more": ""})
-                           .replace("system: { task: ship, unattended: true }",
-                                    'system: { task: "toolchain:run", unattended: true, produces: { out: doc } }')
-                           .replace("report: { task: ship, unattended: true, after_all: true }",
-                                    'report: { task: "toolchain:run", unattended: true, after_all: true, '
+                           .replace("system: { command: ship, unattended: true }",
+                                    'system: { command: "toolchain:run", unattended: true, produces: { out: doc } }')
+                           .replace("report: { command: ship, unattended: true, after_all: true }",
+                                    'report: { command: "toolchain:run", unattended: true, after_all: true, '
                                     "consumes: { source: doc } }"), catalogue=catalogue.load())
     with pytest.raises(ValueError) as refused:
         cipipeline.select(loaded, artifacts=_declared(), data={})
@@ -434,7 +436,7 @@ def test_every_leaf_gated_or_skipped_lists_the_skipped_ones():
     import yaml
     from simplon.tasks import cipipeline
     text = (_MEMBERS % {"system": "", "more": ""}).replace(
-        "unit: { task: ship, unattended: true }", 'unit: { task: ship, ci: { skip: "flaky on CI" } }')
+        "unit: { command: ship, unattended: true }", 'unit: { command: ship, ci: { skip: "flaky on CI" } }')
     with pytest.raises(ValueError, match=r"are all members of a gate, so they run in ci-test-lab.yml and the push "
                                          r"path verifies nothing \(left out besides: `test unit` - flaky on CI\) - "):
         cipipeline.derive(manifest.load(text, catalogue=catalogue.load()), yaml.safe_load(text))
@@ -497,7 +499,8 @@ _LAB_GLOBS = ["src/sidecar/api/grpc/**", "src/sidecar/src/python/**",
 #: netctl-shaped: a self-hosted machine with its preparation placed and named in `ci: prepare:` (si#1003),
 #: toolchains, Deploy members in front of the verifying ones, the report last. `%(gate)s` is the gate's keys, `%(more)s` the rest of the aggregate's `ci:`.
 _LAB = """
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
 runner: { kind: self-hosted-debian, labels: ghr-1 }
 toolchains:
@@ -509,26 +512,26 @@ suites:
 support:
   groups:
     runner:
-      commands:
-        docker-preflight: { task: "runner:docker-preflight" }
-        disk-preflight: { task: "runner:disk-preflight" }
-        disk-cleanup: { task: "runner:disk-cleanup" }
-  commands:
-    install: { task: "support:install" }
+      tasks:
+        docker-preflight: { command: "runner:docker-preflight" }
+        disk-preflight: { command: "runner:disk-preflight" }
+        disk-cleanup: { command: "runner:disk-cleanup" }
+  tasks:
+    install: { command: "support:install" }
 cd:
   deploy:
-    commands:
-      down: { task: ship, unattended: true }
-      up: { task: ship, unattended: true }
-      seed: { task: ship, unattended: true }
+    tasks:
+      down: { command: ship, unattended: true }
+      up: { command: ship, unattended: true }
+      seed: { command: ship, unattended: true }
 ci:
   prepare: [support install]
   test:
-    commands:
-      unit: { task: ship, unattended: true }
-      system: { task: ship, unattended: true%(system)s }
-      acceptance-dataplane: { task: ship, unattended: true }
-      report: { task: "test:report" }
+    tasks:
+      unit: { command: ship, unattended: true }
+      system: { command: ship, unattended: true%(system)s }
+      acceptance-dataplane: { command: ship, unattended: true }
+      report: { command: "test:report" }
       lab:
         depends_on: [down, up, seed, system, acceptance-dataplane, report]
         help: "Lab."
@@ -1035,7 +1038,7 @@ def test_declared_key_switches_off_the_gate_file():
 def test_a_declared_ci_still_rules_on_the_members():
     """Carried from Task 3: with ci.yml the product's own, `gates` still runs, so a member's refusal is reached."""
     text = _lab_text(tail="workflows:\n  ci:\n    exception: our own\n").replace(
-        "system: { task: ship, unattended: true }", "system: { task: ship, unattended: false }")
+        "system: { command: ship, unattended: true }", "system: { command: ship, unattended: false }")
     with pytest.raises(ValueError, match=r"'test system' is a member of the gate of `test lab`.*unattended: false"):
         _lab_workflows(text)
 
@@ -1069,7 +1072,7 @@ def test_gate_without_timeout_has_no_job_limit():
 
 def test_the_empty_push_line_names_the_gate_file(capsys):
     text = _lab_text(tail="workflows:\n  release:\n    exception: by hand\n").replace(
-        "      unit: { task: ship, unattended: true }\n", "").replace('command: "test unit"', 'command: "test system"')
+        "      unit: { command: ship, unattended: true }\n", "").replace('command: "test unit"', 'command: "test system"')
     _, files = _lab_workflows(text)
     assert ".github/workflows/ci.yml" not in files and _LAB_PATH in files
     captured = capsys.readouterr()
@@ -1106,8 +1109,8 @@ def test_a_member_also_in_a_derived_gate_keeps_its_variant_key():
     `timeout_minutes:`, so the key shapes something and is not refused."""
     text = _lab_text(system=", ci: { timeout_minutes: 30 }",
                      tail="workflows:\n  ci-test-lab:\n    exception: the lab, by hand\n").replace(
-        '      report: { task: "test:report" }\n',
-        '      report: { task: "test:report" }\n'
+        '      report: { command: "test:report" }\n',
+        '      report: { command: "test:report" }\n'
         '      smoke: { depends_on: [system], help: "Smoke.", ci: { gate: { label: needs-smoke } } }\n')
     _, files = _lab_workflows(text)
     assert not files[_LAB_PATH].derived
@@ -1120,9 +1123,9 @@ def test_an_after_all_deploy_member_tears_down_last_and_always():
     it runs after a red member too, and it prepares nothing. A leaf named twice in one plan runs once, so a
     pre-clean `down` and the final teardown are two commands."""
     text = _lab_text().replace(
-        "      seed: { task: ship, unattended: true }\n",
-        "      seed: { task: ship, unattended: true }\n"
-        "      teardown: { task: ship, unattended: true, after_all: true }\n").replace(
+        "      seed: { command: ship, unattended: true }\n",
+        "      seed: { command: ship, unattended: true }\n"
+        "      teardown: { command: ship, unattended: true, after_all: true }\n").replace(
         "depends_on: [down, up, seed, system, acceptance-dataplane, report]",
         "depends_on: [down, up, seed, system, acceptance-dataplane, report, teardown]")
     doc = _lab_doc(text)
@@ -1137,9 +1140,9 @@ def test_an_after_all_deploy_member_tears_down_last_and_always():
 def _lab_with_env_param(name: str) -> str:
     """The lab, its `test system` member a body with a parameter that `ci: params:` binds to `$name`."""
     return (_lab_text()
-            .replace('tasks:\n', 'tasks:\n  pick: { impl: "simplon.test_impls:target_and_mode", help: "Pick." }\n', 1)
-            .replace("system: { task: ship, unattended: true }",
-                     f"system: {{ task: pick, unattended: true, ci: {{ params: {{ target: {{ env: {name} }} }} }} }}"))
+            .replace('commands:\n', 'commands:\n  pick: { impl: "simplon.test_impls:target_and_mode", help: "Pick." }\n', 1)
+            .replace("system: { command: ship, unattended: true }",
+                     f"system: {{ command: pick, unattended: true, ci: {{ params: {{ target: {{ env: {name} }} }} }} }}"))
 
 
 def test_a_gate_env_reaches_a_members_env_param():
@@ -1161,11 +1164,11 @@ def test_a_members_env_param_the_gate_does_not_set_is_guarded_on_the_runner():
 
 # --- si#1113: one command first (tolerated) and last ----------------------------------------------------------
 
-_BRACKETED = "down: { task: ship, unattended: true, after_all: true, before_all: true }"
+_BRACKETED = "down: { command: ship, unattended: true, after_all: true, before_all: true }"
 
 
 def _bracketed(text: str | None = None) -> str:
-    return (text or _lab_text()).replace("down: { task: ship, unattended: true }", _BRACKETED)
+    return (text or _lab_text()).replace("down: { command: ship, unattended: true }", _BRACKETED)
 
 
 def _gated_runs(doc: dict) -> list[str]:
@@ -1205,8 +1208,8 @@ def test_a_red_pre_clean_holds_no_member_and_a_red_member_still_reaches_the_tear
 
 
 def test_before_all_alone_runs_first_only():
-    doc = _lab_doc(_lab_text().replace("down: { task: ship, unattended: true }",
-                                       "down: { task: ship, unattended: true, before_all: true }"))
+    doc = _lab_doc(_lab_text().replace("down: { command: ship, unattended: true }",
+                                       "down: { command: ship, unattended: true, before_all: true }"))
     assert _gated_runs(doc).count("deploy down") == 1
     assert _gated_runs(doc)[3] == "deploy down"
     assert next(step for step in _gated_steps(doc) if step.get("run") == "exec ./netctl.sh deploy down")[
@@ -1214,32 +1217,32 @@ def test_before_all_alone_runs_first_only():
 
 
 def test_before_all_reads_false_when_unwritten_and_the_file_is_as_before():
-    from simplon.model.command import TaskCommand
+    from simplon.model.work import Task
     loaded = manifest.load(_lab_text(), catalogue=catalogue.load(), manifest_path="netctl.yaml")
-    down = loaded.commands["deploy"]["down"]
-    assert isinstance(down, TaskCommand) and down.before_all is False
+    down = loaded.tasks["deploy"]["down"]
+    assert isinstance(down, Task) and down.before_all is False
     assert _lab_rendered() == _GOLDEN.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("value", ['"false"', "1", "yes please"])
 def test_a_before_all_that_is_no_boolean_is_refused(value):
     with pytest.raises(ValueError, match=r"'before_all' is true or false, got"):
-        manifest.load(_lab_text().replace("down: { task: ship, unattended: true }",
-                                          f"down: {{ task: ship, unattended: true, before_all: {value} }}"),
+        manifest.load(_lab_text().replace("down: { command: ship, unattended: true }",
+                                          f"down: {{ command: ship, unattended: true, before_all: {value} }}"),
                       catalogue=catalogue.load(), manifest_path="netctl.yaml")
 
 
 def test_a_before_all_consumer_of_a_run_artifact_is_refused_naming_both():
     """It would run before its producer and fail on the missing file - tolerated, so nothing would say so."""
     text = (_lab_text()
-            .replace('tasks:\n', 'tasks:\n'
+            .replace('commands:\n', 'commands:\n'
                      '  take: { impl: "simplon.test_impls:nullary", help: "Take.", input: { source: { accepts: directory } } }\n'
                      '  make: { impl: "simplon.test_impls:nullary", help: "Make.", output: { target: { accepts: directory } } }\n', 1)
             .replace("runner:", "artifacts:\n  bundle: { kind: directory, path: build/bundle }\nrunner:", 1)
-            .replace("down: { task: ship, unattended: true }",
-                     "down: { task: take, unattended: true, before_all: true, consumes: { source: bundle } }")
-            .replace("up: { task: ship, unattended: true }",
-                     "up: { task: make, unattended: true, produces: { target: bundle } }")
+            .replace("down: { command: ship, unattended: true }",
+                     "down: { command: take, unattended: true, before_all: true, consumes: { source: bundle } }")
+            .replace("up: { command: ship, unattended: true }",
+                     "up: { command: make, unattended: true, produces: { target: bundle } }")
             .replace("depends_on: [down, up, seed,", "depends_on: [up, down, seed,"))
     with pytest.raises(ValueError, match=r"'deploy down' consumes 'bundle', which 'deploy up' produces, and "
                                          r"'deploy down' runs ahead of all the other leaves \(`before_all`\)"):
@@ -1251,14 +1254,14 @@ def test_the_first_leaf_waits_for_a_before_all_producer_whose_red_is_tolerated()
     """Review of si#1113: `continue-on-error` makes the producer's conclusion success, so the first leaf's default
     `success()` would run it on a missing file; it reads the producer's outcome instead."""
     text = (_lab_text()
-            .replace('tasks:\n', 'tasks:\n'
+            .replace('commands:\n', 'commands:\n'
                      '  take: { impl: "simplon.test_impls:nullary", help: "Take.", input: { source: { accepts: directory } } }\n'
                      '  make: { impl: "simplon.test_impls:nullary", help: "Make.", output: { target: { accepts: directory } } }\n', 1)
             .replace("runner:", "artifacts:\n  bundle: { kind: directory, path: build/bundle }\nrunner:", 1)
-            .replace("down: { task: ship, unattended: true }",
-                     "down: { task: make, unattended: true, before_all: true, produces: { target: bundle } }")
-            .replace("system: { task: ship, unattended: true }",
-                     "system: { task: take, unattended: true, consumes: { source: bundle } }")
+            .replace("down: { command: ship, unattended: true }",
+                     "down: { command: make, unattended: true, before_all: true, produces: { target: bundle } }")
+            .replace("system: { command: ship, unattended: true }",
+                     "system: { command: take, unattended: true, consumes: { source: bundle } }")
             .replace("depends_on: [down, up, seed, system,", "depends_on: [down, system, up, seed,"))
     doc = _lab_doc(text)
     early = next(step for step in _gated_steps(doc) if step.get("continue-on-error") is True and "run" in step)
@@ -1268,8 +1271,8 @@ def test_the_first_leaf_waits_for_a_before_all_producer_whose_red_is_tolerated()
 # --- si#1248: an advisory leaf runs where it stands, reported and never deciding ------------------------------
 
 def _advisory(text: str | None = None, words: str = "acceptance-dataplane") -> str:
-    return (text or _lab_text()).replace(f"{words}: {{ task: ship, unattended: true }}",
-                                         f"{words}: {{ task: ship, unattended: true, advisory: true }}")
+    return (text or _lab_text()).replace(f"{words}: {{ command: ship, unattended: true }}",
+                                         f"{words}: {{ command: ship, unattended: true, advisory: true }}")
 
 
 def test_an_advisory_leaf_runs_where_it_stands_tolerated_and_its_outcome_is_said_always():
@@ -1293,8 +1296,8 @@ def test_no_member_waits_for_an_advisory_leaf_in_a_stop_on_failure_aggregate():
     as any member does, and the one after it waits for the nearest member that decides, never for the advisory one:
     its red is tolerated, so waiting for its success would make it decide after all."""
     stopping = (_lab_text().replace('        help: "Lab."\n', '        help: "Lab."\n        stop_on_failure: true\n')
-                .replace("      report: { task: \"test:report\" }\n",
-                         "      later: { task: ship, unattended: true }\n      report: { task: \"test:report\" }\n")
+                .replace("      report: { command: \"test:report\" }\n",
+                         "      later: { command: ship, unattended: true }\n      report: { command: \"test:report\" }\n")
                 .replace("acceptance-dataplane, report]", "acceptance-dataplane, later, report]"))
     doc = _lab_doc(_advisory(stopping))
     assert "steps.leaf_test_system.outcome == 'success'" in _lab_step(doc, "test acceptance-dataplane")["if"]
@@ -1305,30 +1308,30 @@ def test_no_member_waits_for_an_advisory_leaf_in_a_stop_on_failure_aggregate():
 
 
 def test_advisory_reads_false_when_unwritten_and_the_file_is_as_before():
-    from simplon.model.command import TaskCommand
+    from simplon.model.work import Task
     loaded = manifest.load(_lab_text(), catalogue=catalogue.load(), manifest_path="netctl.yaml")
-    leaf = loaded.commands["test"]["acceptance-dataplane"]
-    assert isinstance(leaf, TaskCommand) and leaf.advisory is False
+    leaf = loaded.tasks["test"]["acceptance-dataplane"]
+    assert isinstance(leaf, Task) and leaf.advisory is False
     assert _lab_rendered() == _GOLDEN.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("value", ['"false"', "1", "yes please"])
 def test_an_advisory_that_is_no_boolean_is_refused(value):
     with pytest.raises(ValueError, match=r"'advisory' is true or false, got"):
-        manifest.load(_lab_text().replace("seed: { task: ship, unattended: true }",
-                                          f"seed: {{ task: ship, unattended: true, advisory: {value} }}"),
+        manifest.load(_lab_text().replace("seed: { command: ship, unattended: true }",
+                                          f"seed: {{ command: ship, unattended: true, advisory: {value} }}"),
                       catalogue=catalogue.load(), manifest_path="netctl.yaml")
 
 
 def test_advisory_beside_before_all_is_refused():
-    with pytest.raises(ValueError, match=r"command 'deploy.down': advisory and before_all together"):
-        manifest.load(_lab_text().replace("down: { task: ship, unattended: true }",
-                                          "down: { task: ship, unattended: true, before_all: true, advisory: true }"),
+    with pytest.raises(ValueError, match=r"task 'deploy.down': advisory and before_all together"):
+        manifest.load(_lab_text().replace("down: { command: ship, unattended: true }",
+                                          "down: { command: ship, unattended: true, before_all: true, advisory: true }"),
                       catalogue=catalogue.load(), manifest_path="netctl.yaml")
 
 
 def test_advisory_on_an_aggregate_is_refused_as_it_makes_nothing_advisory():
-    with pytest.raises(ValueError, match=r"command 'test.lab': advisory applies to a leaf"):
+    with pytest.raises(ValueError, match=r"task 'test.lab': advisory applies to a leaf"):
         manifest.load(_lab_text().replace('        help: "Lab."\n', '        help: "Lab."\n        advisory: true\n'),
                       catalogue=catalogue.load(), manifest_path="netctl.yaml")
 
@@ -1337,27 +1340,27 @@ def test_an_advisory_deploy_is_refused_as_every_later_leaf_depends_on_it():
     """Review of si#1248: a Deploy prepares its job - every later leaf waits for its step's success - so a tolerated
     red deploy would skip every deciding leaf after it and leave the job green. The approved rule, a command that
     decides may not depend on an advisory one, reaches the deploy too."""
-    with pytest.raises(ValueError, match=r"command 'deploy up' is a deploy, and every later leaf of its job waits "
+    with pytest.raises(ValueError, match=r"task 'deploy up' is a deploy, and every later leaf of its job waits "
                                          r"for it: `advisory` there"):
-        manifest.load(_lab_text().replace("up: { task: ship, unattended: true }",
-                                          "up: { task: ship, unattended: true, advisory: true }"),
+        manifest.load(_lab_text().replace("up: { command: ship, unattended: true }",
+                                          "up: { command: ship, unattended: true, advisory: true }"),
                       catalogue=catalogue.load(), manifest_path="netctl.yaml")
 
 
 def _produced_by_advisory(consumer: str) -> str:
     return (_lab_text()
-            .replace('tasks:\n', 'tasks:\n'
+            .replace('commands:\n', 'commands:\n'
                      '  take: { impl: "simplon.test_impls:nullary", help: "Take.", input: { source: { accepts: directory } } }\n'
                      '  make: { impl: "simplon.test_impls:nullary", help: "Make.", output: { target: { accepts: directory } } }\n', 1)
             .replace("runner:", "artifacts:\n  bundle: { kind: directory, path: build/bundle }\nrunner:", 1)
-            .replace("system: { task: ship, unattended: true }",
-                     "system: { task: make, unattended: true, advisory: true, produces: { target: bundle } }")
-            .replace("acceptance-dataplane: { task: ship, unattended: true }",
-                     f"acceptance-dataplane: {{ task: take, unattended: true{consumer}, consumes: {{ source: bundle }} }}"))
+            .replace("system: { command: ship, unattended: true }",
+                     "system: { command: make, unattended: true, advisory: true, produces: { target: bundle } }")
+            .replace("acceptance-dataplane: { command: ship, unattended: true }",
+                     f"acceptance-dataplane: {{ command: take, unattended: true{consumer}, consumes: {{ source: bundle }} }}"))
 
 
 def test_a_leaf_that_decides_may_not_consume_what_an_advisory_leaf_produces():
-    with pytest.raises(ValueError, match=r"command 'test acceptance-dataplane' consumes 'bundle', which 'test system' "
+    with pytest.raises(ValueError, match=r"task 'test acceptance-dataplane' consumes 'bundle', which 'test system' "
                                          r"produces, and 'test system' is `advisory`"):
         manifest.load(_produced_by_advisory(""), catalogue=catalogue.load(), manifest_path="netctl.yaml")
     manifest.load(_produced_by_advisory(", advisory: true"), catalogue=catalogue.load(), manifest_path="netctl.yaml")
@@ -1395,8 +1398,8 @@ def _evidenced(failures: bool = True, logs: bool = True) -> str:
     if logs:
         text = text.replace("  reports: tests/reports\n", "  reports: tests/reports\n  logs: tests/reports/logs\n")
     if failures:
-        text = (text.replace('      report: { task: "test:report" }',
-                             '      report: { task: "test:report" }\n      failures: { task: "test:failures" }')
+        text = (text.replace('      report: { command: "test:report" }',
+                             '      report: { command: "test:report" }\n      failures: { command: "test:failures" }')
                 .replace("acceptance-dataplane, report]", "acceptance-dataplane, report, failures]"))
     return text
 
@@ -1443,9 +1446,9 @@ def test_the_ci_yml_upload_stays_the_html_alone():
     """Only a gate's file carries the rest; ci.yml's archive is as it was (every reachable manifest measured byte-
     identical)."""
     import yaml
-    text = _evidenced().replace("      unit: { task: ship, unattended: true }",
-                                '      unit: { task: ship, unattended: true }\n'
-                                '      main-report: { task: "test:report" }')
+    text = _evidenced().replace("      unit: { command: ship, unattended: true }",
+                                '      unit: { command: ship, unattended: true }\n'
+                                '      main-report: { command: "test:report" }')
     ci = yaml.safe_load(_lab_rendered(text, ".github/workflows/ci.yml"))
     assert _upload(ci, "ci")["with"]["path"] == "tests/reports/*.html"
 
@@ -1474,11 +1477,11 @@ def _phased(text: str = "", ui: str = "", ui_task: str = "ship") -> str:
     for old, new in (
             ('    - { name: unit, command: "test unit", results: clear }\n',
              '    - { name: unit, command: "test unit", results: clear }\n' + _PHASE_GATES % ui),
-            ("      system: { task: ship, unattended: true",
-             '      system: { task: "test:gate", with: { name: system }, unattended: true'),
-            ("      acceptance-dataplane: { task: ship, unattended: true }\n",
-             '      acceptance-dataplane: { task: "test:gate", with: { name: acceptance-dataplane }, unattended: true }\n'
-             '      acceptance-ui: { task: "%s", unattended: true }\n' % ui_task),
+            ("      system: { command: ship, unattended: true",
+             '      system: { command: "test:gate", with: { name: system }, unattended: true'),
+            ("      acceptance-dataplane: { command: ship, unattended: true }\n",
+             '      acceptance-dataplane: { command: "test:gate", with: { name: acceptance-dataplane }, unattended: true }\n'
+             '      acceptance-ui: { command: "%s", unattended: true }\n' % ui_task),
             ("system, acceptance-dataplane, report]", "system, acceptance-dataplane, acceptance-ui, report]")):
         assert text.count(old) == 1, old
         text = text.replace(old, new)
@@ -1625,9 +1628,9 @@ def test_one_phase_before_a_test_that_is_no_gate_uploads_and_that_test_is_named(
 def test_the_comment_gives_one_reason_once_with_every_member_it_holds_for():
     """netctl's `test all` has eight tests that are no gate; a paragraph each would hide the one that is one."""
     said = _phases_said(_phased().replace("name: system, suite", "name: system-x, suite").replace(
-        "with: { name: system }", "with: { name: system-x }").replace('task: "test:gate", with: { name: system-x }',
-                                                                      "task: ship").replace(
-        "      acceptance-ui: {", "      lint: { task: ship, unattended: true }\n      acceptance-ui: {").replace(
+        "with: { name: system }", "with: { name: system-x }").replace('command: "test:gate", with: { name: system-x }',
+                                                                      "command: ship").replace(
+        "      acceptance-ui: {", "      lint: { command: ship, unattended: true }\n      acceptance-ui: {").replace(
         "acceptance-ui, report]", "acceptance-ui, lint, report]"))
     assert "nothing is uploaded of `test system`, `test lint`: no gate of `suites:`" in said
     assert said.count("no gate of `suites:`") == 1
@@ -1709,7 +1712,7 @@ def test_ci_yml_and_the_cadence_file_beside_it():
 
 # --- si#1324: and the logs, collected after each of them -------------------------------------------------------
 
-def _logged(text: str = "", place: str = "{ task: ship, unattended: true, after_all: true }",
+def _logged(text: str = "", place: str = "{ command: ship, unattended: true, after_all: true }",
             command: str = "test collect-logs") -> str:
     """`_phased` with netctl's `collect-logs`, a member of the lab that runs after all the others."""
     text = text or _phased()
@@ -1770,7 +1773,7 @@ def test_the_command_still_runs_where_the_aggregate_places_it():
 
 def test_a_collection_between_the_phases_has_the_commands_own_environment_and_limit():
     """What it reads, a secret to redact by included, is what the same command has at the end."""
-    doc = _lab_doc(_logged(place='{ task: ship, unattended: true, after_all: true, '
+    doc = _lab_doc(_logged(place='{ command: ship, unattended: true, after_all: true, '
                                  'ci: { timeout_minutes: 9, env: { LAB: one } } }'))
     collects = [step for step in _gated_steps(doc) if step.get("run") == "exec ./netctl.sh test collect-logs"]
     assert [(step["env"], step["timeout-minutes"]) for step in collects] == [({"LAB": "one"}, 9)] * 4
@@ -1804,9 +1807,9 @@ def test_the_job_says_where_the_logs_come_from_and_where_they_do_not():
 
 
 def test_the_command_that_collects_is_no_phase_wherever_it_stands():
-    said = _phases_said(_logged(place="{ task: ship, unattended: true }"))
+    said = _phases_said(_logged(place="{ command: ship, unattended: true }"))
     assert "uploaded of `test collect-logs`" not in said and "`test collect-logs`: no gate" not in said
-    assert _after(_lab_doc(_logged(place="{ task: ship, unattended: true }")), "test system")
+    assert _after(_lab_doc(_logged(place="{ command: ship, unattended: true }")), "test system")
 
 
 def test_a_logs_command_nobody_declared_is_refused():
@@ -1898,8 +1901,8 @@ def test_a_scheduled_aggregates_other_cadences(cadence, on):
 
 
 def test_a_scheduled_aggregates_member_with_a_cadence_of_its_own_is_refused():
-    text = _nightly_text().replace("system: { task: ship, unattended: true }",
-                                   "system: { task: ship, unattended: true, ci: { cadence: manual } }")
+    text = _nightly_text().replace("system: { command: ship, unattended: true }",
+                                   "system: { command: ship, unattended: true, ci: { cadence: manual } }")
     with pytest.raises(ValueError, match=r"'test system' is a member of `test lab` \(`cadence: nightly`\), so it "
                                          r"runs in ci-test-lab.yml, and declares `ci: cadence:`"):
         _lab_workflows(text)
@@ -1936,7 +1939,7 @@ def _with_member(task_line: str, command: str) -> str:
     return _nightly_text().replace(
         'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
         'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n  ' + task_line).replace(
-        "system: { task: ship, unattended: true }", "system: " + command)
+        "system: { command: ship, unattended: true }", "system: " + command)
 
 
 def test_a_cadence_written_with_no_value_is_refused_by_name():
@@ -1957,7 +1960,7 @@ def test_a_publishing_member_of_a_scheduled_aggregate_is_refused():
         'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
         'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n'
         '  push: { impl: "simplon.test_impls:nullary", help: "Push.", publishes: true, unattended: true }').replace(
-        "system: { task: ship, unattended: true }", "system: { task: push }")
+        "system: { command: ship, unattended: true }", "system: { command: push }")
     with pytest.raises(ValueError, match=r"'test system' publishes, and it is a member of `test lab`, whose file "
                                          r"ci-test-lab.yml runs the complete test on its cadence and publishes "
                                          r"nothing - only the release publishes"):
@@ -1967,7 +1970,7 @@ def test_a_publishing_member_of_a_scheduled_aggregate_is_refused():
 def test_a_member_with_a_repository_app_token_is_refused():
     """si#1167 review: `token: app` bound to one repository mints contents: write from the App's secrets."""
     text = _with_member('tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", token: app, unattended: true }',
-                        "{ task: tap, with: { repository: marcozwyssig/homebrew-tap } }")
+                        "{ command: tap, with: { repository: marcozwyssig/homebrew-tap } }")
     with pytest.raises(ValueError, match=r"'test system' declares `token: app` for the repository "
                                          r"marcozwyssig/homebrew-tap, which mints a token with contents: write, and "
                                          r"it is a member of `test lab`.*only the release publishes"):
@@ -1981,9 +1984,9 @@ def test_a_prepare_command_with_a_repository_app_token_is_refused():
         'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
         'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n'
         '  tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", token: app, unattended: true }').replace(
-        "    install: { task: \"support:install\" }\n",
-        "    install: { task: \"support:install\" }\n"
-        "    mint: { task: tap, with: { repository: marcozwyssig/homebrew-tap } }\n").replace(
+        "    install: { command: \"support:install\" }\n",
+        "    install: { command: \"support:install\" }\n"
+        "    mint: { command: tap, with: { repository: marcozwyssig/homebrew-tap } }\n").replace(
         "prepare: [support install]", "prepare: [support install, support mint]")
     with pytest.raises(ValueError, match=r"'support mint' declares `token: app` for the repository "
                                          r"marcozwyssig/homebrew-tap.*runs in the job of `test lab` as `ci: prepare:` "
@@ -1993,9 +1996,9 @@ def test_a_prepare_command_with_a_repository_app_token_is_refused():
 
 
 def test_a_member_whose_task_needs_a_write_scope_is_refused():
-    text = _nightly_text().replace("  test:\n    commands:\n      unit:",
-                                   "  release:\n    commands:\n      stamp: { task: \"release:tag\" }\n"
-                                   "  test:\n    commands:\n      unit:", 1)
+    text = _nightly_text().replace("  test:\n    tasks:\n      unit:",
+                                   "  release:\n    tasks:\n      stamp: { command: \"release:tag\" }\n"
+                                   "  test:\n    tasks:\n      unit:", 1)
     text = text.replace("depends_on: [down, up, seed, system,", "depends_on: [down, up, seed, stamp, system,")
     with pytest.raises(ValueError, match=r"'release stamp' runs `release:tag`, which needs contents: write.*"
                                          r"only the release publishes"):
@@ -2006,7 +2009,7 @@ def test_a_member_with_an_owner_wide_app_token_stays_and_writes_nothing():
     """The owner-wide App token is read-only (si#1026), so it is allowed, and the rendered steps say so."""
     import yaml
     text = _with_member('census: { impl: "test_workflowgen_app_token:owner_wide", help: "Census.", token: app, '
-                        'unattended: true }', "{ task: census, with: { owner: marcozwyssig } }")
+                        'unattended: true }', "{ command: census, with: { owner: marcozwyssig } }")
     doc = yaml.safe_load(_lab_rendered(text))
     minted = [step for step in _gated_steps(doc) if str(step.get("uses", "")).startswith("actions/create-github-app-token")]
     assert minted and minted[0]["with"]["permission-contents"] == "read"
@@ -2019,5 +2022,5 @@ def test_a_publishing_member_of_a_gate_is_not_refused_by_the_nightly_rule():
         'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
         'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n'
         '  push: { impl: "simplon.test_impls:nullary", help: "Push.", publishes: true, unattended: true }').replace(
-        "system: { task: ship, unattended: true }", "system: { task: push }")
+        "system: { command: ship, unattended: true }", "system: { command: push }")
     _lab_workflows(text)

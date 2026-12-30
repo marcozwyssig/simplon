@@ -5,19 +5,19 @@ package demo
 // and consumes. A release aggregate composes its bundle. `test_firn_pipeline_e2e.py` asks every
 // SelectorRelation of simplon.pipeline for its value over this file.
 
-BuildImage typeOf simplon.pipeline.Task {
+BuildImage typeOf simplon.pipeline.CommandBase {
   key = "build-image"
   body = "simplon.tasks.image:build"
 }
-TestImage typeOf simplon.pipeline.Task {
+TestImage typeOf simplon.pipeline.CommandBase {
   key = "test-image"
   body = "simplon.tasks.image:test"
 }
-PublishImage typeOf simplon.pipeline.Task {
+PublishImage typeOf simplon.pipeline.CommandBase {
   key = "publish-image"
   body = "simplon.tasks.image:publish"
 }
-SaveImage typeOf simplon.pipeline.Task {
+SaveImage typeOf simplon.pipeline.CommandBase {
   key = "save-image"
   body = "simplon.tasks.image:save"
 }
@@ -26,40 +26,40 @@ demo typeOf simplon.manifest.Product {
   key = "demo"
   ci build typeOf simplon.pipeline.Group {
     area = simplon.pipeline.Area.ci
-    command image typeOf simplon.pipeline.TaskCommand {
-      task = demo.BuildImage
+    task image typeOf simplon.pipeline.Task {
+      command = demo.BuildImage
       produces = demo.demo.a_kernel
     }
-    command save typeOf simplon.pipeline.TaskCommand {
-      task = demo.SaveImage
+    task save typeOf simplon.pipeline.Task {
+      command = demo.SaveImage
       consumes = demo.demo.a_kernel
       produces = demo.demo.a_kernel_archive
     }
-    command all typeOf simplon.pipeline.AggregateCommand {
+    task all typeOf simplon.pipeline.AggregateTask {
       depends_on = demo.demo.build.save
     }
   }
   ci test typeOf simplon.pipeline.Group {
     area = simplon.pipeline.Area.ci
-    // two products on one command: `TaskCommand[produces == self]` compares the whole set and answers
+    // two products on one command: `Task[produces == self]` compares the whole set and answers
     // empty here (measured 2026-10-14), so this line is what keeps `TestResult.about` honest
-    command image typeOf simplon.pipeline.TaskCommand {
-      task = demo.TestImage
+    task image typeOf simplon.pipeline.Task {
+      command = demo.TestImage
       consumes = demo.demo.a_kernel
       produces = demo.demo.a_log
       produces = demo.demo.a_checked
     }
   }
   // a command that binds a port of a product's task: what `Binding.port` and `Binding.unfit` are asked about
-  tasks t_pack typeOf simplon.pipeline.ProductTask {
+  commands t_pack typeOf simplon.pipeline.ProductCommand {
     output image {
       accepts = simplon.vocabulary.Image
     }
   }
   ci pack typeOf simplon.pipeline.Group {
     area = simplon.pipeline.Area.ci
-    command image typeOf simplon.pipeline.TaskCommand {
-      task = demo.demo.t_pack
+    task image typeOf simplon.pipeline.Task {
+      command = demo.demo.t_pack
       output image {
         artifact = demo.demo.a_packed
       }
@@ -67,12 +67,12 @@ demo typeOf simplon.manifest.Product {
   }
   ci release typeOf simplon.pipeline.Group {
     area = simplon.pipeline.Area.ci
-    command image typeOf simplon.pipeline.TaskCommand {
-      task = demo.PublishImage
+    task image typeOf simplon.pipeline.Task {
+      command = demo.PublishImage
       consumes = demo.demo.a_kernel
       consumes = demo.demo.a_checked
     }
-    command all typeOf simplon.pipeline.ReleaseCommand {
+    task all typeOf simplon.pipeline.ReleaseTask {
       depends_on = demo.demo.release.image
       release a_bundle typeOf simplon.vocabulary.Release {
       }

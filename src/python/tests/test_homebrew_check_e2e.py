@@ -29,7 +29,7 @@ from test_homebrew_render import make_wheel
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run the brew image in")
 
 WHEEL = "simplon-0.36.0-py3-none-any.whl"
-MANIFEST = ("product: sample\nartifacts:\n"
+MANIFEST = ("product: sample\nwords: 2\nartifacts:\n"
             "  dist: { kind: directory, path: dist }\n"
             "  formula: { kind: homebrew-formula, path: build/homebrew/simplon.rb }\n"
             "  checked: { kind: test-result, path: build/results/homebrew.json }\n")

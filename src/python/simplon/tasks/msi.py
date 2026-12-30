@@ -2,7 +2,7 @@
 Marco's decisions of 2026-12-19, firn#1620).
 
 ON THE WINDOWS HOST JOB, AFTER `build:compile`. The exe is already there, and the install test has to run on Windows
-anyway, so si#449's "not OS-dependent" rule is set aside for this kind. Both tasks refuse a host whose platform is not
+anyway, so si#449's "not OS-dependent" rule is set aside for this kind. Both commands refuse a host whose platform is not
 the entry's: candle and light are Windows programs, and an install proven elsewhere proves nothing.
 
 WIX 3.14, PINNED. `toolchains:` names the `kind: file` entry of WiX 3.14's binaries zip (url and sha256, the checksum
@@ -33,7 +33,7 @@ reading (it would say "removed" of nothing). Before it installs anything (review
 install directory already there, any installed product with the same upgrade code (MajorUpgrade would replace it,
 the uninstall would then remove it), and a system PATH already holding the install directory (the PATH check would
 not prove the installer wrote it). msiexec's 3010 and 1641 are success with a restart pending, said. `hostnative.no_tag`
-is not reused for the missing tag: its sentence is about a `{tag}` placeholder, which neither task has.
+is not reused for the missing tag: its sentence is about a `{tag}` placeholder, which neither command has.
 
 WHAT ONLY A WINDOWS RUN CAN MEASURE. Nothing here can run a Windows host: the commands are rendered and their
 order, the .wxs and the record logic are tested, and the first run on `github-windows-x64` is the measurement of
@@ -61,7 +61,7 @@ from simplon.model import artifactschema
 from simplon.tasks import binary as binaries
 from simplon.tasks import fetchfile, hostnative, vsix
 
-#: The manifest section both tasks read, their coordinates, and the kind `build:msi` writes.
+#: The manifest section both commands read, their coordinates, and the kind `build:msi` writes.
 SECTION = "artifacts"
 BUILD = "build:msi"
 CHECK = "test:host-msi"
@@ -91,10 +91,10 @@ OLE_SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
 #: The largest version fields an MSI's ProductVersion carries: major.minor.build, 255.255.65535.
 VERSION_LIMITS = (255, 255, 65535)
 
-#: How both tasks name a host `binary.host_platform` has no `<os>/<arch>` for.
+#: How both commands name a host `binary.host_platform` has no `<os>/<arch>` for.
 UNNAMED = "a platform simplon cannot name"
 
-#: What both tasks say when no tag was given and the checkout derives no version.
+#: What both commands say when no tag was given and the checkout derives no version.
 NO_TAG = ("no tag was given and no version could be derived from the product's own git checkout (the warning above "
           "says what git answered); pass --tag, or `tag:` under `with:` - a release hands its tag on")
 

@@ -732,19 +732,20 @@ def test_the_provision_note_says_the_commit_step_holds_the_token_before_it():
 
 APP_PRODUCT = """
 product: app
+words: 2
 artifacts:
   app-notes: { kind: release-notes, path: build/release/notes.md }
   app-tag: { kind: tag }
   app-release: { kind: release }
 ci:
   test:
-    commands:
-      unit: { task: "toolchain:run", unattended: true, with: { command: "true" } }
+    tasks:
+      unit: { command: "toolchain:run", unattended: true, with: { command: "true" } }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: app-notes } }
-      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: app-notes } }
+      tag: { command: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
       all:
         depends_on: [check, notes, tag]
         passes: [tag]

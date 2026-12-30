@@ -239,7 +239,7 @@ def _product(monkeypatch, tmp_path, name, sources, targets, **sections):
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    manifest = {"product": name, "build": {"targets": targets}, **sections}
+    manifest = {"product": name, "words": 2, "build": {"targets": targets}, **sections}
     (tmp_path / f"{name}.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     monkeypatch.setattr(context, "_current",
                         ProductContext(name, tmp_path, tmp_path / f"{name}.yaml"))
@@ -297,9 +297,9 @@ def test_a_product_that_declares_the_coordinate_gets_a_command_that_takes_nothin
     # arrange
     root = _product(monkeypatch, tmp_path, "e2edemo", CPP_SOURCES, CPP_TARGETS)
     text = yaml.safe_dump({
-        "product": "e2edemo",
-        "ci": {"build": {"commands": {"cmake-files": {"task": "build:cmake-files"},
-                                      "dotnet-solution": {"task": "build:dotnet-solution"}}}},
+        "product": "e2edemo", "words": 2,
+        "ci": {"build": {"tasks": {"cmake-files": {"command": "build:cmake-files"},
+                                      "dotnet-solution": {"command": "build:dotnet-solution"}}}},
         "build": {"targets": CPP_TARGETS},
     }, sort_keys=False)
     (root / "e2edemo.yaml").write_text(text, encoding="utf-8")

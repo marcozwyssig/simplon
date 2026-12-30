@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import warnings
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ import pytest
 import simplon
 from simplon.kernel import log, moved
 from simplon.cli import surface
+from simplon.manifest import modelwords
 
 import sitepages
 from conftest import ROOT
@@ -236,7 +238,7 @@ DOMAIN_SPLIT = (
     ('domain.carrierspec', 'simplon.model.carrierspec'),
     ('domain.catalogue', 'simplon.manifest.catalogue'),
     ('domain.clitaxonomy', 'simplon.manifest.clitaxonomy'),
-    ('domain.command', 'simplon.model.command'),
+    ('domain.command', 'simplon.model.work'),
     ('domain.context', 'simplon.manifest.context'),
     ('domain.deployment', 'simplon.manifest.deployment'),
     ('domain.environments', 'simplon.manifest.environments'),
@@ -248,7 +250,7 @@ DOMAIN_SPLIT = (
     ('domain.results', 'simplon.manifest.results'),
     ('domain.runners', 'simplon.manifest.runners'),
     ('domain.signatures', 'simplon.manifest.signatures'),
-    ('domain.task', 'simplon.model.task'),
+    ('domain.task', 'simplon.model.work'),
     ('domain.treeform', 'simplon.manifest.treeform'),
     ('domain.yamlkeys', 'simplon.manifest.yamlkeys'),
 )
@@ -278,9 +280,8 @@ def test_from_simplon_import_an_old_module_is_a_plain_import_error(old):
 
 
 def test_the_tombstone_mechanism_still_names_a_new_home(monkeypatch):
-    """The tables are empty, the mechanism is not: the next removal fills `GONE` and nothing else (as si#470
-    left `MOVED`). Held on a synthetic pair, through both doors - the finder and `simplon.__getattr__`."""
-    monkeypatch.setitem(moved.GONE, "gonetest", "simplon.kernel.steps")
+    """A removal fills `GONE` and nothing else. Held on a synthetic pair, through both doors - the finder and `simplon.__getattr__`."""
+    monkeypatch.setitem(moved.GONE, "gonetest", moved.Gone("simplon.kernel.steps", "0.33.0"))
     for name in [n for n in sys.modules if n == "simplon.gonetest"]:
         monkeypatch.delitem(sys.modules, name)
 
@@ -288,6 +289,73 @@ def test_the_tombstone_mechanism_still_names_a_new_home(monkeypatch):
         importlib.import_module("simplon.gonetest")
     with pytest.raises(ModuleNotFoundError, match=re.escape(moved.gone_message("simplon.gonetest"))):
         exec("from simplon import gonetest", {})
+
+
+#: What a product finds at each name of the two modules si#1422 joined: the class or function that has the old one's job.
+#: Written out here and not read from `moved.GONE`, which it judges.
+WORDS_SWAPPED = {
+    "model.task": {"Task": "Command", "task_class": "command_class"},
+    "model.command": {"Command": "TaskBase", "TaskCommand": "Task", "AggregateCommand": "AggregateTask",
+                      "ReleaseCommand": "ReleaseTask"},
+}
+
+#: And at the five classes of the catalogue whose coordinate moved.
+COORDINATE_MOVED = {
+    "docs_site.DocsSite": "build_site.BuildSite", "docs_reference.DocsReference": "build_cli_reference.BuildCliReference",
+    "docs_acceptance.DocsAcceptance": "build_acceptance_page.BuildAcceptancePage",
+    "docs_render.DocsRender": "build_documents.BuildDocuments",
+    "docs_workflows_census.DocsWorkflowsCensus": "support_workflows_census.SupportWorkflowsCensus",
+}
+
+
+@pytest.mark.parametrize("old, new", COORDINATE_MOVED.items())
+def test_an_import_of_a_command_whose_coordinate_moved_says_where_it_went(old, new):
+    (module, name), (home, now) = old.split("."), new.split(".")
+    with pytest.raises(moved.GoneError) as caught:
+        exec(f"from simplon.tasks.{module} import {name}", {})
+    assert f"simplon.tasks.{module} has moved to simplon.tasks.{home}" in str(caught.value) and f"`{name}` is `{now}`" in str(caught.value)
+    assert hasattr(importlib.import_module(f"simplon.tasks.{home}"), now)
+
+
+@pytest.mark.parametrize("spelling", ["import simplon.{0}", "from simplon.model import {1}", "from simplon.{0} import {2}"])
+@pytest.mark.parametrize("old", sorted(WORDS_SWAPPED))
+def test_an_import_of_the_old_words_fails_and_says_what_each_name_is_called_now(old, spelling):
+    """si#1422 swapped the two words, so `Command` and `Task` exist before and after with the other meaning. A message
+    that named the new module alone would send `from simplon.model.command import Command` to the wrong class, which
+    imports. `from simplon.model import command` is a spelling of its own: Python drops the reason of a failed
+    submodule import whose `name` is the submodule's, and says "cannot import name" instead."""
+    statement = spelling.format(old, old.rpartition(".")[2], next(iter(WORDS_SWAPPED[old])))
+
+    with pytest.raises(moved.GoneError) as caught:
+        exec(statement, {})
+
+    said = str(caught.value)
+    assert f"simplon.{old} has moved to simplon.model.work" in said and "removed in 0.100.0" in said
+    for before, after in WORDS_SWAPPED[old].items():
+        assert f"`{before}` is `{after}`" in said
+        assert hasattr(importlib.import_module("simplon.model.work"), after)
+
+
+def test_an_import_of_a_name_that_changed_in_a_module_that_stayed_says_the_new_name():
+    """`CommandDecl` described a product's task (si#1422). The module is still there, so no import finder is asked: the
+    module answers for its own old name, and for no other."""
+    from simplon.kernel import plan
+
+    for spelling in ("from simplon.kernel.plan import CommandDecl", "from simplon.kernel import plan; plan.CommandDecl"):
+        with pytest.raises(moved.GoneError, match=r"moved to simplon\.kernel\.plan\.TaskDecl; .*removed in 0\.100\.0"):
+            exec(spelling, {})
+    assert plan.TaskDecl and not hasattr(plan, "NoSuchName")
+
+
+@pytest.mark.parametrize("old, new", [("Command", "TaskBase"), ("TaskCommand", "Task"), ("AggregateCommand", "AggregateTask"),
+                                      ("ReleaseCommand", "ReleaseTask")])
+def test_a_class_products_took_from_the_loader_says_its_new_name(old, new):
+    from simplon.manifest import load
+    from simplon.model import work
+
+    with pytest.raises(moved.GoneError, match=rf"moved to simplon\.model\.work\.{new}; .*removed in 0\.100\.0"):
+        exec(f"from simplon.manifest.load import {old}", {})
+    assert hasattr(work, new) and not hasattr(load, "NoSuchName")
 
 
 def test_no_tombstone_shadows_a_module_that_exists():
@@ -332,10 +400,10 @@ def test_the_innards_under_tasks_are_exactly_the_modules_no_coordinate_names():
     # assert: every module the catalogue names is really there, and the innards are exactly these
     assert named <= present, f"the catalogue names {sorted(named - present)}, which is not in tasks/"
     assert innards == {"allure", "automerge", "binary", "buildcopy", "cachehandoff", "changepr", "cipipeline", "dockercontainer", "firneditor", "firnscreen", "gitops",
-                       "handoff", "homebrewclosure", "librarycode", "packageserver", "profiles", "proxmoxapi", "pythonlock", "releasecells", "releasepipeline",
+                       "handoff", "homebrewclosure", "librarycode", "migratefirn", "migratewords", "packageserver", "profiles", "proxmoxapi", "pythonlock", "releasecells", "releasepipeline",
                        "runreport", "surfacediff", "takeover", "uptodate"}, (
         f"the innards of simplon/tasks/ are now {sorted(innards)}; the website names allure, automerge, binary, "
-        f"buildcopy, changepr, cipipeline, dockercontainer, firneditor, firnscreen, gitops, handoff, homebrewclosure, librarycode, packageserver, profiles, proxmoxapi, pythonlock, releasecells, releasepipeline, runreport, surfacediff, takeover and uptodate, and one of the two has to change - the page "
+        f"buildcopy, changepr, cipipeline, dockercontainer, firneditor, firnscreen, gitops, handoff, homebrewclosure, librarycode, migratefirn, migratewords, packageserver, profiles, proxmoxapi, pythonlock, releasecells, releasepipeline, runreport, surfacediff, takeover and uptodate, and one of the two has to change - the page "
         f"FIRST, then this list")
 
 
@@ -433,6 +501,10 @@ def test_the_tombstones_of_removed_paths_go_by_their_own_deadline():
         f"this is {simplon.__version__}, past {'.'.join(map(str, moved.GONE_DUE_AFTER))}, and "
         f"{len(moved.GONE)} tombstones still stand. Removing them is: empty simplon.kernel.moved.GONE and "
         f"GONE_PACKAGES, and drop the tombstone paragraph from {PAGE.relative_to(sitepages.ROOT)}.")
+
+    # si#1422: the metamodel frozen for `support:migrate` goes with them, and the pass that needs it
+    assert not (due and (modelwords.OLD_KERNEL in {f.name for f in (files("simplon") / "templates" / "delivery").iterdir()})), (
+        f"remove templates/delivery/{modelwords.OLD_KERNEL}, manifest/modelwords.py and tasks/migratefirn.py")
 
 
 def test_the_release_page_sends_a_minor_release_to_the_record():

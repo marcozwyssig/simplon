@@ -30,21 +30,22 @@ from simplon.kernel.steps import (
 )
 
 _MANIFEST = """
-tasks:
+words: 2
+commands:
   install: { impl: "demo.impls:install", help: "Install host prereqs." }
   compile: { impl: "demo.impls:compile", help: "Compile the artefacts." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
 
 ci:
   build:
-    commands:
-      install: { task: "install" }
-      compile: { task: "compile" }
+    tasks:
+      install: { command: "install" }
+      compile: { command: "compile" }
       prep: { help: "Install + compile.", depends_on: ["install", "compile"] }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
       bringup: { help: "Full bring-up.", depends_on: ["prep", "up"] }
 """
 

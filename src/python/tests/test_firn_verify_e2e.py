@@ -54,7 +54,7 @@ def project(tmp_path: Path, monkeypatch) -> Path:
     for argv in (["fmt"], ["gen"]):
         made = firn_result(tmp_path, *argv, cwd="app")
         assert made.rc == 0, said(made)
-    (tmp_path / "sample.yaml").write_text("product: sample\n")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\n")
     monkeypatch.setattr(context_mod, "_current", ProductContext("sample", tmp_path, tmp_path / "sample.yaml"))
     return app
 

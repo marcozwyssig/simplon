@@ -18,6 +18,7 @@ from simplon.tasks import asset, gitops
 
 _MANIFEST = """
 product: demo
+words: 2
 assets:
   bundle:
     source: "build-out/demo_*.zip"

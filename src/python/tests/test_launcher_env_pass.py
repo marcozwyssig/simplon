@@ -41,9 +41,9 @@ def _declare(root, build="", check=""):
     text = path.read_text(encoding="utf-8")
     for command, names in (("build", build), ("check", check)):
         if names:
-            anchor = f"{command}: {{ task: {command} }}"
+            anchor = f"{command}: {{ command: {command} }}"
             assert text.count(anchor) == 1, anchor
-            text = text.replace(anchor, f"{command}: {{ task: {command}, env: {{ pass: [{names}] }} }}")
+            text = text.replace(anchor, f"{command}: {{ command: {command}, env: {{ pass: [{names}] }} }}")
     path.write_text(text, encoding="utf-8")
 
 
@@ -371,13 +371,14 @@ def test_a_toolchain_line_without_passes_is_unchanged():
 
 _BASE = """\
 product: democtl
-tasks:
+words: 2
+commands:
   x: { impl: "m:f", help: x }
 ci:
   build:
-    commands:
-      x: { task: x{env} }
-      y: { task: x }
+    tasks:
+      x: { command: x{env} }
+      y: { command: x }
       both: { help: both, depends_on: [x, y]{aggregate_env} }
 """
 
@@ -387,9 +388,9 @@ def _doc(env="", aggregate_env=""):
 
 
 @pytest.mark.parametrize(("env", "said"), [
-    (", env: [VSCE_PAT]", "command 'build x': `env:` must be a mapping"),
-    (", env: { pas: [VSCE_PAT] }", "command 'build x': `env:` does not take pas"),
-    (", env: { pass: VSCE_PAT }", "command 'build x': `env: pass:` must be a list of variable names"),
+    (", env: [VSCE_PAT]", "task 'build x': `env:` must be a mapping"),
+    (", env: { pas: [VSCE_PAT] }", "task 'build x': `env:` does not take pas"),
+    (", env: { pass: VSCE_PAT }", "task 'build x': `env: pass:` must be a list of variable names"),
     (", env: { pass: [VSCE-PAT] }", "names 'VSCE-PAT', which is not an environment variable name"),
     (", env: { pass: [PYTHONPATH] }", "names PYTHONPATH, which the launcher sets"),
     (", env: { pass: [LAUNCH_ANYTHING] }", "names LAUNCH_ANYTHING, which the launcher sets"),
@@ -415,7 +416,7 @@ def test_the_launchers_list_is_the_union_of_the_task_commands_lists(tmp_path):
     # arrange: two commands, one name shared
     import yaml
     doc = yaml.safe_load(_doc(env=", env: { pass: [VSCE_PAT, SHARED] }").replace(
-        "y: { task: x }", "y: { task: x, env: { pass: [SHARED, OTHER] } }"))
+        "y: { command: x }", "y: { command: x, env: { pass: [SHARED, OTHER] } }"))
 
     # act / assert: in the order written, each name once
     assert launcherenv.declared(doc, derive=lambda task: ()) == ("VSCE_PAT", "SHARED", "OTHER")
@@ -429,7 +430,7 @@ def test_each_member_of_an_aggregate_keeps_its_own_list():
     loaded = manifest.load(text)
 
     # assert: no member gains a sibling's names, and the aggregate carries none
-    build = loaded.commands["build"]
+    build = loaded.tasks["build"]
     assert build["x"].env_pass == ("VSCE_PAT",)
     assert build["y"].env_pass == ()
     assert not hasattr(build["both"], "env_pass")

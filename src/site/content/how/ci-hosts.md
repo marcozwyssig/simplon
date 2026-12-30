@@ -20,7 +20,7 @@ not find commands in its CLI that change who may become root or restart a docker
 
 ## Where they live: `runner:*` under `support runner`
 
-The six tasks on this page are the `runner:*` coordinates (si#1194). Every product has three of them without writing
+The six commands on this page are the `runner:*` coordinates (si#1194). Every product has three of them without writing
 anything (si#1437): `support runner disk-preflight`, `support runner disk-cleanup` and `support runner docker-probe`.
 A product places the others its hosts need beside them:
 
@@ -28,14 +28,14 @@ A product places the others its hosts need beside them:
 support:
   groups:
     runner:
-      commands:
-        privileges: { task: "runner:privileges" }
-        disk-hygiene: { task: "runner:disk-hygiene" }
-        arm64: { task: "runner:arm64" }
+      tasks:
+        privileges: { command: "runner:privileges" }
+        disk-hygiene: { command: "runner:disk-hygiene" }
+        arm64: { command: "runner:arm64" }
 ```
 
-A `runner:` task placed anywhere else (under `test`, say) is refused at load, naming this group as the way out.
-The command lines on this page assume these words; a product that places a task under another name runs it under that
+A `runner:` command placed anywhere else (under `test`, say) is refused at load, naming this group as the way out.
+The command lines on this page assume these words; a product that places a command under another name runs it under that
 name, and a derived workflow calls it by the name placed. A product that placed one of the three before
 keeps what it wrote, and gets no second command when the name was its own. Where something else already has one of the
 three names, the load stops and says so: give yours another name, or write `override: true` beside it to keep it.
@@ -47,7 +47,7 @@ one with `runner:` in place of `support:ci-`.
 
 The way out is the manifest edit above and a regeneration of the derived workflows
 (`support github workflows`), which then run `support runner disk-preflight` and so on.
-`support:docker-preflight`, the editor's check, is no runner task and keeps its coordinate.
+`support:docker-preflight`, the editor's check, is no runner command and keeps its coordinate.
 
 ## Why the disk one exists
 
@@ -214,7 +214,7 @@ what your own code does. If that starts a container, write the command under `su
 such job starts with it:
 
 ```yaml
-docker-probe: { task: "runner:docker-preflight" }
+docker-probe: { command: "runner:docker-preflight" }
 ```
 
 ### What a cancelled job left running (si#756)
@@ -408,7 +408,7 @@ yet.
   it added the `18\*` paths (its issue #218); `build:compile` asks `vswhere` for the installation instead of
   guessing a path, and runs without when there is none, saying so.
 - **No Linux docker on either**, so jobs on these kinds run the launcher on the venv route
-  (`DELIVERY_ROUTE=venv`), and a task that needs a container cannot run there.
+  (`DELIVERY_ROUTE=venv`), and a command that needs a container cannot run there.
 - **The minutes are billed**, at a multiple of Linux minutes: run them at a release and on one CI cadence, not
   per push.
 

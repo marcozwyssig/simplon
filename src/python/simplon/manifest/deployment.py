@@ -216,7 +216,7 @@ def resolve(selector: str, source: Source, *, newest: Callable[[Source], str],
 
     THE REGISTRY IS HANDED IN (si#393). `newest` names the tag `latest` resolves to, and `serves` says whether
     the registry really serves a tag. Asking either one is I/O through an adapter (`githubpackages`, oras),
-    and this module is the manifest layer, which imports nothing above itself. The task that deploys,
+    and this module is the manifest layer, which imports nothing above itself. The command that deploys,
     `tasks.deploy`, passes the two in.
 
     BOTH REFUSALS ARE `TaskRefused` (si#876): a person's missing or mistyped version, and the message names

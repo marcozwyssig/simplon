@@ -66,13 +66,13 @@ itself, under names that say which is which:
 
 ```yaml
 build:
-  commands:
+  tasks:
     proto-python:
-      task: toolchain:run
+      command: toolchain:run
       with: { image: namely/protoc-all:1.51_2, workdir: /defs,
               argv: ["-d", "proto", "-l", "python", "-o", "build/proto/python"] }
     proto-java:
-      task: toolchain:run
+      command: toolchain:run
       with: { image: namely/protoc-all:1.51_2, workdir: /defs,
               argv: ["-d", "proto", "-l", "java", "-o", "build/proto/java"] }
     proto:

@@ -12,7 +12,7 @@ import simplon.pipeline.*
 // simplon's Task and Artifact take the general roles: each reference is narrowed once, never per kind.
 TaskFilter typeOf Class extends Filter {
   property task typeOf Association extends Filter.runs {
-    range = TaskCommand
+    range = Task
     subjectCardinality = 1..1
     objectCardinality = 0..1
   }
@@ -34,7 +34,7 @@ PipelineView typeOf Class extends PipesAndFiltersView {
   property filters typeOf Composition extends PipesAndFiltersView.filters {
     aspect typeOf ResourceSelectorAspectImplementation {
       implements = DecoratingRelationAspect
-      selector = "(`simplon.pipeline.Binding`.-`simplon.pipeline.TaskCommand.input` union `simplon.pipeline.Binding`.-`simplon.pipeline.TaskCommand.output`).distinct@BuiltIn()"
+      selector = "(`simplon.pipeline.Binding`.-`simplon.pipeline.Task.input` union `simplon.pipeline.Binding`.-`simplon.pipeline.Task.output`).distinct@BuiltIn()"
       allowNewObjectPlacement = false
     }
     aspect typeOf AutoDecoratingConfigAspectImplementation {
@@ -65,7 +65,7 @@ PipelineView typeOf Class extends PipesAndFiltersView {
 // A test of simplon's own: arc42's Test, where what runs it is always a task of the delivery model.
 TaskTest typeOf Class extends Test {
   property task typeOf Association extends Test.runs {
-    range = TaskCommand
+    range = Task
     subjectCardinality = 1..1
     objectCardinality = 0..N
   }
@@ -74,7 +74,7 @@ TaskTest typeOf Class extends Test {
 // A criterion of a gate of simplon's own: what decides it beside a test is a task too, such as a build that has to succeed.
 TaskCriterion typeOf Class extends QualityGateCriterion {
   property succeeds typeOf Association extends QualityGateCriterion.decidedBy {
-    range = TaskCommand
+    range = Task
     subjectCardinality = 0..N
     objectCardinality = 0..N
   }

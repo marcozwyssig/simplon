@@ -6,13 +6,14 @@ import pytest
 from simplon.manifest import context
 
 _MARKER = """product: sample
-tasks:
+words: 2
+commands:
   lint: { impl: "sample.cli:lint", help: "Lint it." }
 
 ci:
   code:
-    commands:
-      lint: { task: "lint" }
+    tasks:
+      lint: { command: "lint" }
 """
 
 

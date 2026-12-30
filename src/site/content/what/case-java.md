@@ -66,7 +66,7 @@ inventing.
 {{< callout type="info" >}}
 **run** - somebody executed it. The evidence names where and when.
 
-**derived** - read out of a manifest, a task body or the catalogue, and not executed for this page. It
+**derived** - read out of a manifest, a command body or the catalogue, and not executed for this page. It
 is a statement about what is declared, not about what was observed.
 
 **does not exist yet** - the step is named because leaving it out would make the loop look complete.
@@ -87,12 +87,12 @@ Every such row carries the ticket where the decision is still open.
 | 10 | Deploy to the local host | `./javademo.sh dev deploy up` | run | 2026-09-08 06:25:34, rc 0; output below |
 | 11 | Deploy past the local host - Proxmox, Portainer, a cloud | - | does not exist yet | [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) |
 | 12 | Render the architecture documentation to HTML and PDF | `./javademo.sh build docs` | run | 2026-09-08 06:26:21, rc 0; transcript below |
-| 13 | Build a documentation website with Hugo | `docs:site` | derived | it reads a `site:` section, and javademo declares none |
+| 13 | Build a documentation website with Hugo | `build:site` | derived | it reads a `site:` section, and javademo declares none |
 
 Of the 13 steps above, 9 are **run**, 3 are **derived** and 1 **does not exist yet**.
 
 The three *derived* rows are the same shape and it is worth saying once rather than three times: each of
-those tasks reads a manifest section this product does not have. They are **offered and not placed** -
+those commands reads a manifest section this product does not have. They are **offered and not placed** -
 the catalogue carries the body, and a product declares the command the day it has something for it to
 read. Nothing about them is Java-specific, and nothing about them is broken; javademo simply ships a jar
 to a host rather than an image to a registry.
@@ -113,13 +113,13 @@ BUILD SUCCESSFUL in 9s
 The manifest line behind it names a callable, not a tool:
 
 ```yaml
-tasks:
+commands:
   build:   { impl: "orchestrator.gradle:build", help: "Compile and jar the product (gradle, in Docker)." }
 ci:
   build:
-    commands:
-      jar:  { task: build }
-      docs: { task: "docs:render", help: "Render the architecture documentation to HTML and PDF." }
+    tasks:
+      jar:  { command: build }
+      docs: { command: "build:documents", help: "Render the architecture documentation to HTML and PDF." }
 ```
 
 and the callable is a short function that ends in a `docker run`. What is worth reading in it is its
@@ -130,7 +130,7 @@ IMAGE = docker.pinned_image("gradle:8.14.3-jdk21", "orchestrator.gradle")
 ```
 
 `simplon.adapters.docker.pinned_image` is the gate the kernel puts its **own** images through - the Hugo image a
-`site:` section declares, the docToolchain tag `docs:render` reads, the mermaid renderer the diagram
+`site:` section declares, the docToolchain tag `build:documents` reads, the mermaid renderer the diagram
 check runs. Nothing forces a product's own reference through it: the rule reaches the manifest keys the
 kernel reads, and this string is javademo's. Calling it anyway is the seam working in the direction
 people forget - the product picks the toolchain and inherits the kernel's argument about what a
@@ -372,14 +372,14 @@ $ ./javademo.sh release tag v0.1.0
 [Cutting a release](../../how/releasing/).
 
 **What is different for a Java product is what gets published, not how.** A wheel goes to PyPI because
-`pyproject.toml` says so; a jar goes wherever your build tells it to. The kernel's two publishing tasks -
+`pyproject.toml` says so; a jar goes wherever your build tells it to. The kernel's two publishing commands -
 `release:artifact` for a directory a pipeline pulls, `release:asset` for files a person clicks - are the
 same for both, and both read a manifest section javademo does not declare. Rows 8 and 9 say *derived* for that
 reason and not because anything is missing.
 
 **A library is different: its jar goes to a Maven registry.** `build:maven-pack`, `test:maven` and `release:maven` do that.
 javademo is a program and no library, so it has none of them. They came late, and why is in
-[Handing a package over](../handing-a-package-over/#why-the-maven-and-pypi-tasks-came-late).
+[Handing a package over](../handing-a-package-over/#why-the-maven-and-pypi-commands-came-late).
 
 ## deploy
 
@@ -394,19 +394,19 @@ $ ./javademo.sh dev deploy up
 javademo: 2 + 3 = 5
 ```
 
-One task body, one `docker run`, and that is the whole deploy story. The runtime image is a JRE and not
+One command body, one `docker run`, and that is the whole deploy story. The runtime image is a JRE and not
 the JDK the build ran in - what ships is the jar, and the thing that runs it is not the thing that made
 it - and it goes through the same pin gate as the build image.
 
 What does not exist is everything past that host. `deploy` is the rib the catalogue draws all but
-empty: the group name, the env-first gate, and two tasks that say which version goes out.
+empty: the group name, the env-first gate, and two commands that say which version goes out.
 [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) is where that decision is open, and
 [the empty rib](../../with-what/phases/#the-empty-rib) is why leaving the rest of it empty is the expensive
 choice rather than the lazy one.
 
 ## docs
 
-`docs:render` is the AsciiDoc side - docToolchain in Docker, HTML and PDF out. The Python chapter labels
+`build:documents` is the AsciiDoc side - docToolchain in Docker, HTML and PDF out. The Python chapter labels
 it *derived* and says in as many words that the page has not seen it work. **This one has:**
 
 ```text
@@ -427,7 +427,7 @@ a `docToolchainConfig.groovy` naming its input. The version key goes through the
 everything else on this page.
 
 {{< callout type="warning" >}}
-**Order matters here, and on a fresh checkout it bites.** `docs:render` runs its container as root, on
+**Order matters here, and on a fresh checkout it bites.** `build:documents` runs its container as root, on
 purpose and for a documented reason. Gradle, in this product, runs as the caller. On a tree where
 docToolchain went first, `build/` and `.gradle/` are then root-owned and the next Gradle run dies:
 
@@ -443,7 +443,7 @@ least names the path it could not create, which is more than most of this class 
 a Java product that runs both in CI has to put the build first, and nothing tells it so.
 {{< /callout >}}
 
-The Hugo side, `docs:site`, is the other documentation command and reads a `site:` section javademo does
+The Hugo side, `build:site`, is the other documentation command and reads a `site:` section javademo does
 not declare - row 13, *derived*. Which of the documentation commands produces what is
 [a table in the examples](../examples/#8-publish-the-documentation).
 

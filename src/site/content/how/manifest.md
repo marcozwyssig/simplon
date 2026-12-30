@@ -7,11 +7,24 @@ aliases:
 
 ## The file, at a glance
 
+A **command** is what is on offer: a body with a name, from the kernel's catalogue or under this file's own `commands:`. A
+**task** is what a product makes of one: a name in a group, with the values for it. What a person types is a task.
+
+```yaml
+commands:
+  greet: { impl: "myctl.hello:greet", help: "Say hello." }   # the command: what it does
+ci:
+  test:
+    tasks:
+      hello: { command: greet, with: { name: world } }       # the task: `./myctl.sh test hello`
+```
+
 The whole top level of a manifest, and where each part is explained:
 
 ```yaml
 product: myctl            # the product's name
-tasks:                    # the BODIES, each a module:function, declared once
+words: 2                  # which words the file is written in
+commands:                 # the BODIES, each a module:function, declared once
 ci:                       # the COMMAND TREE's integration half - build, test, release
 cd:                       # the delivery half - deploy, monitor - and the environments they run in
 support:                  # host preflight and tooling, beside the loop rather than in it
@@ -20,28 +33,98 @@ website:                  # ... and any other product data section a catalogue t
 
 | what you want to do | where |
 |---|---|
-| add a command, or a sub-group | [The command tree](#the-command-tree) |
-| point a command at a body | [`task:`, and what the command adds](#task-and-what-the-command-adds) |
+| add a task, or a sub-group | [The command tree](#the-command-tree) |
+| point a task at a command | [`command:`, and what the task adds](#command-and-what-the-task-adds) |
 | place the same body twice with different values | [Pinning values with `with:`](#pinning-values-with-with) |
-| rename or re-help a command the catalogue placed | [Refining a platform command](#refining-a-platform-command-and-replacing-one) |
-| make one command run several others | [Aggregates: `depends_on`](#aggregates-depends_on) |
+| rename or re-help a task the catalogue placed | [Refining a platform task](#refining-a-platform-task-and-replacing-one) |
+| make one task run several others | [Aggregates: `depends_on`](#aggregates-depends_on) |
 | run steps side by side | [`parallel`](#parallel-the-one-key-that-suspends-list-order) |
 | declare the environments a product deploys to | [Environments](#environments) |
-| give a catalogue task its values | [Product data sections](#product-data-sections) |
+| give a catalogue command its values | [Product data sections](#product-data-sections) |
 | find out whether a name is already taken | [The names the kernel has claimed](#the-names-the-kernel-has-claimed) |
 | write the manifest as a firn model instead of YAML | [The manifest as a firn model](#the-manifest-as-a-firn-model) |
 | replace the YAML with a firn model | [From YAML to a firn model](#from-yaml-to-a-firn-model) |
+| migrate a manifest or a model that does not say `words: 2` | [The words](#the-words-and-the-line-that-names-them) |
 | move an old flat manifest onto the tree | [The flat form](#the-flat-form-and-how-to-leave-it) |
 
-Two rules hold everywhere below, and most load errors are one of them: **a command never writes
-`impl:`** - it names a `task:` and the body is declared once - and **the platform owns which groups
+Two rules hold everywhere below, and most load errors are one of them: **a task never writes
+`impl:`** - it names a `command:` and the body is declared once - and **the platform owns which groups
 exist**, so a product adds to a group and never rewrites its `help:` or its `env_first:`.
 
 ---
 
-One YAML file per product. It declares what commands exist, what they run, what they are called and
+One YAML file per product. It declares which tasks a product has, what they run, what they are called and
 which of them take an environment - and the CLI is assembled from it, so there is no second place where
-any of that is also true.
+any of that is also true. The program's own help lists the tasks under the heading "Commands": that is the ordinary word for what
+a person types, and every command-line program says it so.
+
+## The words, and the line that names them
+
+Until 0.99.0 the two words were used the other way round (si#1422):
+
+| where | until 0.99.0 | since 0.100.0 |
+|---|---|---|
+| at the top level, the bodies | `tasks:` | `commands:` |
+| in a group, what a person can type | `commands:` | `tasks:` |
+| on such an entry, what it runs | `task:` | `command:` |
+
+Five commands of the catalogue got another name with it. The family `docs:` is gone, and an entry that still says one of
+these is refused with the new name:
+
+| until 0.99.0 | since 0.100.0 | may stand under |
+|---|---|---|
+| `docs:site` | `build:site` | `ci: build:` |
+| `docs:reference` | `build:cli-reference` | `ci: build:` |
+| `docs:acceptance` | `build:acceptance-page` | `ci: build:` |
+| `docs:render` | `build:documents` | `ci: build:` |
+| `docs:workflows-census` | `support:workflows-census` | `support:` |
+
+The `command:` of a gate, of a workflow step and `logs_command:` are the words a person types, and did not change.
+
+**`words: 2` says that a file is written in these words**, directly below `product:`. A file without it is refused, and the
+message names the command that migrates it. The old and the new words are the same ones at other places, so without the
+line an old file could be read as another manifest. A firn model has no such line: the template writes it.
+
+**After a new pin, first run `./<product>.sh help`.** It installs the new version, refuses the manifest and prints the line to
+copy, `simplon manifest migrate`, for the venv and for the container. Run before that, the venv still holds the old simplon,
+which finds nothing to migrate and ends with 0. The migration rewrites a manifest in place. It loads none, so it also works on the one
+that is refused:
+
+- **YAML**: the three words, the five names and the new line change, and nothing else: comments, order, quotes and line endings stay. An
+  older form (`groups:`, `images:`) is brought up in the same run.
+- **a firn model**: the words change in every file below `src/firn/delivery/`, and firn has to prove it first. The old model, read
+  with the metamodel of 0.99.0, and the new one have to say the same, or nothing is written. So this needs docker, and the
+  container route needs the host's docker socket, as the printed command has it.
+
+The names are changed in the same run, also in a manifest that says `words: 2` already. **A task that stands in another
+group than its new name allows is named and not moved**, because the words a person types would change with it: `support
+site` would be `build site`. Two ways out, and until one is taken every command is
+refused, with the same text:
+
+- move it by hand, and change it wherever it is typed or named. Under `ci: build:` it then runs in every derived CI run, unless
+  the task says `unattended: false`;
+- leave it where it is, and let it run a command of the manifest's own with the kernel's body, as the message writes it:
+  `commands: site: { impl: "simplon.tasks.site:build", ... }`. The typed word and the CI stay as they are. The token for the
+  packages a site includes is derived for `build:site` alone, so there the task says `token: github` and `token_reads: [packages]`.
+
+**A CLI module that `support tasks generate` wrote** imports each command by the name of its class, and the CLI imports the module, so
+with an old name no command would start. The migration changes the five names in it, says so, and prints the
+`support tasks generate` to run for the rest of the file. Other Python of the product it only names.
+
+What it cannot judge it leaves as it is and says why, and run again it changes nothing. It also names, for a look by hand, or with the command that writes it
+where the file says it is generated:
+
+- every workflow, script and page that types a task which stands in the wrong group: it fails after the move, and nothing says so
+  before;
+- comments of a YAML manifest that say an old key or an old name;
+- the product's own Python and firn files that say a class or a coordinate that changed. Where one says `Task` or `Command` of
+  `simplon.pipeline`, both names are still there and mean the other thing;
+- Python that reads `tasks`, `commands` or `task` out of a manifest, with `manifest_data()`, with a YAML reader of its own, or in a
+  file that names the manifest: it gets the other list, or nothing, and no error. A file that is only handed the data by another
+  one is not found;
+- every other YAML file with a top-level `product:` and no `words:`, a template for new products for one.
+
+**From a release before 0.99.0**, a product with a firn model first moves to 0.99.0. A YAML manifest can come from any release.
 
 ## The manifest as a firn model
 
@@ -94,16 +177,17 @@ which groups exist - `build`, `test` and `release` under `ci:`, `deploy` and `mo
 
 ```yaml
 product: myctl
+words: 2
 
 ci:
   build:
-    commands:
-      wheel: { task: "pkg:wheel", help: "Build the wheel." }
+    tasks:
+      wheel: { command: "pkg:wheel", help: "Build the wheel." }
 support:
   groups:
     git:
-      commands:
-        commit: { task: "vcs:commit" }
+      tasks:
+        commit: { command: "vcs:commit" }
 ```
 
 `ci` and `cd` are **areas**, not groups: they say which half of the loop a phase belongs to, and they never
@@ -112,7 +196,7 @@ appear on the command line. The command above is `myctl build wheel`, exactly as
 A group node a product writes has four keys: `help`, `env_first`, `groups` and `commands`. A fifth,
 `transparent`, is the catalogue's alone - it is what makes `ci` and `cd` areas - and a product that writes
 it is refused. Members live under
-`commands:` rather than directly on the node, and that is not tidiness - without it `help:` would be a
+`tasks:` rather than directly on the node, and that is not tidiness - without it `help:` would be a
 group attribute in one place and a command called "help" in another.
 
 **The platform owns the group shape.** A product may *add* commands and sub-groups to a group it
@@ -126,26 +210,26 @@ command anywhere in its subtree, and the manifest fails to load, naming the grou
 *catalogue* offers, that your tree never mentions, is simply dropped from the assembled CLI - see [the
 rule](../../with-what/rules/#a-group-with-no-commands-does-not-appear) and why both halves are needed.
 
-## `task:`, and what the command adds
+## `command:`, and what the task adds
 
-Every command is an **instance** of a task: the task carries the body, the command carries the name, the
+Every task is an **instance** of a command: the command carries the body, the task carries the name, the
 group and the values pinned for this placement. That model, its five refusals and the two name spaces the
 colon tells apart are [a chapter of their own](../task-and-command/); what follows is only what the
 *manifest file* looks like once you have it.
 
 ```yaml
-tasks:
+commands:
   wheel:
     impl: "orchestrator.cli:build_wheel"
     help: "Build the wheel."
 
 ci:
   build:
-    commands:
-      wheel: { task: "wheel" }
+    tasks:
+      wheel: { command: "wheel" }
 ```
 
-A command never writes `impl:` itself. A bare `task:` value names a task this manifest declares; one with
+A task never writes `impl:` itself. A bare `command:` value names a command this manifest declares; one with
 a colon names a catalogue coordinate, whose body lives in the kernel.
 
 ## Pinning values with `with:`
@@ -155,9 +239,9 @@ The same body, placed twice, with different data:
 ```yaml
 ci:
   test:
-    commands:
-      unit:   { task: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
-      system: { task: "test:gate", with: { name: "system" }, help: "Run the system suite." }
+    tasks:
+      unit:   { command: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
+      system: { command: "test:gate", with: { name: "system" }, help: "Run the system suite." }
 ```
 
 A pinned parameter is removed from the generated signature and supplied at call time, so it is absent
@@ -177,7 +261,7 @@ failure `impl:` on a command already has.
 
 ```yaml
 prune-branches:
-  task: "vcs:prune-branches"
+  command: "vcs:prune-branches"
   params:
     dry_run: { help: "preview only", short: "-n" }
     remote:  { help: "also delete merged branches on origin" }
@@ -191,9 +275,9 @@ them. It fails when a tracked file, or a tracked path, names a word the product 
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       denylist:
-        task: "test:denylist"
+        command: "test:denylist"
         with:
           needles: [["ac", "me"]]     # looks for "acme", case-insensitive
           ceiling: 120                # occurrences still tolerated; the default is 0
@@ -243,44 +327,44 @@ own bytes.
 
 ## Binding artifacts: `produces:` and `consumes:`
 
-A task that takes or gives an artifact has **ports**, listed with the kind each accepts on
+A command that takes or gives an artifact has **ports**, listed with the kind each accepts on
 [the kinds page](../../with-what/kinds/). A command binds each port to an `artifacts:` entry:
 
 ```yaml
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: kernel } }
+    tasks:
+      image: { command: "build:image", produces: { image: kernel } }
   release:
-    commands:
-      image: { task: "release:image", consumes: { image: kernel } }
+    tasks:
+      image: { command: "release:image", consumes: { image: kernel } }
 artifacts:
   kernel: { kind: image, registry: ghcr.io/me, repository: kernel, dockerfile: Dockerfile, context: . }
 ```
 
 A port with a parameter hands the artifact's name to it. This replaces `with: { name: kernel }`, which
 still loads and is read as the same binding. `simplon manifest migrate` rewrites it, and writing both is
-refused, because the two say one thing twice. A task of your own declares its ports beside its `impl:`:
+refused, because the two say one thing twice. A command of your own declares its ports beside its `impl:`:
 
 ```yaml
-tasks:
+commands:
   pack:
     impl: "orchestrator.cli:pack"
     input:  { site: { accepts: site } }
     output: { bundle: { accepts: directory, param: name } }
 ```
 
-`docs:reference` and `docs:acceptance` write one page. Where it goes is said once, in one of two ways: with
+`build:cli-reference` and `build:acceptance-page` write one page. Where it goes is said once, in one of two ways: with
 `with: { output: <path> }`, or by the artifact the command produces, whose `path:` is then the page's place.
-`docs:site` can consume such pages. A plan with the site before its pages is then refused, and a site built alone names
+`build:site` can consume such pages. A plan with the site before its pages is then refused, and a site built alone names
 the pages that are not there yet:
 
 ```yaml
 ci:
   build:
-    commands:
-      reference: { task: "docs:reference", produces: { page: command-reference } }
-      site: { task: "docs:site", consumes: { pages: [command-reference] } }
+    tasks:
+      reference: { command: "build:cli-reference", produces: { page: command-reference } }
+      site: { command: "build:site", consumes: { pages: [command-reference] } }
 artifacts:
   command-reference: { kind: file, path: src/site/content/with-what/commands.md }
 ```
@@ -290,7 +374,7 @@ the command asks for.
 
 The loader holds every binding before anything runs:
 
-- the port exists on the task, on the side the key binds;
+- the port exists on the command, on the side the key binds;
 - the artifact is declared, and its kind is the port's or refines it;
 - something produces what a command consumes, or the artifact names a `registry:` it is fetched from;
 - no aggregate plans two producers of one artifact, or a consumer before its producer - or beside it, in
@@ -331,18 +415,18 @@ This is simplon's own chain, in the YAML form:
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       image:
-        task: "test:image"
+        command: "test:image"
         consumes: { image: kernel }
         produces: { test-result: kernel-checked }
         with: { argv: "simplon --help", expect: "usage: simplon" }
   release:
-    commands:
-      notes: { task: "release:notes", produces: { release-notes: kernel-notes } }
-      tag: { task: "release:tag", consumes: { release-notes: kernel-notes }, produces: { tag: kernel-tag } }
+    tasks:
+      notes: { command: "release:notes", produces: { release-notes: kernel-notes } }
+      tag: { command: "release:tag", consumes: { release-notes: kernel-notes }, produces: { tag: kernel-tag } }
       push-image:
-        task: "release:image"
+        command: "release:image"
         consumes:
           image: kernel
           evidence: [kernel-checked]
@@ -372,9 +456,9 @@ Two rules hold the chain (the kinds page has [the ports](../../with-what/kinds/#
   produced beside it, when the release consumes that one too - the port's body holds it against what the
   evidence ran. The kinds page lists [the ports that declare it](../../with-what/kinds/#ports); on every other
   port the rule is as strict as without the widening. With no such test the load refuses: "... and no
-  test produces a result about it - add a command under `ci: test:` ...". With one left unbound it refuses:
+  test produces a result about it - add a task under `ci: test:` ...". With one left unbound it refuses:
   "... so no release goes past a test that ran". The four kinds a release produces about itself
-  (`test-result`, `release-notes`, `tag`, `release`) need no evidence. A release command whose task's body
+  (`test-result`, `release-notes`, `tag`, `release`) need no evidence. A release task whose command's body
   compares the evidence with what it publishes (the evidence ports that declare `compares_evidence`, listed
   on [the kinds page](../../with-what/kinds/)) binds a test result to its evidence port even when it binds
   nothing else (si#938): the load refuses
@@ -389,8 +473,8 @@ Two rules hold the chain (the kinds page has [the ports](../../with-what/kinds/#
   the order holds at run time only if a failed member stops the plan. Two orders are refused in every command
   that plans, release or not: `release:tag` after `release:github-publish` ("... refuses a tag origin does not
   carry ..."), and a `build:image-file` handed the tag before the `release:image` of its image ("... reads only
-  the image published under it ..."). A leaf that plans (`task:` beside `depends_on:`) runs its own task last
-  and names no bundle ("... only a command without `task:` names the release bundle ..."), so a release stays
+  the image published under it ..."). A leaf that plans (`command:` beside `depends_on:`) runs its own command last
+  and names no bundle ("... only a task without `command:` names the release bundle ..."), so a release stays
   two words: the tag on a command of its own, and the aggregate that lists it.
 
 `release all` **states** the release - its members, its bundle and their one safe order, checked at load -
@@ -404,17 +488,17 @@ pushing the tag - and for simplon nothing then publishes it, because only the bu
 moves before the button is pressed, that version is refused there as taken. PyPI, the site and the image publish in product
 jobs after it, and a publish that fails there is finished by rerunning that job.
 
-## Refining a platform command, and replacing one
+## Refining a platform task, and replacing one
 
-A command the catalogue already places can be refined in the product's own tree: change its `help:`, add
-`params:`, pin a `with:`. Point it at a *different* `task:` and the loader stops, naming both bodies by
+A task the catalogue already places can be refined in the product's own tree: change its `help:`, add
+`params:`, pin a `with:`. Point it at a *different* `command:` and the loader stops, naming both bodies by
 their real `module:function` and offering `override: true` as the explicit yes. That refusal has [its own
-rule](../../with-what/rules/#a-name-collision-breaks-loudly), and the merge behaviour behind it is in [Task and
-command](../task-and-command/#refinement-and-deliberate-replacement).
+rule](../../with-what/rules/#a-name-collision-breaks-loudly), and the merge behaviour behind it is in [Command and
+task](../task-and-command/#refinement-and-deliberate-replacement).
 
 ## Aggregates: `depends_on`
 
-A command with no body, only a plan:
+A task with no body, only a plan:
 
 ```yaml
 all:
@@ -423,11 +507,11 @@ all:
   stop_on_failure: false
 ```
 
-A leaf may carry `depends_on` too (si#1126): it then plans its dependencies before its own task. Plan steps
+A leaf may carry `depends_on` too (si#1126): it then plans its dependencies before its own command. Plan steps
 execute as subprocesses, so such a leaf, run as a step, would re-expand its dependencies in the child and
-break the run-each-once guarantee. The plan therefore marks the step of such a leaf with its command words
-(`DELIVERY_PLANNED=release tag`), and a leaf whose mark names it runs its task alone and says so in its
-output. A mark that names another command, or a value exported by hand, is ignored with a warning, so the
+break the run-each-once guarantee. The plan therefore marks the step of such a leaf with its own words
+(`DELIVERY_PLANNED=release tag`), and a leaf whose mark names it runs its command alone and says so in its
+output. A mark that names another task, or a value exported by hand, is ignored with a warning, so the
 worst a stray value does is run the plan. The mark is taken out when it is read, so nothing the step starts
 inherits it.
 
@@ -437,7 +521,7 @@ leaf plans again in its own step, and again in that plan's step. The plan counts
 (`DELIVERY_PLAN_DEPTH`) and refuses past six plans inside one another with a message that names this rule,
 rather than recursing without end.
 
-The plan is a post-order depth-first walk over `depends_on`, deduplicated by command, so a command reached
+The plan is a post-order depth-first walk over `depends_on`, deduplicated by task, so a task reached
 along several paths appears exactly once. **List order is execution order** among siblings, and that is
 how one step is made to run before another:
 
@@ -453,7 +537,7 @@ drift.
 
 ### `parallel`: the one key that suspends list order
 
-Because position is the only statement of order, a command whose dependencies genuinely do *not* need
+Because position is the only statement of order, a task whose dependencies genuinely do *not* need
 each other has to say so:
 
 ```yaml
@@ -476,7 +560,7 @@ publishes, a packaging step before the thing it packages, and a gradle build ins
 exist yet.
 
 Two things it does not change. A branch is still a chain - `parallel` applies to the dependencies of the
-command that declares it, not to what is inside them - and `stop_on_failure` still decides what a failure
+task that declares it, not to what is inside them - and `stop_on_failure` still decides what a failure
 skips. A step already running when a sibling fails is left to finish rather than killed, because a killed
 subprocess exits non-zero and that number cannot be told from the step having failed on its own; the
 members of one fan are never skipped for each other, since the declaration says none of them needs
@@ -484,7 +568,7 @@ another; and the work after the join is skipped in the ordinary way.
 
 The loader holds that declaration to the data. A fan whose branches consume what another branch produces
 is refused at load (si#419), because its consumer may start before the artifact is written. That holds
-even when the consumer's own branch lists the producer first: a command is planned once, at its first
+even when the consumer's own branch lists the producer first: a task is planned once, at its first
 place in the plan, so the producer runs in the other branch and the consumer's branch does not wait for it.
 Plan the producer ahead of the fan instead.
 
@@ -494,11 +578,11 @@ CPU count, whichever is smaller.
 
 WHICH RUNNER draws the plan is the machine's answer too, and asking for the plain one is `--no-tui`. That
 belongs with what a run looks like rather than with what a manifest declares: [Running a
-command](../running/).
+task](../running/).
 
 ### `passes`: what an aggregate hands its leaves
 
-Every leaf of a plan runs as its own subprocess, `./<product>.sh <group> <command>`, so an aggregate has no
+Every leaf of a plan runs as its own subprocess, `./<product>.sh <group> <task>`, so an aggregate has no
 way to give a leaf a value except on that leaf's command line. `passes:` names the parameters an aggregate
 takes on its own command line and hands on:
 
@@ -518,16 +602,16 @@ It is declared, not derived from the leaves' parameter names, because a shared n
 meaning. `name` is the notes file on one release leaf and the image on the next, and forwarding by name
 would hand one value to both. Assembling the CLI refuses a passed name that no planned leaf takes
 unpinned. The load refuses `passes:` on a leaf, because a leaf plans nothing to pass it to. A generated
-CLI module refuses it too, because its dispatcher takes only a command name. A product with its own step
+CLI module refuses it too, because its dispatcher takes only a task name. A product with its own step
 factory gives it an `args` keyword; `run_command` refuses a factory without one before anything runs.
 
-Every `depends_on` entry must name one known command, and the graph must be acyclic. Both are checked at
-load, not at run: a dependency naming a command that does not exist is a manifest error, and it should not
+Every `depends_on` entry must name one known task, and the graph must be acyclic. Both are checked at
+load, not at run: a dependency naming a task that does not exist is a manifest error, and it should not
 wait until the eleventh minute of a pipeline to say so.
 
-An entry is usually a bare command name, and a bare name works while exactly one group owns it. When
+An entry is usually a bare task name, and a bare name works while exactly one group owns it. When
 several do - a product's `build toolchain` beside the `support toolchain` the kernel places - the bare name
-is refused as ambiguous, and the message names the way out: write the command by its group path, the way
+is refused as ambiguous, and the message names the way out: write the task by its group path, the way
 the command line types it (si#580).
 
 ```yaml
@@ -537,12 +621,12 @@ devcontainer:
 
 A nested group is every segment of its path, `support tasks generate`. The spelling is the one a
 workflow step's `command:` already uses; the dotted `build.toolchain` in error messages is the kernel's
-internal path, and the colon belongs to task coordinates (`build:image`). A qualified entry naming a group
-or command that does not exist is refused at load with what the group does hold. Writing a command by its
+internal path, and the colon belongs to command coordinates (`build:image`). A qualified entry naming a group
+or task that does not exist is refused at load with what the group does hold. Writing a task by its
 path where its bare name would do is allowed, and it is the same command: the plan runs it once.
 
-`hidden: true` keeps a command out of every `--help` listing while leaving it fully invocable - which is
-what a plan step named in a `depends_on` needs, since it must be a real command but need not clutter a
+`hidden: true` keeps a task out of every `--help` listing while leaving it fully invocable - which is
+what a plan step named in a `depends_on` needs, since it must be a real task but need not clutter a
 menu meant for a human.
 
 ## Environments
@@ -554,8 +638,8 @@ cd:
     dev:  { backend: local,    description: "Local development environment." }
     prod: { backend: exoscale, description: "Production." }
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
 ```
 
 The environment matrix stands under `cd:`, beside the commands that run against it. What stands under
@@ -571,6 +655,7 @@ An environment that stands in several places says so with `sites:` (si#1419). Wh
 
 ```yaml
 product: shop
+words: 2
 carriers:
   box-a: { portainer: { url_from: BOX_A, endpoint: 1 } }
   box-b: { portainer: { url_from: BOX_B, endpoint: 1 } }
@@ -666,8 +751,8 @@ the old one. Leave it as it is, or remove the stack under the old name first.
 
 ## Product data sections
 
-Beyond the command tree, a manifest carries the **data** its tasks read. This is the seam that makes a
-catalogue task a promise to three products instead of a convenience for one: the mechanism is the
+Beyond the command tree, a manifest carries the **data** its commands read. This is the seam that makes a
+catalogue command a promise to three products instead of a convenience for one: the mechanism is the
 kernel's, the values are the product's, and the section is where they meet.
 
 ```yaml
@@ -744,7 +829,7 @@ refused. The `docs` job runs `by:` on the product's `runner:` and uploads `outpu
 deploys as above, and no tag is cut or required. Declaring `workflows: pages:` yourself switches
 the derived file off, so beside `pages: push` it is refused.
 
-`by:` must plan a `docs:site` leaf (an aggregate that also writes generated pages first is the usual answer)
+`by:` must plan a `build:site` leaf (an aggregate that also writes generated pages first is the usual answer)
 and every leaf in it must be `unattended: true`. A `website:` without `pages:` derives nothing: a product that
 serves its site from another repository, or not at all, says nothing more.
 
@@ -761,11 +846,11 @@ website:
   include: { p2: updatesite }   # fetched into <output>/p2 after hugo, before the upload
 ```
 
-`docs:site` fetches each entry at its declared `tag:` once hugo has built the site, so a local build and the
+`build:site` fetches each entry at its declared `tag:` once hugo has built the site, so a local build and the
 deployed one hold the same tree. The entry must be a `directory` (what `release:artifact` pushes) with
 `registry:`, `repository:` and `tag:`; one without them is refused. A failed fetch is red, so no site is
 deployed without the directory, and a directory hugo already wrote is refused rather than mixed into. Where an
-include comes from GitHub Packages, every derived job that builds the site - the `docs` job, and a `docs:site`
+include comes from GitHub Packages, every derived job that builds the site - the `docs` job, and a `build:site`
 leaf in ci.yml, a gate's or a cadence file - gets `packages: read`, and that one step the run's `GITHUB_TOKEN`
 (si#1298). A site without such an include is built with neither. The token goes to GitHub Packages only; another
 registry is pulled with the login `oras login` has stored.
@@ -776,9 +861,9 @@ fixed tag, so the publish moves that tag beside the version:
 ```yaml
 ci:
   release:
-    commands:
+    tasks:
       updatesite:
-        task: "release:artifact"
+        command: "release:artifact"
         consumes: { directory: updatesite, evidence: [updatesite-checked] }
         with: { also: [latest] }     # the version's tag, and `latest` on the same digest
 ```
@@ -800,11 +885,11 @@ ci:
   `refresh-pages`. The run stays green and the site keeps what it had. Put the condition on the job's publishing step
   instead if the site has to be deployed anyway.
 - Both find the publish by its task: a `release:artifact` whose entry names the same `registry:` and `repository:` as
-  the include. A task of your own that pushes the artifact is not recognised, so nothing waits for it and nothing
+  the include. A command of your own that pushes the artifact is not recognised, so nothing waits for it and nothing
   starts pages.yml.
 
 **Once, before the include: the tag has to exist.** Until something published `latest`, the fetch is red, so
-`docs:site` is red in CI, and `release:check` refuses to release a commit without a green ci.yml. The release that
+`build:site` is red in CI, and `release:check` refuses to release a commit without a green ci.yml. The release that
 would create the tag is then the one that cannot run. So do it in two steps:
 
 1. Add `also: [latest]` to the publishing command, without `include:`, and release once. The release creates the tag.
@@ -817,7 +902,7 @@ package pushed by hand may not belong to the repository yet: check in its packag
 Actions may write to it, or the next release cannot push.
 
 {{< callout type="warning" >}}
-**`docs:site` writes into your working tree, on purpose.** A theme declared as a Hugo module means the
+**`build:site` writes into your working tree, on purpose.** A theme declared as a Hugo module means the
 build runs `hugo mod get <module>@<version>` before it builds, and that rewrites `go.mod` and refreshes
 `go.sum` in the site directory. It is idempotent when the manifest pin and `go.mod` already agree - the
 normal state - but the first build after you move the pin leaves a real diff.
@@ -863,12 +948,12 @@ have a CDN of their own when a page or the configuration uses them.
 ### The names the kernel has claimed
 
 A top-level key the kernel does not read is **the product's own**, and nothing here rules on it. That is
-the design rather than a gap: the section is where a catalogue task's mechanism meets a product's values,
+the design rather than a gap: the section is where a catalogue command's mechanism meets a product's values,
 and a product that could not invent one would have to ask the kernel for permission to have data.
 Measured over every manifest this kernel can reach, its own and those in other repositories, some top-level
 keys are exactly that, and every one of them is read by a body in the product's own repository. Adding a key
 nobody here has heard of is a supported thing to do. The one shape it may not have is an area's: a section
-that carries `commands:` or `environments:` at any depth is refused as a misspelt `ci:`, `cd:` or `support:`
+that carries `tasks:` or `environments:` at any depth is refused as a misspelt `ci:`, `cd:` or `support:`
 (si#388), because its commands would otherwise vanish without a word.
 
 What was missing is the other half: **which names are already taken**. The product si#159 was reported
@@ -885,18 +970,18 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `assets:` | `release:asset` | one entry per set of files attached to a GitHub release, each with a `.sha256` beside it and read back by size and digest (si#685): `source:` (a glob under the product root), optional `asset_name:`, `repository:`, `tag:`, `title:` and `notes:` (the last two only for a release it creates), and `draft:`. Without `draft:` the step attaches to the one release the tag names, draft or published, and creates a published one when there is none. With `draft: true` it attaches only to the one draft `release:github-draft` made: it never creates a release and never touches a published one, so a missing draft (or one the listing does not show yet) is red and says whether it found no release or only a published one. `asset_name:` and `source:` may say `{tag}`, and `{os}` (`linux`, `darwin`, `windows`), `{arch}` (`amd64`, `arm64`) and `{exe}` (`.exe` on Windows, else empty), which the host it runs on fills in, so one entry names every runner's binary: `firn-{tag}-{os}-{arch}{exe}`. A same-named asset is replaced, so matrix cells whose `asset_name:` (or file name) does not carry `{os}`/`{arch}` replace each other's file on the one release, and only the last cell's survives. `source:` is relative to the product root; an absolute one is refused |
 | `build:` | `build:cmake-files`, `build:dotnet-solution` | `targets:`, the dependency edges between build targets that a directory layout cannot show |
 | `carriers:` | the environment selector | one entry per thing an environment is realised ON: its `proxmox:` node and kind, the `portainer:` on it, the shared `proxy:` in that Portainer (si#1338), and a self-hosted actions `runner:` |
-| `cd:` | the loader, the environment selector, `--estate` (si#883) | the `deploy:` and `monitor:` commands, and the environment matrix beside them: `environments:` (name, backend, description) and `default:` (the environment a command targets when no env token is given). Optionally `estates:` beside them: `paths:`, each estate's name and its file, opaque to the kernel, read relative to the directory in the variable `env_var:` names, or from the product's root when it is unset or not named. A relative value of that variable is itself read against the product's root, not the caller's directory, and `env_var:` may not name a variable the launcher sets itself (`HOME`, `PYTHONPATH`, `DELIVERY_ROUTE`, `LAUNCH_*`, ...). A task that reads the estate (`deploy:up`, or a product's own through `estates.current()`) takes it in this order (si#1224): **explicit** - `<product> <env> deploy --estate <name> up`, or `DELIVERY_ESTATE` - **then the environment's `estate:`**, the one next to its `deploys:` in the environment the run selected (the env token, else `default:`), and says so in the log (``estate lab, from environment dev's `estate:` ``), **else refused**: there is no default estate, and an environment without `estate:` gives none. An explicit name that contradicts the environment's `estate:` is refused, naming both. An explicit name is exported as `DELIVERY_ESTATE` (which crosses the container route with the rest of `DELIVERY_*`; si#883's `SIMPLON_ESTATE` is retired and refused when set, by the launcher on every route); one taken from the environment is not, so a nested run in another environment never reads it as explicit. The file is exported as `DELIVERY_ESTATE_FILE` (si#883's `SIMPLON_ESTATE_FILE` is retired the same way) at the start of every run for which an estate applies, explicit or the environment's, and is unset when none does, so a shell body can read it without asking the kernel. It is never an input: an inherited value is dropped and resolved again for this run, on both routes, because on the container route it would be a host path. When the estate does not resolve, it stays unset with a warning that says why; a command that reads no estate is never refused for it. A derived run line still names the environment's `estate:` as a literal (`deploy --estate lab up`), and a hand-written line that names no estate gets the same one. On the launcher's container route the directory `env_var:` names is mounted read-only (the launchers carry the variable's name, so re-render them with `support launchers` after adding or renaming it); a directory the launcher could not mount is refused by name. Without `estates:` nothing changes |
+| `cd:` | the loader, the environment selector, `--estate` (si#883) | the `deploy:` and `monitor:` commands, and the environment matrix beside them: `environments:` (name, backend, description) and `default:` (the environment a command targets when no env token is given). Optionally `estates:` beside them: `paths:`, each estate's name and its file, opaque to the kernel, read relative to the directory in the variable `env_var:` names, or from the product's root when it is unset or not named. A relative value of that variable is itself read against the product's root, not the caller's directory, and `env_var:` may not name a variable the launcher sets itself (`HOME`, `PYTHONPATH`, `DELIVERY_ROUTE`, `LAUNCH_*`, ...). A command that reads the estate (`deploy:up`, or a product's own through `estates.current()`) takes it in this order (si#1224): **explicit** - `<product> <env> deploy --estate <name> up`, or `DELIVERY_ESTATE` - **then the environment's `estate:`**, the one next to its `deploys:` in the environment the run selected (the env token, else `default:`), and says so in the log (``estate lab, from environment dev's `estate:` ``), **else refused**: there is no default estate, and an environment without `estate:` gives none. An explicit name that contradicts the environment's `estate:` is refused, naming both. An explicit name is exported as `DELIVERY_ESTATE` (which crosses the container route with the rest of `DELIVERY_*`; si#883's `SIMPLON_ESTATE` is retired and refused when set, by the launcher on every route); one taken from the environment is not, so a nested run in another environment never reads it as explicit. The file is exported as `DELIVERY_ESTATE_FILE` (si#883's `SIMPLON_ESTATE_FILE` is retired the same way) at the start of every run for which an estate applies, explicit or the environment's, and is unset when none does, so a shell body can read it without asking the kernel. It is never an input: an inherited value is dropped and resolved again for this run, on both routes, because on the container route it would be a host path. When the estate does not resolve, it stays unset with a warning that says why; a command that reads no estate is never refused for it. A derived run line still names the environment's `estate:` as a literal (`deploy --estate lab up`), and a hand-written line that names no estate gets the same one. On the launcher's container route the directory `env_var:` names is mounted read-only (the launchers carry the variable's name, so re-render them with `support launchers` after adding or renaming it); a directory the launcher could not mount is refused by name. Without `estates:` nothing changes |
 | `ci:` | the loader | the `build:`, `test:` and `release:` commands |
-| `claude:` | `support:claude-plugins`, `support:install` | optional, and only what a product ADDS to simplon's plugin default (si#525): `plugins:` and the `marketplaces:` they need, `exclude:` for a default plugin it does not want, and `requires:`, executables its own plugins run. One missing from PATH makes the task fail (rc 1). A default or toolchain plugin whose own executable is missing (`gh` for github, `node` for token-optimizer, a language server for an LSP plugin) is not installed, and the run names the plugin and the executable and stays green; one already installed is left and named as unable to run (si#582). A marketplace declared under a default's name replaces that default, so `ref:` pins it too; one this machine registered from another repo or ref fails and names `claude plugin marketplace remove` as the way out (si#581). `auto_install: false` stops the launcher from installing missing plugins before any command after a deps refresh (si#525); then only an explicit `support install` or `support claude plugins` installs (si#583). An absent section means the default |
+| `claude:` | `support:claude-plugins`, `support:install` | optional, and only what a product ADDS to simplon's plugin default (si#525): `plugins:` and the `marketplaces:` they need, `exclude:` for a default plugin it does not want, and `requires:`, executables its own plugins run. One missing from PATH makes the command fail (rc 1). A default or toolchain plugin whose own executable is missing (`gh` for github, `node` for token-optimizer, a language server for an LSP plugin) is not installed, and the run names the plugin and the executable and stays green; one already installed is left and named as unable to run (si#582). A marketplace declared under a default's name replaces that default, so `ref:` pins it too; one this machine registered from another repo or ref fails and names `claude plugin marketplace remove` as the way out (si#581). `auto_install: false` stops the launcher from installing missing plugins before any command after a deps refresh (si#525); then only an explicit `support install` or `support claude plugins` installs (si#583). An absent section means the default |
 | `deploy:` | the deploy commands | `source:`, naming the `artifacts:` entry a deployment's versions are looked up in |
-| `doctoolchain_version:` | `docs:render` | the pinned docToolchain image tag |
+| `doctoolchain_version:` | `build:documents` | the pinned docToolchain image tag |
 | `env_var:` | `support:environments` | the variable a product's env-first CLI publishes the active environment into |
 | `generated:` | `test:generated` | one entry per committed generated file: its `path:` and the `by:` command that produces it |
 | `gh:` | `support:install` | optional, and only with `gh` in `toolchains:` (si#630): `extensions:`, the gh extensions this product's workflow needs, each `owner/repo` or `owner/repo@<version>`. `support install` installs each after gh itself, `--pin`ned when a version is given, the latest release once when none is; a second run installs nothing. One listed at another version than its pin is removed and installed at the pin, because `gh extension install --pin` over an install changes nothing and exits 0. A script extension's list entry shows a commit prefix, so a tag pin never matches and the extension re-installs on every run; pin the full commit sha to avoid that (binary extensions such as gh-stack are unaffected). Each says present, installed, re-pinned or failed, every one is attempted, and a failed one fails the command. When the gh gate left no gh that runs (skipped, failed), or gh is not logged in (`gh auth login` is the way out), the run says the extensions were skipped and that alone does not fail the command. An absent section installs none and says nothing |
 | `handoffs:` | the generated workflows (si#1389) | `cache`, the only value: files cross between the jobs of a run through the Actions cache instead of GitHub's artifact storage ([below](#handoffs---files-between-jobs-through-the-actions-cache)) |
 | `instance:` | the multi-tenant lab | the env var naming the lab instance, and the product's id-length budget |
 | `lab_egress:` | the lab egress helper | the host interface a lab reaches the outside through |
-| `layout:` | `build:toolchain`, `test:*`, `docs:acceptance` | where inside your tree a containerised command runs, and which directory holds the tests above the acceptance line, and (si#936) the `src/<technology>/<project>` template and its project maps |
+| `layout:` | `build:toolchain`, `test:*`, `build:acceptance-page` | where inside your tree a containerised command runs, and which directory holds the tests above the acceptance line, and (si#936) the `src/<technology>/<project>` template and its project maps |
 | `merge:` | the derived auto-merge workflow (si#874) | `auto`, the only value: the kernel derives `auto-merge.yml`, which merges a labelled pull request once every run for its commit is green |
 | `nexus:` | the `nexus` commands of a product that runs a Nexus of its own | the proxy repositories, the compose file and the container this product runs |
 | `node:` | `support:install` | only with `node` in `toolchains:`, and then required (si#921): `version:`, the Node release (`x.y.z`) `support install` puts into `build/tools/node-v<version>/`, with `node`, `npm` and `npx` linked into `build/tools/bin`. The kernel pins no Node of its own, so `node` declared without a version is refused naming the section, and so is a version that is not `x.y.z` and a `node:` section without the toolchain |
@@ -909,7 +994,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `system_packages:` | `support:install`, `build:image` | optional (si#935): the system packages this product's code needs at RUN time (a library it loads, a program it runs), one list per package manager under `apt:`, `apk:` and `brew:`. A build-time package (a compiler, `git`) stays in the Dockerfile's build stage. An apt or apk entry is a plain package name or `name=version`; a brew entry is a formula name, without a tap and without a version. A name the package manager would read as something else (an option, an architecture, a release, a glob, a path, a `.deb`, a trailing `-`, which apt reads as "remove") is refused at load, naming the entry. `support install` meets the list on this host: apt on a Debian or Ubuntu host (with sudo where needed, after `apt-get update`, and only for names the archive has exactly), brew on macOS; an Alpine host is told the `apk add` line to run as root, and any other host that there is no way to install them here. It says present (nothing missing, and nothing runs as root), installed, skipped (the container route, CI, or no list for this host's package manager), no way to install it here, or failed; the last two fail the command, and a package manager that cannot be asked is a failure, never "missing". Every image build gets one build argument per declared manager, `SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK`, `SYSTEM_PACKAGES_BREW`, the entries joined by spaces; a manager not declared gets none. An absent section installs nothing, passes nothing and says nothing |
 | `tracker:` | `test:walk` | where a refused acceptance step becomes a bug ticket, and the product's own wording for it: `title:`, plus `kind:`, `repo:`, `labels:` and `preamble:` |
 | `toolchains:` | `support:claude-plugins`, `support:install`, `support:toolchain` | the toolchains this product uses: `python`, `java`, `cpp`, `dotnet`, `firn`, `claude`, `gh`, `brew`, `uv`, `node` (si#525, si#526, si#921). `support toolchain <name>` adds one; for `firn` that is `test model`, `build model` and `test manifest-model`, which validates this manifest, exported fresh, against the firn M2 simplon ships (si#522). `claude` turns on the Claude Code plugins (eight base plugins, plus one LSP plugin per language listed here). `gh` and `brew` make `support install` provision the GitHub CLI and Homebrew: brew first, then gh through brew, winget or GitHub's signed apt repository (with sudo where needed). Each says present, installed, skipped (container, CI, a platform Homebrew does not run on), no way to install it here, or failed; the last two fail the command. `uv` and `node` make `support install` put uv (at the version the kernel pins) and Node (at the version `node:` declares) into the product's `build/tools/bin`, checked against the release's published digest, for `deploy:dev-servers` to run the product's dev servers with (si#921); they report in the same words. `firn` also makes `support install` provision the firn editor (si#900): the VS Code extension, the language server's runtime (`--firn-runtime local|docker`, remembered per host) and `<product>.code-workspace`, for the firn release the commands' image tag names; where a project carries Java functions, the workspace names the product binary of the aggregate project `editor/` that `support firn editor` writes and `build:editor-binary` builds (si#930). An unknown name is refused, and an absent list turns everything here off |
-| `website:` | `docs:site`, the derived release workflow (si#862) and pages.yml (si#995) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release` and `by:` deploy it to this repository's GitHub Pages after each release, once every job that writes a `published` artefact is done (`after:` is retired, si#916), `pages: push` after a green CI on the default branch (si#995); `include:` merges registry artifacts into it |
+| `website:` | `build:site`, the derived release workflow (si#862) and pages.yml (si#995) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release` and `by:` deploy it to this repository's GitHub Pages after each release, once every job that writes a `published` artefact is done (`after:` is retired, si#916), `pages: push` after a green CI on the default branch (si#995); `include:` merges registry artifacts into it |
 | `workflows:` | `release:workflows` | one entry per generated CI file |
 
 A key that is **mistyped** is therefore not the silent no-op it looks like. Most of the sections a
@@ -946,7 +1031,7 @@ Each is driven in the test module above, so the silence is measured rather than 
 
 ### Reading a section, yours or the kernel's
 
-A product's own task body reads its own section through `simplon.manifest.context.section`, the same walk the
+A product's own command body reads its own section through `simplon.manifest.context.section`, the same walk the
 kernel's own readers use:
 
 ```python
@@ -988,7 +1073,7 @@ own authors explaining the collision and telling them not to add a `targets:` ke
 
 - `build:` is **yours**. Declare it, put what you like in it, and nothing here refuses it. Refusing it
   is what si#159's measurement rules out - top-level keys across those manifests
-  are read by product task bodies in repositories this kernel cannot see, so a rule over the top-level
+  are read by product command bodies in repositories this kernel cannot see, so a rule over the top-level
   namespace refuses live products on its first run.
 - The kernel reads exactly **one key** out of it, `targets:`, and rules on nothing else in there.
 - An **absent** `targets:` means what an absent `build:` means: the source tree is the whole
@@ -1005,7 +1090,7 @@ own authors explaining the collision and telling them not to add a `targets:` ke
 
 Every entry is one artifact, named, with its **`kind:`** - one of the kinds the catalogue declares, listed
 on [the kinds page](../../with-what/kinds/): `image`, `directory` (and `site`, which refines it), `nuget`,
-`maven`, `conan`, ... A product cannot add a kind. A command binds one entry to its task's port
+`maven`, `conan`, ... A product cannot add a kind. A task binds one entry to its command's port
 ([`produces:` / `consumes:`](#binding-artifacts-produces-and-consumes)), and the port accepts an entry of its kind or of a kind that refines it - `release:artifact` reads a `directory`,
 so a `site` too; an entry of any other kind is refused with both kinds named.
 
@@ -1029,13 +1114,13 @@ artifacts:
 Each kind's keys and their shapes are checked when the manifest loads - a list where a list belongs, a
 string or a number where a string does (`tag: 25` is the tag `25`) - and a key the kind does not take is
 refused by name, with the nearest key it does take, because otherwise it would be ignored without a word.
-What a task NEEDS it is told when it runs, all at once: `release:nuget` needs `registry` and
+What a command NEEDS it is told when it runs, all at once: `release:nuget` needs `registry` and
 `path`; `build:nuget-pack` needs `image`, `project` and `path`; `test:nuget` needs `image` and `path`; `build:nuget-config` only `registry`, so one entry
 can serve both. The refusal of an unknown key
 lists the keys the kind does take; your own code asks `simplon.manifest.artifactsection.is_a(kind, "image")` rather
 than comparing `kind` to a string, so a kind that refines `image` is one too. Before si#344 B2 `path:` was called `source:`,
 `images:` was a section of its own, and an entry needed no `kind:`; the loader refuses each of those by
-name, and `simplon manifest migrate` rewrites all three (it derives a missing kind from the catalogue task
+name, and `simplon manifest migrate` rewrites all three (it derives a missing kind from the catalogue command
 that reads the entry, and refuses by name when nothing does).
 
 ### `kind: maven` - the jar
@@ -1057,7 +1142,7 @@ artifacts:
 ```
 
 **A `--tag` is the release tag, and the version is its number.** `--tag v1.2.3` stages and uploads `1.2.3`, the
-mapping the vsix tasks use: both coordinates map the same tag to the same version, so what the pack staged is
+mapping the vsix commands use: both coordinates map the same tag to the same version, so what the pack staged is
 what the release finds. Any other `--tag` - `1.2.3`, `sha-1a2b3c4`, `v1.2.3-rc1` - is refused, naming the
 `vX.Y.Z` form, because a Maven release version is immutable on the registry and a near miss published cannot be
 taken back (si#1216). Without `--tag` the entry's `tag:` is the version, verbatim: a snapshot or a number you
@@ -1069,11 +1154,11 @@ about every artifact a release publishes, so `release:maven` is placed with one 
 ```yaml
 ci:
   test:
-    commands:
-      jars: { task: "test:maven", consumes: { maven: jar }, produces: { test-result: jar-check } }
+    tasks:
+      jars: { command: "test:maven", consumes: { maven: jar }, produces: { test-result: jar-check } }
   release:
-    commands:
-      maven: { task: "release:maven", consumes: { maven: jar, evidence: [jar-check] } }
+    tasks:
+      maven: { command: "release:maven", consumes: { maven: jar, evidence: [jar-check] } }
 ```
 
 It reads what `build:maven-pack` staged at the version `--tag` names (the same mapping), and is green when every
@@ -1166,12 +1251,12 @@ artifacts:
   m2: { kind: file, path: build/m2/simplon-m2.jar }
 ci:
   build:
-    commands:
-      m2: { task: "build:m2-library", with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1" }, produces: { library: m2 } }
+    tasks:
+      m2: { command: "build:m2-library", with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1" }, produces: { library: m2 } }
   test:
-    commands:
+    tasks:
       manifest-model:
-        task: "test:manifest-model"
+        command: "test:manifest-model"
         with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1" }
         consumes: { library: m2 }
 ```
@@ -1185,12 +1270,12 @@ The project that builds on the library gets it the same way (si#1341). `build:mo
 the jar to firn as `-cp`.
 All of them need it, the two format commands too: firn resolves every name before it formats a file. It may be any firn
 library, not only simplon's. A jar that is not there, or is no firn library, is red and named before firn starts; firn
-itself skips such a jar in silence and then reports each name it cannot resolve. These tasks do not compare the jar with
+itself skips such a jar in silence and then reports each name it cannot resolve. These commands do not compare the jar with
 the installed kernel; `test:manifest-model` does.
 
 **What firn says about a file outside the product is counted, not shown** (si#1418). A project can build on a library inside
 the pinned image, and firn's diagnostics about it quote its lines. If that library is private and the product's CI log
-is public, they do not belong there, and nobody can act on them in this checkout. So these tasks say
+is public, they do not belong there, and nobody can act on them in this checkout. So these commands say
 `30 warnings in dependencies outside this product, not shown`; an error keeps its code and the places of it that are the
 product's own. Where the project has such a library, output of firn that is no diagnostic is counted too. On your own
 machine `DELIVERY_FIRN_DEPENDENCIES=show` shows all of it; in CI it does nothing. A rule the library itself defines and
@@ -1204,18 +1289,18 @@ that was built with every function the model's selectors call.
 ```yaml
 ci:
   build:
-    commands:
+    tasks:
       model:
-        task: "build:model"
+        command: "build:model"
         with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1", cwd: src/app, network: none }
         consumes: { library: m2 }
       binary:
-        task: "build:model-binary"
+        command: "build:model-binary"
         with: { image: "ghcr.io/marcozwyssig/firn-builder:v0.28.1", cwd: src/app, bootstrap: "false" }
         consumes: { library: m2 }
 ```
 
-`build:model-binary` runs Gradle, which decides on the classpath. The task passes the jar's absolute path as the Gradle
+`build:model-binary` runs Gradle, which decides on the classpath. The command passes the jar's absolute path as the Gradle
 property `library`, and the project's build script names that file as a dependency. A file needs no repository, so the
 build stays offline and without a network:
 
@@ -1240,7 +1325,7 @@ assets:
     tag_from: { file: build/dist/coordinates.env, key: RELEASE_TAG }
 ```
 
-`file:` is a file of `KEY=value` lines under the product root, read when the task needs the tag, and taken as written (no
+`file:` is a file of `KEY=value` lines under the product root, read when the command needs the tag, and taken as written (no
 quotes, no `export`). `--tag` wins over it, `tag:` and `tag_from:` are not declared together (where a site
 includes the package at a constant `tag:`, that is a second entry for the same package), and for an image it stands
 before the derived `VERSION`. A tag is printable ASCII. Quotes and a comment behind the value are refused, not cut off. A missing file, a missing
@@ -1276,7 +1361,7 @@ built. An entry with `local:` and neither `registry:` nor `repository:` never le
 built and tested under that name alone, a `--tag` does not rename it, and `release:image` refuses it. One of
 the two registry keys alone is refused as a mistake. With `platforms:`, the platform of the docker daemon
 gets the local name. An entry with `local:` and nothing to build from is an image your own code builds, and
-no kernel task touches it.
+no kernel command touches it.
 
 ```yaml
 artifacts:
@@ -1324,7 +1409,7 @@ forgotten `ARG` line, a build that passed no argument and a manifest with no `ap
 green image without the packages. With it, each is a red build at the line that needs the list. The
 kernel never looks inside your Dockerfile; the guard is yours.
 
-Only the kernel's image tasks pass these arguments: `build:image`, and `release:image` when it bakes the
+Only the kernel's image commands pass these arguments: `build:image`, and `release:image` when it bakes the
 platforms of an image that declares `platforms:`. A builder of the same Dockerfile outside it - a compose
 `build:`, your own `docker build` - gets none and stops at the guard until it passes
 `--build-arg SYSTEM_PACKAGES_APT=...` itself or uses the image `build:image` built.
@@ -1454,7 +1539,7 @@ LABEL com.example.app.revision=$REVISION com.example.app.tree=$SOURCE_TREE
 
 ```yaml
 provenance:
-  task: "test:image-provenance"
+  command: "test:image-provenance"
   consumes: { image: app }
   with: { revision: com.example.app.revision, tree: com.example.app.tree }   # optional: source: <the label with the repository's address>
 ```
@@ -1567,9 +1652,9 @@ artifacts:
 ```yaml
 ci:
   build:
-    commands:
-      gradle: { task: "build:fetch", produces: { file: gradle-dist } }
-      toolchain: { task: "build:image", produces: { image: toolchain } }
+    tasks:
+      gradle: { command: "build:fetch", produces: { file: gradle-dist } }
+      toolchain: { command: "build:image", produces: { image: toolchain } }
 ```
 
 - **`version_from:`** is optional. It names a TOML file under the product root and a dotted key in it,
@@ -1617,8 +1702,8 @@ ci:
   `runner:`) moves to an aggregate that holds both, because a cell of the leaf alone runs only the leaf:
 
   ```yaml
-  sdk: { task: "build:fetch", with: { name: sdk } }
-  app: { task: "build:compile", with: { name: app, tool: gradle, target: nativeCompile, toolchains: [sdk] } }
+  sdk: { command: "build:fetch", with: { name: sdk } }
+  app: { command: "build:compile", with: { name: app, tool: gradle, target: nativeCompile, toolchains: [sdk] } }
   native:
     depends_on: [sdk, app]
     stop_on_failure: true
@@ -1705,8 +1790,8 @@ ci:
     app: { kind: image, contexts: [editor], ... }
   ci:
     build:
-      commands:
-        editor-binary: { task: "build:editor-binary", with: { image: ... }, produces: { file: editor } }
+      tasks:
+        editor-binary: { command: "build:editor-binary", with: { image: ... }, produces: { file: editor } }
   ```
 
   `build:image` then refuses a binary that is not current, before docker starts, and names the files that changed, by project, and
@@ -1741,8 +1826,8 @@ refused, because the build takes one context per name.
 #### A file attached to a GitHub Release, under a name and a checksum
 
 A `kind: file` entry may carry an optional **`asset_name:`**, the name `release:github-attach` publishes
-the file under (si#553). `{tag}` in it is replaced with the task's `tag`. A second entry of the kind
-`release-assets` is where the task records what it attached; it takes a `path:` and no other key.
+the file under (si#553). `{tag}` in it is replaced with the command's `tag`. A second entry of the kind
+`release-assets` is where the command records what it attached; it takes a `path:` and no other key.
 
 ```yaml
 artifacts:
@@ -1756,9 +1841,9 @@ artifacts:
 ```yaml
 ci:
   release:
-    commands:
+    tasks:
       attach:
-        task: "release:github-attach"
+        command: "release:github-attach"
         consumes:
           files: [firn-amd64, firn-arm64]
           evidence: [firn-amd64-runs, firn-arm64-runs]    # the test:file results about these files
@@ -1771,7 +1856,7 @@ ci:
   `test:file` ignore it, so an existing entry is unchanged. A file bound to `attach` without one is
   refused, because the path's basename carries no tag.
 - **GitHub keeps `A-Z a-z 0-9 _ . + @ -` and rewrites the rest**, so a name with another character, an
-  empty one or one that starts with `.` is refused when the task runs, before GitHub is asked.
+  empty one or one that starts with `.` is refused when the command runs, before GitHub is asked.
 - **Each file is attached with `<asset_name>.sha256`**, in `sha256sum -c` format, and the draft ends up
   holding exactly the bound files and their sidecars. The URLs in the `release-assets` record are
   public only after `release:github-publish`.
@@ -1800,9 +1885,9 @@ artifacts:
 
 ci:
   build:
-    commands:
+    tasks:
       native:
-        task: "build:compile"
+        command: "build:compile"
         produces: { binary: firn-linux-amd64 }
         with:
           tool: gradle
@@ -1860,16 +1945,16 @@ artifacts:
 
 ci:
   build:
-    commands:
+    tasks:
       native-macos:
-        task: "build:compile"
+        command: "build:compile"
         with: { tool: gradle, target: ":firn-cli:nativeCompile", args: [-PfirnVersion={tag}, -PnativeStatic=false],
                 toolchains: [graalvm-macos, gradle-dist], cwd: src/java }
         produces: { binary: firn-darwin-arm64 }
   test:
-    commands:
+    tasks:
       native-macos-version:
-        task: "test:host-file"
+        command: "test:host-file"
         with: { argv: "--version", expect: "firn {tag}", timeout: 60 }
         consumes: { file: firn-darwin-arm64 }
         produces: { test-result: firn-darwin-arm64-runs }
@@ -1877,7 +1962,7 @@ ci:
         depends_on: [native-macos, native-macos-version]
         ci: { cadence: "23 3 * * 1", runner: github-macos-arm64, timeout_minutes: 90 }
   release:
-    commands:
+    tasks:
       all:
         depends_on: [draft, test native-macos, attach, publish]
 ```
@@ -1907,7 +1992,7 @@ ci:
 
   ```yaml
   native-windows-gen-03:
-    task: "test:host-file"
+    command: "test:host-file"
     consumes: { file: firn-windows-amd64 }
     with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
             written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected }
@@ -1954,7 +2039,7 @@ ci:
   green compare. The bytes are compared as they are, on every system: a file that differs only in its line
   endings is red and said so. On Windows the checkout converts text files to CRLF
   ([below](../ci-hosts/#a-windows-checkout-crlf-and-long-paths-si1250)), so mark an expected tree `-text` in
-  `.gitattributes` and no checkout converts it. A parameter rather than a task of its own, so the tree is tied
+  `.gitattributes` and no checkout converts it. A parameter rather than a command of its own, so the tree is tied
   to the run that wrote it; a `test:tree` is reopened when a product wants a tree compared that no
   `test:host-file` run writes.
 - **What else a run leaves is named with `removes:`** (si#1292), a list of paths relative to the product root.
@@ -1963,7 +2048,7 @@ ci:
 
   ```yaml
   native-windows-gen-03:
-    task: "test:host-file"
+    command: "test:host-file"
     consumes: { file: firn-windows-amd64 }
     with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
             written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected,
@@ -1991,7 +2076,7 @@ ci:
 
   ```yaml
   native-windows-acceptance:
-    task: "test:host-gradle"
+    command: "test:host-gradle"
     advisory: true
     produces: { test-result: firn-windows-acceptance }
     with: { tool: gradle, target: acceptanceTest, args: [-PnativeStatic=false], toolchains: [graalvm-windows, gradle-dist],
@@ -2021,7 +2106,7 @@ ci:
     of every other leaf; a command that is not advisory consuming what an advisory one produces, since it would
     run on what a tolerated red or a skipped run left (an advisory consumer is fine); and `advisory` on a deploy,
     which every later leaf of its job waits for, so a tolerated red deploy would skip them all and end green; and
-    `advisory` on a publishing leaf (a task with `publishes: true`), because a release whose publish is tolerated is
+    `advisory` on a publishing leaf (a command with `publishes: true`), because a release whose publish is tolerated is
     no release (Marco, 2026-12-18).
   - **An advisory test's result is no evidence.** A release is not asked to bind a result an advisory command
     writes about what it releases, and it may not consume one.
@@ -2053,7 +2138,7 @@ ci:
       differ per cell or per cadence.
     - An advisory aggregate (job-level `continue-on-error`). It would also tolerate a broken build, and GitHub
       shows the run green. Reopens if a product needs a whole job advisory, with every leaf in it advisory.
-    - `build:compile` without a binary, or a product task running Gradle. The first is a build coordinate that
+    - `build:compile` without a binary, or a product command running Gradle. The first is a build coordinate that
       tests, and the second is a product writing what the kernel derives. Reopens if a reachable product needs a
       test runner other than Gradle on a host (a free command line, as `build:compile`'s reopening says).
     - `test:failures` reading the run through a `suites:` gate with `results_from:`. It is red on NO VERDICT for
@@ -2065,7 +2150,7 @@ ci:
       in a `ci: platforms:` matrix, whose cells share one run.
     - A manifest key naming which records are compared (si#1261). The product would write what the kernel derives
       from `target:`. Reopens if a reachable product runs two different suites under one target on two cells.
-    - The comparison on the product's runner with the launcher (si#1261). No derived job calls a kernel task the
+    - The comparison on the product's runner with the launcher (si#1261). No derived job calls a kernel command the
       manifest does not name, and a self-hosted machine is not known to carry python. Reopens if the comparison needs
       the kernel's own code beyond reading the records.
 - **The labels move.** Both cells are on `macos-latest` and `windows-latest`, so a new GitHub image can change
@@ -2096,16 +2181,16 @@ artifacts:
 
 ci:
   build:
-    commands:
+    tasks:
       msi-windows:
-        task: "build:msi"
+        command: "build:msi"
         consumes: { binary: firn-windows-amd64 }
         produces: { msi: firn-windows-amd64-msi }
         with: { toolchains: [wix] }
   test:
-    commands:
+    tasks:
       msi-windows:
-        task: "test:host-msi"
+        command: "test:host-msi"
         consumes: { file: firn-windows-amd64-msi }
         produces: { test-result: firn-windows-amd64-msi-check }
         with: { timeout: 300 }
@@ -2189,22 +2274,22 @@ artifacts:
 
 ci:
   build:
-    commands:
+    tasks:
       choco-windows:
-        task: "build:choco-pack"
+        command: "build:choco-pack"
         consumes: { msi: firn-windows-amd64-msi }
         produces: { nuget: firn-choco }
   test:
-    commands:
+    tasks:
       choco-windows:
-        task: "test:choco"
+        command: "test:choco"
         consumes: { nuget: firn-choco }
         produces: { test-result: firn-choco-check }
         with: { timeout: 600 }
   release:
-    commands:
+    tasks:
       choco:
-        task: "release:nuget"
+        command: "release:nuget"
         consumes: { nuget: firn-choco, evidence: [firn-choco-check] }
 ```
 
@@ -2281,16 +2366,16 @@ artifacts:
 
 ci:
   build:
-    commands:
-      site: { task: "docs:site", produces: { site: firn-site } }
+    tasks:
+      site: { command: "build:site", produces: { site: firn-site } }
   test:
-    commands:
-      site: { task: "test:directory", consumes: { directory: firn-site },
+    tasks:
+      site: { command: "test:directory", consumes: { directory: firn-site },
               produces: { test-result: firn-site-checked } }
   release:
-    commands:
+    tasks:
       attach:
-        task: "release:github-attach"
+        command: "release:github-attach"
         consumes:
           directories: [firn-site]
           evidence: [firn-site-checked]
@@ -2386,8 +2471,8 @@ sentence naming them.
 ```yaml
 ci:
   release:
-    commands:
-      notes: { task: "release:notes", with: { source: page }, produces: { release-notes: app-notes } }
+    tasks:
+      notes: { command: "release:notes", with: { source: page }, produces: { release-notes: app-notes } }
 artifacts:
   app-notes: { kind: release-notes, path: build/release/notes.md }
 ```
@@ -2494,7 +2579,7 @@ written here only with `exception: "<why no datum expresses this yet, with the t
 it the entry is refused where the workflows are generated (`support github workflows`, and every
 derivation that reads `workflows:`; `manifest.load` does not parse the section), naming the two ways out: the reason, or taking `jobs:` and `on:` out so the
 kernel derives the file. An empty `exception:` is refused too. The reason is printed on every
-`support github workflows` run, and `docs:workflows-census` counts the Exceptions of every reachable
+`support github workflows` run, and `support:workflows-census` counts the Exceptions of every reachable
 product. An entry with `exception:` and no `jobs:` declines
 the file altogether: it is the product's own and is never written (the [file nobody owns](#--check-and-the-file-nobody-owns)).
 `handwritten:`, the word that declined a file before si#864, is refused by name: write `exception:` in its
@@ -2522,7 +2607,7 @@ kernel that policed GitHub's schema would be wrong the week GitHub extends it.
 
 **An `env:` at any of the three levels reaches the runner, not necessarily the kernel.** On the container
 route only `<PRODUCT>_*`, a command's `env: pass:` and the fixed names cross into the kernel's container,
-so a plain name a task body reads must carry your prefix
+so a plain name a command body reads must carry your prefix
 ([which names cross](#a-commands-env-pass---the-variables-that-cross-to-its-toolchain), si#1156).
 
 A **step** is the exception, and deliberately: it has exactly one body, so a key that is neither a
@@ -2548,7 +2633,7 @@ workflows:
 ```
 
 **A kernel-derived release starts it** (si#786). Beside a release.yml the kernel derives from a
-ReleaseCommand, the rollout gets `on: workflow_dispatch`, and release.yml ends with a job `rollout` that
+ReleaseTask, the rollout gets `on: workflow_dispatch`, and release.yml ends with a job `rollout` that
 dispatches it on the tag with `gh workflow run`: after `release` and every job declared beside it, skipped
 on a dry run, with a token that may start workflows (`actions: write`) and nothing else. A dispatch,
 because GitHub starts no workflow for an event the run's own `GITHUB_TOKEN` created, the pushed tag or a
@@ -2625,13 +2710,13 @@ guard is POSIX, so on a step whose `shell:` is not bash or sh such a name is ref
 its Python text.
 
 **A release aggregate derives `.github/workflows/release.yml`, the whole dispatch release** (si#490,
-si#862). The aggregate under `ci: release:` that `produces: { release: <artifact> }` (a ReleaseCommand) is
+si#862). The aggregate under `ci: release:` that `produces: { release: <artifact> }` (a ReleaseTask) is
 all it takes: no `workflows:` entry names it. Its `ci:` holds the machine, the platforms and the time limits:
 
 ```yaml
 ci:
   release:
-    commands:
+    tasks:
       all:
         depends_on: [check, notes, tag]
         passes: [tag]
@@ -2666,12 +2751,12 @@ What the kernel writes:
 - **The trigger.** `on: workflow_dispatch` with `version` (required) and `dry_run` (default **true**).
   There is no tag trigger: a release is started by a person who types the version.
 - **`permissions:`** The `release` job's own block is `contents: read` raised by the scopes the
-  catalogue gives the tasks it runs (si#984): `release:tag` brings `contents: write`, `release:image`
+  catalogue gives the commands it runs (si#984): `release:tag` brings `contents: write`, `release:image`
   `packages: write`, `release:check` `actions: read`. A write scope sits there and only there (si#719).
   The workflow-level `permissions:` is the default of every other job without its own
   block: the product's `permissions:` under `workflows: release:` as written, or `contents: read` when it declares
   none. A scope the product declares there, such as `id-token: write`, also reaches the `release` job,
-  whose block replaces the workflow's; a task's scope raises it, never lowers it.
+  whose block replaces the workflow's; a command's scope raises it, never lowers it.
 - **`concurrency:`** One release per version, never cancelled in progress.
 - **One job, `release`.** It cuts the tag in the checkout, checks that `git describe` is the version, runs
   the aggregate's leaves **in the plan's own order**, and ends with a dry-run step that prints the notes.
@@ -2686,7 +2771,7 @@ What the kernel writes:
   its own step. **On an LXC runner** (`runner: { kind: self-hosted-container }`, the release job's or the
   product's) it is refused at generation (#722): the registration is refused there with `permission denied`,
   so the job would fail in its first step. Register the emulator once on the LXC runner itself with the
-  `runner:arm64` task, as si#358 describes, and drop `emulates:`, or name a kind that can with
+  `runner:arm64` command, as si#358 describes, and drop `emulates:`, or name a kind that can with
   `ci: { runner: }` on the release aggregate, as simplon does with `github-ubuntu`.
 - **A native machine instead of emulation** (si#1321). `ci: { native: [linux/arm64] }` on the release aggregate builds and
   tests that platform in a job of its own, on a GitHub-hosted machine of that platform: `artifacts-linux-arm64` for what
@@ -2701,7 +2786,7 @@ What the kernel writes:
   - **What moves:** `build:image`, `test:image` and `test:image-provenance` of every image that declares the platform, for
     that platform (a `test:image-provenance` runs in a release only when the aggregate plans it); `build:image-file` and
     `test:file` of a file entry whose `platform:` names it; and any other command that
-    pins it in `with: { platform: }` and publishes nothing, a task of your own included. `platform: native` runs on every
+    pins it in `with: { platform: }` and publishes nothing, a command of your own included. `platform: native` runs on every
     machine, unless the command makes a file: that runs once. No other command of the release moves.
   - **A cross-compiled file** (`platform: linux/arm64` on the entry, made by a toolchain on the release's own machine) is
     built once, and the copy that goes out is the copy that was tested. What `artifacts` makes is handed to the native job
@@ -2755,25 +2840,25 @@ What the kernel writes:
   are generated, because it would shape nothing.
 
 The version reaches each leaf that takes `tag` unpinned as `"$RELEASE_VERSION"`, exactly as
-`release all --tag v1.4.0` would hand it on the command line. Two task fields decide the rest. They are
-declared on the task, so a catalogue task brings its own and a task of your own declares them:
+`release all --tag v1.4.0` would hand it on the command line. Two command fields decide the rest. They are
+declared on the command, so a catalogue command brings its own and a command of your own declares them:
 
-- **`publishes: true`:** the task's act cannot be taken back, so a dry run skips its step;
-- **`token: github`:** the task authenticates to GitHub, so its step's `env:`, and no other step's,
+- **`publishes: true`:** the command's act cannot be taken back, so a dry run skips its step;
+- **`token: github`:** the command authenticates to GitHub, so its step's `env:`, and no other step's,
   carries the run's `GITHUB_TOKEN`, in release.yml and in every derived CI file (ci.yml, a gate's file, a
   cadence file; si#1017) alike. Every generated checkout says `persist-credentials: false`, so the
   token is not left in `.git/config` for a build or test step to read either (si#507 for the release job,
   si#622 for every job). `release:check` and `release:tag` declare `token: github` for that reason: they
   fetch from and push to origin, and hand git the token themselves. A step of your own that runs
   `git push`, or `git fetch` against a private repository, has no credential in a generated job: make it
-  a task that declares `token: github` and talks to origin through `simplon.tasks.gitops`, or say
+  a command that declares `token: github` and talks to origin through `simplon.tasks.gitops`, or say
   `checkout: false` and write the job's checkout yourself.
-  The build tasks that ask for the token to read GitHub Packages declare it too (si#1278):
+  The build commands that ask for the token to read GitHub Packages declare it too (si#1278):
   `build:nuget-pack`, `build:nuget-restore` and `build:conan-cache`, and `test:nuget` for a package's dependencies
   (si#1315). The job that runs one of them, or `build:image` or
   `build:image-file`, gets `packages: read` in every derived workflow, wherever the leaf stands: a main job, a cadence
   or gate job, a `python:`, `routes:` or `platforms:` cell, and in release.yml the `release` and `artifacts` jobs, a
-  promotion job and a host job (si#1301). A cell and a host job are given the reads the catalogue names for their tasks and
+  promotion job and a host job (si#1301). A cell and a host job are given the reads the catalogue names for their commands and
   never a write, because they publish nothing. A `ci: prepare:` command gets no token of the run (below).
   `build:fetch` gets the token only for an entry with a mirror in a GitHub release (si#1299), and no scope beyond
   `contents: read`. The secret an entry's `token_from:` names (si#1057) is no token of the run's: it comes as an
@@ -2783,6 +2868,21 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   does not reach the container. What that container may write is a second question, answered by
   [a job that can publish](#a-job-that-can-publish). A build that resolves from a private registry cannot be packed
   with it today. The first product that needs it reopens the decision: it would get a job of its own with read access.
+- **`token_reads: [packages]`** beside `token: github` (si#1451): what the token reads for this task beyond the repository's
+  contents, by GitHub's names for `permissions:`. The kernel knows it for its own commands; for one of yours, or for what
+  `toolchain:run` runs, you say it. Every derived job that runs the task gets the scopes, as it does for the commands above, and no
+  other job does:
+
+  ```yaml
+  commands:
+    contract: { impl: "app.checks:contract", help: "Test against the published library.", unattended: true,
+                token: github, token_reads: [packages] }
+  ```
+
+  In a firn model it is `token = "github"` and `token_reads = "packages"`. A task takes it from its command and can say its
+  own, `token_reads: []` for none. It names reads alone: a write, a name that is no scope and a list without
+  `token: github` are refused. **The scope belongs to the whole job:** every other task in it with `token: github` can read the same,
+  and a task without it gets no token. In a job you write yourself the `permissions:` are yours.
 - **`env: pass:`** on the leaf's command (si#836): a secret a publish reads under its own fixed name, such
   as the Gradle Plugin Portal's `GRADLE_PUBLISH_KEY` and `GRADLE_PUBLISH_SECRET`, is named there and
   nowhere else. The leaf's step gets each name in its own `env:` as `${{ secrets.<NAME> }}`, and no other
@@ -2796,7 +2896,7 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   release's and, since si#1017, those of ci.yml, a gate's file and a cadence file, so `env: pass:` and
   `token:` reach the same jobs; the check that every secret is set runs in the release job only. A job
   of your own writes its step's `env:` itself.
-- **`token: app`** (si#534): the task writes to one repository the run's own token cannot reach, such as
+- **`token: app`** (si#534): the command writes to one repository the run's own token cannot reach, such as
   a Homebrew tap. The leaf binds it as `with: { repository: <owner>/<repo> }`, and the generator puts an
   `actions/create-github-app-token` step (pinned, v3.2.0) directly before the leaf's step, in the derived
   release job and in any job of your own. That step mints a token for that one repository with
@@ -2822,25 +2922,29 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   pair serve both a read-only owner App and a writing repository App. The release job's check covers
   them as it covers a repository's. Refused at render: an `owner` that is no GitHub login
   (alphanumerics or single hyphens, not at either end, at most 39 characters), and a written but empty
-  `repository` beside it, which is never read as "owner-wide". A bound `repository` decides over `owner`. The task must take an `owner`
-  parameter for the binding to be accepted; `docs:workflows-census` does, and with such a token it lists
+  `repository` beside it, which is never read as "owner-wide". A bound `repository` decides over `owner`. The command must take an `owner`
+  parameter for the binding to be accepted; the body of `support:workflows-census` does, and with such a token it lists
   its population through `GET /installation/repositories` and is red unless the App is installed on
-  all of the owner's repositories. `token:` may be written on the leaf itself, so a catalogue task that
+  all of the owner's repositories. `token:` may be written on the leaf itself, so a catalogue command that
   does not declare it is given an App token only where a product asks:
 
   ```yaml
+  commands:
+    census: { impl: "simplon.tasks.workflowscensus:census", help: "Measure how the workflows are made." }
   ci:
     test:
-      commands:
+      tasks:
         workflows-census:
-          task: "docs:workflows-census"
+          command: census
+          unattended: true
           token: app
           with: { owner: marcozwyssig, output: build/workflow-census.json }
           ci: { cadence: nightly }
   ```
 
-  simplon itself runs this one by hand, because its table names private repositories. In a public repository a run's log is public too, so
-  place a task that reads private repositories in a job only where its output may be read by everybody.
+  It names the body and not the coordinate, because a `support:` coordinate stands under `support:` alone, and a derived
+  workflow runs nothing from there (si#1422). simplon itself runs this one by hand, because its table names private repositories. In a public repository a run's log is public too, so
+  place a command that reads private repositories in a job only where its output may be read by everybody.
 
 Refused in `workflows: release:` beside the derived release:
 
@@ -2877,7 +2981,7 @@ in. An aggregate is skipped without comment, because nothing is missing from the
 skipped **is named in the file**, with the reason, since a reader wondering where `test walk` went is
 standing in the workflow and not in the kernel's source.
 
-Which leaves may run is the `unattended:` flag from [task and command](../task-and-command/), declared
+Which leaves may run is the `unattended:` flag from [command and task](../task-and-command/), declared
 in the platform catalogue once for every product that imports the coordinate. A leaf that says nothing
 is refused by name rather than guessed at.
 
@@ -2964,7 +3068,7 @@ firn's `ghr-7` and this repository's `ghr-8`. It reaches Python and docker as `s
 there with `permission denied` on `/proc/sys/fs/binfmt_misc/register` (si#358). So a derived CI job on it
 registers nothing for a leaf's `ci: emulates:` and names the gap in its note, and a release whose `emulates:`
 would run on it is refused at generation. Register the emulator once on the machine instead, by hand and as
-root, with the `runner:arm64` task (si#358's boot-time registration in the container's own
+root, with the `runner:arm64` command (si#358's boot-time registration in the container's own
 `binfmt_misc`), and drop `emulates:`.
 
 The **label stays yours**: `ghr-8` names one machine and no kernel can guess it, and
@@ -3086,8 +3190,8 @@ holds only [`gate:`](#gate-an-aggregate-that-runs-only-when-it-is-asked-for), wi
 ```yaml
 ci:
   test:
-    commands:
-      lab: { task: "test:gate", ci: { skip: "needs a running lab; run by hand before a release" } }
+    tasks:
+      lab: { command: "test:gate", ci: { skip: "needs a running lab; run by hand before a release" } }
 ```
 
 **`cadence: tag` beside the skip runs the leaf on the tag alone** (si#1098). No ci file runs it, as for any
@@ -3104,9 +3208,9 @@ product with no derived release.yml.
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       builder-arm64:
-        task: "test:image"
+        command: "test:image"
         ci: { skip: "native-image under QEMU, 9000 s: too slow for every push", cadence: tag }
         consumes: { image: firn-builder }
         produces: { test-result: firn-builder-check-arm64 }
@@ -3131,16 +3235,16 @@ would compare the regenerated tree with itself. `test:model-projects` with the s
 `build:model` in any directory and of `build:model-projects` with the step `gen` (si#692). In an aggregate of your own you write the order, so put it
 before those two there.
 
-**A leaf whose task needs a parameter nothing binds is refused** (si#887). A derived step runs the
-command with nothing but its `ci: { params: }`, so a catalogue task that cannot run without a value
+**A leaf whose command needs a parameter nothing binds is refused** (si#887). A derived step runs the
+command with nothing but its `ci: { params: }`, so a catalogue command that cannot run without a value
 (`test:unit`'s `paths` and `requirements`, `build:homebrew-formula`'s `source`, an artifact's `name` a
 port would hand it) would be red in every run. When neither the command's `with:` (a `produces:` or
 `consumes:` binding counts, it is written there) nor `ci: { params: }` binds such a parameter, generating
 the workflow is refused, naming the command, the parameter and the two ways out: bind it for the derived
 run with `ci: { params: }`, or keep the leaf out with `ci: { skip: }` (for a gate member, which cannot
-declare `ci: { skip: }`, take it out of the gate). Which parameters a task cannot run
-without is the catalogue's (`required` on the task's parameter in its model), not the signature's: an
-empty default refused by the body counts. A product's own task has no model, so its body's signature
+declare `ci: { skip: }`, take it out of the gate). Which parameters a command cannot run
+without is the catalogue's (`required` on the command's parameter in its model), not the signature's: an
+empty default refused by the body counts. A product's own command has no model, so its body's signature
 says it (si#903): a parameter without a default is one the command line reads as a positional, and the
 derived step passes none, so it is refused the same way. That reads the body at generation, as the CLI
 does to run it: a body the generator cannot import is one the step could not run either. A leaf that is
@@ -3165,20 +3269,20 @@ docker, and the commands it names in `ci: prepare:` (below). They run first, car
 present succeeded, so after a red preparation the leaves are skipped instead of every one turning red
 for the same cause. The report and its upload still run (`after_all`, below) and say what they found.
 
-**The probe, the disk preflight and the cleanup are `runner:*` tasks** (si#1194) under `support runner`. Every product
+**The probe, the disk preflight and the cleanup are `runner:*` commands** (si#1194) under `support runner`. Every product
 has all three (si#1437), and the probe goes into a job when one of its commands names an image
-([when, and how to ask for it](../ci-hosts/#can-the-kernel-run-a-container-at-all-si623)). The job finds them by task, not by name, so
+([when, and how to ask for it](../ci-hosts/#can-the-kernel-run-a-container-at-all-si623)). The job finds them by command, not by name, so
 one you place under a name of your own runs under that name:
 
 ```yaml
 support:
   groups:
     runner:
-      commands:
-        docker-probe: { task: "runner:docker-preflight" }
+      tasks:
+        docker-probe: { command: "runner:docker-preflight" }
 ```
 
-They are placed there and nowhere else: a `runner:` task under another group is refused at load.
+They are placed there and nowhere else: a `runner:` command under another group is refused at load.
 Until si#1194 these were `support:ci-docker-preflight`, `support:ci-disk-preflight` and
 `support:ci-disk-cleanup`. There is no alias: an old coordinate is refused as unknown.
 [Preparing a CI host](../ci-hosts/) has the other three.
@@ -3191,7 +3295,7 @@ leaves, in the order written, as you type them after the launcher:
 ci:
   prepare: [support install]
   build:
-    commands:
+    tasks:
       ...
 ```
 
@@ -3208,12 +3312,12 @@ file it gets their `ci: env:` literals too, as their own steps do; two leaves th
 The release checks these secrets with the others before the cut. A preparation runs in every derived job off a platform
 cell, so name there only what every one of them may read.
 
-**It gets no token of the run** (si#1301), whatever its task declares: neither `GITHUB_TOKEN` nor the token minted for
+**It gets no token of the run** (si#1301), whatever its command declares: neither `GITHUB_TOKEN` nor the token minted for
 `token: app`. The run's token would reach every one of those jobs, the publishing ones with their write scopes
 included. So a command that
 reads GitHub Packages (`build:conan-cache`, `build:nuget-restore`, or a `build:image` whose Dockerfile names a private ghcr.io image) does not
 belong in `ci: prepare:`: place it as a leaf, ahead of the leaf that needs what it fetches. Rejected: handing the token
-to a preparation whose task declares `token: github`. **Reopen** when a reachable product needs a preparation that
+to a preparation whose command declares `token: github`. **Reopen** when a reachable product needs a preparation that
 reads GitHub Packages and cannot be a leaf.
 
 **A job on a platform cell runs none of them** (si#1247, Marco 2026-12-17): a job on a runner kind that is
@@ -3225,7 +3329,7 @@ one a host needs, so the machine decides, as release.yml's host jobs always did 
 says why it has no preparation. A preparation such a job needs is its aggregate's first member, with
 `stop_on_failure: true` holding the rest behind it. Rejected: a per-aggregate `ci: { prepare: [] }` (every
 product with a host aggregate would have to remember it, or go red on the host at run time) and a
-catalogue mark per task for "needs docker" (a product `impl:` or an aggregate is opaque to it). **Reopen**
+catalogue mark per command for "needs docker" (a product `impl:` or an aggregate is opaque to it). **Reopen**
 when a reachable product needs a preparation on a platform machine that cannot be an aggregate member.
 Such a job's registry login asks only for the images its leaves name in `with: image:` (si#1257), as
 release.yml's jobs do (si#1135): an image `ci: prepare:` builds on your own machine is built nowhere there, so
@@ -3253,7 +3357,7 @@ and the consumer's condition also asks `steps.<that id>.outcome == 'success'`: a
 its consumer skipped, not red. An artifact fetched from its `registry:` has no producer in the job and
 adds nothing to the condition.
 
-**`after_all: true` on a task puts its leaf last** and runs it `if: always()`: `test:report` says it,
+**`after_all: true` on a command puts its leaf last** and runs it `if: always()`: `test:report` says it,
 so the report is written over every verdict, red ones included. Its upload follows it, `if: always()`,
 archiving the reports directory. Where the test levels run in several jobs or cells of the workflow, both move to a
 last job, `test-report` ([one report per run](../../with-what/test-levels/#in-ci-one-report-per-workflow-run)). An
@@ -3421,7 +3525,7 @@ derivation is refused, because generating nothing would look green. Where every 
 `cadence:`, the refusal names the cadence files they run in: the push path verifies nothing, so place a
 leaf without `cadence:`, or declare `workflows: ci:` with a push CI of your own.
 
-A product with a ReleaseCommand is the exception to the first sentence (si#1234): its derived release.yml
+A product with a ReleaseTask is the exception to the first sentence (si#1234): its derived release.yml
 asks the runs of `.github/workflows/ci.yml` whether the commit is green, so a release with no workflow at
 that file name (derived, declared, or your own file in the checkout) is refused rather than left to fail
 its first step on every dispatch.
@@ -3439,7 +3543,7 @@ that file's own key: a hand-written nightly is kept by `workflows: ci-nightly: {
 #### A derived release beside a ci.yml you keep
 
 (si#899) `workflows: ci: { exception: "<why>" }` switches off the derived ci.yml and nothing else: a
-ReleaseCommand still derives release.yml. Its gate is `release check`, which asks for a green run of the file
+ReleaseTask still derives release.yml. Its gate is `release check`, which asks for a green run of the file
 `.github/workflows/ci.yml` on the default branch whose head is the commit, started by a push or by a dispatch,
 by that file name, whoever writes the file. A dispatch counts because an auto-merge workflow merges with the
 run's token, which starts no push run, and then dispatches ci.yml on the default branch (the derived one does,
@@ -3457,7 +3561,7 @@ the version. The job has one token, with the scopes of every step in it (`conten
 `actions: read` for `release check`, and what the workflow adds); it reaches the `token: github` commands only
 (`release check`, `release tag` and your publishing command), never a build, a package or a `ci: prepare:`
 step. Its registry scope is the workflow's: write `workflows: release: { permissions: { contents: read,
-packages: write } }`, because only the catalogue's publishing tasks carry their scopes.
+packages: write } }`, because only the catalogue's publishing commands carry their scopes.
 
 #### Variant keys: how a leaf runs
 
@@ -3468,16 +3572,16 @@ read at load, and a value of the wrong shape is refused with the form it should 
 ```yaml
 ci:
   test:
-    commands:
-      compose:  { task: "test:gate", ci: { cadence: nightly } }
-      weekly:   { task: "test:gate", ci: { cadence: "17 3 * * 1" } }
-      cells:    { task: "test:gate", ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
-      newest:   { task: "test:gate", ci: { python: ["3.14"] } }
-      routed:   { task: "test:gate", ci: { routes: [venv, container] } }
-      lab:      { task: "test:gate", ci: { timeout_minutes: 95 } }
-      foreign:  { task: "test:gate", ci: { emulates: [linux/arm64] } }
-      system:   { task: "test:gate", ci: { params: { name: system } } }
-      slow:     { task: "test:gate", ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
+    tasks:
+      compose:  { command: "test:gate", ci: { cadence: nightly } }
+      weekly:   { command: "test:gate", ci: { cadence: "17 3 * * 1" } }
+      cells:    { command: "test:gate", ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
+      newest:   { command: "test:gate", ci: { python: ["3.14"] } }
+      routed:   { command: "test:gate", ci: { routes: [venv, container] } }
+      lab:      { command: "test:gate", ci: { timeout_minutes: 95 } }
+      foreign:  { command: "test:gate", ci: { emulates: [linux/arm64] } }
+      system:   { command: "test:gate", ci: { params: { name: system } } }
+      slow:     { command: "test:gate", ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
 ```
 
 `platforms:`, `python:` and `routes:` are the three matrix axes, one per leaf; each gives the leaf a job of
@@ -3545,14 +3649,14 @@ outside the cell would not.
   before its leaves, with the action and binfmt pin the derived release uses; every later leaf waits for
   that step's success. On a runner kind that cannot emulate (`self-hosted-container`, an LXC runner, #722),
   nothing is registered and the job's note names the gap; a leaf that runs a foreign binary there needs
-  the emulator registered once on the machine with the `runner:arm64` task (si#358).
+  the emulator registered once on the machine with the `runner:arm64` command (si#358).
 - **`params:`** hands the leaf parameters in every derived workflow it runs in, and nowhere else: a
   person typing the command and the release's step get none of them, where a `with:` would pin them for
   both. Each value takes a declared workflow step's `params:` form and is rendered exactly as one is
-  (si#368, si#471, si#488): a parameter the task takes positionally goes after `--`, any other as its
+  (si#368, si#471, si#488): a parameter the command takes positionally goes after `--`, any other as its
   `--name`, a scalar shell-quoted, `{ env: NAME }` as `"$NAME"`. A variable no `env:` of the job sets (a
   gate's or the leaf's own) and GitHub does not (`GITHUB_SHA`) is guarded instead, so the step stops on
-  the runner where it is unset (si#1024). A name the task does not take is refused, naming the task's parameters, as
+  the runner where it is unset (si#1024). A name the command does not take is refused, naming the command's parameters, as
   a `with:` key is. Simplon's own
   `build image` and `test image` carry `params: { platform: linux/amd64 }` (si#368): the kernel image
   declares arm64 too, and the release builds both, but a push should not pay for an emulated stage.
@@ -3582,9 +3686,9 @@ native cell instead). All would have rendered, so all are expression rules on
 ```yaml
 ci:
   build:
-    commands:
+    tasks:
       massif-pin:
-        task: "vcs:maven-pin"
+        command: "vcs:maven-pin"
         with: { pin: massif, registry: maven.pkg.github.com/marcozwyssig/massif }
         ci: { cadence: nightly }
 ```
@@ -3592,8 +3696,8 @@ ci:
 In a firn model the same command is:
 
 ```firn
-run massif-pin typeOf TaskCommand {
-  task = vcs_maven_pin
+run massif-pin typeOf Task {
+  command = vcs_maven_pin
   with pin typeOf Value {
     text = "massif"
   }
@@ -3639,7 +3743,7 @@ massif-consensus = { module = "info.zwyssig.massif:consensus", version.ref = "ma
   dispatched, which the derived one can.
 - **By hand** it runs with your own login, and `--dry-run` says what it would do.
 - **A job of its own.** In the derived workflow only that job gets `contents: write`, `pull-requests: write` and `actions: write`. Every
-  other job keeps what it had, and a product that does not place the task gets none of it.
+  other job keeps what it had, and a product that does not place the command gets none of it.
 - **It needs a `cadence:`** (`nightly`, `manual` or a cron), and is refused without one, behind a `gate:` and in `ci: prepare:`: those run
   the code of a pull request, and that must not open another one.
 - Once for each repository: **Settings, Actions, General, Allow GitHub Actions to create and approve pull requests**. Without it the
@@ -3648,7 +3752,7 @@ massif-consensus = { module = "info.zwyssig.massif:consensus", version.ref = "ma
 #### A job that can publish
 
 A generated job **can publish** when its `permissions:` carry a write scope, when it mints a GitHub App token, or when
-it runs a command whose task publishes. A job of your own with no `permissions:`, on it or on its workflow, counts too,
+it runs a task whose command publishes. A job of your own with no `permissions:`, on it or on its workflow, counts too,
 because it gets the repository's default, which may write; so does one whose scopes are an expression. `checks: write`
 alone does not count: `test:failures` needs it in the job that runs the tests, and check runs publish nothing. In such
 a job three things differ ([si#1311](https://github.com/marcozwyssig/simplon/issues/1311)). There is no manifest key for
@@ -3676,12 +3780,12 @@ any of them.
     fixture: { kind: directory, path: build/fixture }
   ci:
     build:
-      commands:
-        fixture: { task: "toolchain:run", produces: { out: fixture }, with: { ... } }
+      tasks:
+        fixture: { command: "toolchain:run", produces: { out: fixture }, with: { ... } }
   ```
 
   A command that writes nothing, such as a check or a tool that uploads by itself, has nothing true to declare. Run a
-  check in a job that cannot publish, and give an upload a task of your own.
+  check in a job that cannot publish, and give an upload a command of your own.
 
 **In every job, whether it can publish or not, an artifact another job handed over is taken in by its declared `path:`
 alone.** It is downloaded into a directory of its own, which has to hold the one expected archive, and that is unpacked
@@ -3696,8 +3800,8 @@ before its first step, naming the node version it does not know: update the runn
 **What this does not do.** It protects what later steps run, not what a build may read or write into its own output.
 
 - A build decides what its own output contains. The checks and the test record say what was tested, not that it is good.
-- These builds still run in the tree: `build:nuget-restore`, `build:model`, `build:model-binary`, `docs:site` and
-  `docs:render`, every build on the host (`build:compile`), and every container a task of your own starts.
+- These builds still run in the tree: `build:nuget-restore`, `build:model`, `build:model-binary`, `build:site` and
+  `build:documents`, every build on the host (`build:compile`), and every container a command of your own starts.
 - `build:nuget-pack` still hands its container the run's token, which a private feed needs. So does a `toolchain:run`
   with `env: pass:` for each secret named there. The copy does not keep a build from reading what it is given.
 - A job that holds a secret and none of the three marks above is not a job that can publish here. Nothing says what the
@@ -3723,11 +3827,11 @@ dispatch, never on a push or a pull request:
 ```yaml
 ci:
   test:
-    commands:
-      unit:       { task: "test:gate", with: { name: "unit" } }
-      system:     { task: "test:gate", with: { name: "system" } }
-      acceptance: { task: "test:gate", with: { name: "acceptance" } }
-      report:     { task: "test:report" }
+    tasks:
+      unit:       { command: "test:gate", with: { name: "unit" } }
+      system:     { command: "test:gate", with: { name: "system" } }
+      acceptance: { command: "test:gate", with: { name: "acceptance" } }
+      report:     { command: "test:report" }
       nightly:
         help: "The complete test: system and acceptance."
         depends_on: [system, acceptance, report]
@@ -3751,7 +3855,7 @@ ci:
 - **It publishes nothing** (Marco, 2026-12-13): the file has one job and no publish or promotion job, and its
   token is `contents: read` (with `packages: read` where a pinned image is pulled), never a write scope. Only
   the release publishes. A member that could still write is refused, naming the way out (it belongs to the
-  release under `ci release`): a task that `publishes:`, a task the catalogue gives a write scope, and
+  release under `ci release`): a command that `publishes:`, a command the catalogue gives a write scope, and
   `token: app` bound to one repository, which mints `contents: write`. An owner-wide App token is read-only and
   allowed. What the kernel cannot see is not enforced: a secret a member is handed through `env: pass:` writes
   whatever that secret can.
@@ -3798,7 +3902,7 @@ The gate itself holds `paths:`, `label:` and `synchronize:`.
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       lab:
         depends_on: [down, up, seed, system, acceptance-dataplane, report]
         help: "Bring the lab up and run the system and acceptance gates against it."
@@ -3930,7 +4034,7 @@ ci:
   Deploy waits for its success. The verifying members among themselves keep the `!cancelled()` of a plain
   run, so one red verifier hides none of the others. A Deploy placed after a verifying member in plain
   order is skipped when that member went red, as any plain step is. **A teardown** is a Deploy with
-  `after_all: true` (`teardown: { task: <the down task>, unattended: true, after_all: true }` in the
+  `after_all: true` (`teardown: { command: <the down task>, unattended: true, after_all: true }` in the
   env-first group, named in the gate's `depends_on:`): in the gated job it prepares nothing and runs with
   the other `after_all` members (the report), after every member, in plan order and with `if: always()`,
   so it runs after a red member too. **One command at both ends** (si#1113): `before_all: true` on a
@@ -3939,11 +4043,11 @@ ci:
   for its success, so a pre-clean that finds no deployment, or a half-gone one, does not skip the run. With
   `after_all: true` beside it the same command is also the teardown, and it runs last of the `after_all`
   members, so the report, the failure list and the collected logs read what it destroys first:
-  `down: { task: <the down task>, unattended: true, before_all: true, after_all: true }`, named once in the
+  `down: { command: <the down task>, unattended: true, before_all: true, after_all: true }`, named once in the
   gate's `depends_on:` - netctl's `./netctl.sh down || true` before the build and `if: always()` at the end.
-  Its red is tolerated **by design**, so `before_all` belongs on a pre-clean and never on a command whose
+  Its red is tolerated **by design**, so `before_all` belongs on a pre-clean and never on a task whose
   failure must fail the run: a real check marked `before_all` reports its red as a warning and lets the job
-  go green. `before_all` is the command's own and never inherited from its task; a `before_all` leaf that consumes
+  go green. `before_all` is the task's own and never inherited from its command; a `before_all` leaf that consumes
   what another leaf of the job produces is refused, as it would run before its producer. A check whose verdict is
   wanted but must not decide the run is `advisory: true` instead (si#1248, [a binary for the host's platform](#a-binary-compiled-from-your-source-for-the-hosts-platform)
   has the details): it runs where it stands, and its outcome is said whether it passed, failed or did not run. The gated job reads `stop_on_failure` as ci.yml's
@@ -3970,7 +4074,7 @@ run; an `after_all` member stays in the main run, as a cell carries no report.
 ```yaml
 ci:
   build:
-    commands:
+    tasks:
       build:
         depends_on: [fetch-bundle, compile, package]
         stop_on_failure: true
@@ -3989,7 +4093,7 @@ and nothing crosses the job's edge:
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       container-route:
         depends_on: [build toolchain, test all, build extension, extension-tests, orchestrator, vsix]
         ci: { routes: [container] }
@@ -4020,7 +4124,7 @@ aggregate with `ci: { cells: [...] }` is a job that runs once after them and tak
 ```yaml
 ci:
   release:
-    commands:
+    tasks:
       platforms:
         help: "Build, check and publish the bundle on each platform."
         depends_on: [assemble, package, test bundle, release bundle, release asset]
@@ -4046,20 +4150,20 @@ ci:
   release again with that platform alone, and once more with every platform those jobs need.
 - **What the job after the cells gets** is what its members consume and the cells produce. From one named cell it lies at
   the artifact's own `path:`. From several, each cell's lies at `build/cells/<cell>/<path>`, and a member of your own
-  puts it where the next one reads it; a kernel task that reads the artifact itself is refused there. When the dispatch leaves a named cell out, the job is skipped and the summary of
+  puts it where the next one reads it; a kernel command that reads the artifact itself is refused there. When the dispatch leaves a named cell out, the job is skipped and the summary of
   `plan` says so.
 - **A website that includes what this release publishes** (`pages: push`) is built again after the cells and every job
   that publishes such an artifact (si#1223). It is not when the dispatch leaves out a cell one of those jobs needs, and
   the summary of `plan` says so.
 - **Beside `platforms:`** `ci:` holds `timeout_minutes:` and `env:`; **beside `cells:`** also `runner:` and `emulates:`.
-  Each job's token gets what the kernel's own tasks in it need. The writes of `workflows: release: permissions:` reach
+  Each job's token gets what the kernel's own commands in it need. The writes of `workflows: release: permissions:` reach
   only a job with a command of your own that is handed `token: github` or a secret (`env: pass:`), or that says
   `publishes: true`, so keyless signing with `id-token: write` works without a `token:`.
 - **A command of your own that is handed a token or a secret says whether it publishes**: `publishes: true`, and a dry
   run skips it, or `publishes: false`, and a dry run runs it. `toolchain:run` runs your line, so it is one of them. One
   that is handed neither says nothing. A member carries no `platforms:`, `python:`, `routes:` or `runner:` of its own.
 - **Every member is `unattended: true`** and needs no version: `release:check`, `release:tag` and the
-  `release:github-*` tasks belong to a release aggregate, and a manifest has one or the other.
+  `release:github-*` commands belong to a release aggregate, and a manifest has one or the other.
 
 #### `--check`, and the file nobody owns
 
@@ -4088,9 +4192,9 @@ and says so. A name with nothing behind it fails exactly the way a file nobody n
 accounted for.
 
 Other sections work the same way: `suites:` is the test-level taxonomy a product's own test tree
-defines, `cd: environments:` the deployment matrix, `nexus:` and `claude:` the data their respective tasks
-read. A task that needs a section it does not find fails on its first line, which is why such tasks stay
-*tasks* in the catalogue rather than being placed as commands for everybody.
+defines, `cd: environments:` the deployment matrix, `nexus:` and `claude:` the data their respective commands
+read. A command that needs a section it does not find fails on its first line, which is why such commands stay
+*commands* in the catalogue rather than being placed as tasks for everybody.
 
 ### `handoffs:` - files between jobs through the Actions cache
 
@@ -4244,14 +4348,14 @@ reader, and a report that quietly moved looks exactly like a report that does no
 | --- | --- |
 | the run transcript, and a step's own log | `<output>/logs/` — see below: not every run writes one |
 | `build:image`'s pointer | `<output>/docker/image.txt` |
-| `docs:site`, when the `website:` section names no `output:` | `<output>/site/` |
+| `build:site`, when the `website:` section names no `output:` | `<output>/site/` |
 | the HOME a containerised run gets (si#319) | `<output>/home/` — honoured by a uid with no passwd entry; a container running as root takes that entry's home instead (si#325) |
 
 **`<output>/logs/` is written by a run made of STEPS, not by every command.** Measured, because "on every
 run" and "on a step run" are two different promises: the run transcript is written by the step pipeline -
 the TUI and the headless runner - and by `test walk`; a step's own log is written when that step CRASHES,
 or when an operator saves it from the TUI's palette. A gate invoked straight from the CLI (`test unit`)
-runs the task body and no pipeline, so it writes neither, and a product that has only ever run gates
+runs the command body and no pipeline, so it writes neither, and a product that has only ever run gates
 correctly finds no `logs/` directory at all. Reported by a consumer who upgraded, looked for it, and did
 not find it.
 
@@ -4343,7 +4447,7 @@ src/adoc/guide/                    two languages       src/adoc/arc42/          
 src/adoc/adr/0001-one-decision.adoc
 ```
 
-`docs:render` needs this in `docToolchainConfig.groovy`:
+`build:documents` needs this in `docToolchainConfig.groovy`:
 
 ```groovy
 inputPath = 'src/adoc'
@@ -4454,7 +4558,7 @@ correctly spelled `layout:` is refused.
 
 On the container route the launcher forwards a fixed set of variables into the kernel's container and
 nothing else: `DELIVERY_*`, `CI`, `NO_COLOR`, `TERM`, `TZ`, `GITHUB_TOKEN`, `GH_TOKEN`, the runner's own
-names a kernel task reads (`GITHUB_ACTIONS`, `GITHUB_ACTOR`, `GITHUB_API_URL`, `GITHUB_REF`,
+names a kernel command reads (`GITHUB_ACTIONS`, `GITHUB_ACTOR`, `GITHUB_API_URL`, `GITHUB_REF`,
 `GITHUB_REPOSITORY`, `GITHUB_RUN_ID`, `GITHUB_SERVER_URL`, si#1156) and your product's own `<PRODUCT>_*`.
 The list is `launcherenv.FORWARDED_ROLES`. That is deliberate - forwarding the whole environment is how a secret reaches a place
 nobody looked - and it leaves out a tool that reads its secret under its own fixed name. Name those on
@@ -4463,25 +4567,25 @@ the command that needs them (si#492):
 ```yaml
 ci:
   release:
-    commands:
+    tasks:
       publish-extension:
-        task: "toolchain:run"
+        command: "toolchain:run"
         env: { pass: [VSCE_PAT] }
         with: { image: ..., argv: [...] }
 ```
 
-In the release job such a command also has to declare an output, or be a task of your own
+In the release job such a command also has to declare an output, or be a command of your own
 ([a job that can publish](#a-job-that-can-publish)).
 
 **A name a workflow's `env:` sets is not on that list** (si#1156). `workflows: <wf>: env:`, a job's or a
 step's `env:` set the variable on the runner, and on the venv route the kernel inherits it; on the
 container route it stops at the launcher unless it is in your `<PRODUCT>_*` namespace or a command's
-`env: pass:` names it. So spell what your own task body reads with your prefix (`NETCTL_DOCKER_REGISTRY`,
+`env: pass:` names it. So spell what your own command body reads with your prefix (`NETCTL_DOCKER_REGISTRY`,
 not `DOCKER_REGISTRY`), and use `env: pass:` for a name a third-party tool reads under its own spelling.
 A `params:` value `{ env: NAME }` is not affected: it is expanded on the runner, before the launcher. Of
 GitHub's own names only those listed above cross; the rest (`GITHUB_SHA`, `GITHUB_EVENT_PATH`, the
 runner's `ACTIONS_*` tokens, ...) stay on the host. `GITHUB_STEP_SUMMARY` and `GITHUB_PATH` stay too: they
-name files outside the mounted tree, so on the container route a task writes no step summary.
+name files outside the mounted tree, so on the container route a command writes no step summary.
 
 **Each name reaches that command's toolchain and no other command's.** The command's `toolchain:run` line
 gets `-e VSCE_PAT`, on either route; a command that does not declare the name never sees it, so a token
@@ -5547,7 +5651,7 @@ The mounted file takes the place of one the image has there. A `RUN` line with `
 through the server. An image whose Gradle cache is to be used offline later does not mount it at all: the cache would know the server's address and
 nobody else would. What a tool writes into the image is yours: NuGet notes beside each package in its cache where it came from.
 
-**`support nexus status`** (the task `support:nexus`) says how the server is doing: licence, components and requests
+**`support nexus status`** (the command `support:nexus`) says how the server is doing: licence, components and requests
 against the limits of the edition (40,000 and 100,000 a day; above either it stores nothing new), the disk, and a file of each
 repository, and the day the certificate ends. It is red when one of them is not well, and also when one could not be read. In a product it says what this machine gets from the address it was given.
 
@@ -5612,9 +5716,9 @@ question is what to add.
 **The section is also the binding** (si#435). `deploy:up` has an input port, `source`, and the loader binds
 it from `deploy: source:`, so the plan rules see a deploy as they see every other consumer: an aggregate
 that runs `deploy up` before the build of its image is refused at load. A `consumes:` on a `deploy:up`
-command is refused, because it would state the same fact a second time:
+task is refused, because it would state the same fact a second time:
 
-> command 'deploy up' binds `consumes: source`, and task 'deploy:up' takes that port from `deploy: source:`,
+> task 'deploy up' binds `consumes: source`, and command 'deploy:up' takes that port from `deploy: source:`,
 > which already names what is deployed - name it there, once
 
 A deploy asks for no test result. That question belongs to the test levels, which have not been built yet
@@ -5725,18 +5829,18 @@ import simplon.vocabulary.*
 
 myctl typeOf Product {
   ci build typeOf Group {
-    run wheel typeOf TaskCommand {
-      task = pack
+    run wheel typeOf Task {
+      command = pack
       output directory typeOf Binding {
         artifact = dist
       }
     }
-    plan all typeOf AggregateCommand {
+    plan all typeOf AggregateTask {
       help = "Build everything"
       depends_on = wheel
     }
   }
-  tasks pack typeOf ProductTask {
+  commands pack typeOf ProductCommand {
     body = "myctl.build:pack"
     help = "Pack the files"
     output directory typeOf Port {
@@ -5758,12 +5862,12 @@ myctl typeOf Product {
 ```
 
 **Short names** (si#1363). An `import` takes over what one of the kernel's packages holds: `manifest`, `pipeline`,
-`vocabulary` and `catalogue`, whose names are the catalogue's tasks (`docs:site` is `docs_site`). What the product
+`vocabulary` and `catalogue`, whose names are the catalogue's commands (`build:site` is `build_site`). What the product
 declares itself needs no import. The migration writes the imports the model needs and every name as short as it can be.
 `firn fmt` keeps it so. It also writes the class where it may be left out: `run wheel {` becomes `run wheel typeOf
-TaskCommand {`. Three things to know:
+Task {`. Three things to know:
 
-- The nearest thing of a name wins. Inside a command `wheel` the task `wheel` is `myctl.wheel`.
+- The nearest thing of a name wins. Inside a task `wheel` the command `wheel` is `myctl.wheel`.
 - `Deploy` stands in two of the packages and is written in full, `simplon.manifest.Deploy`.
 - firn warns about an import nothing needs (W011) and about a name something else in reach has too (W012); `firn fmt`
   settles the second.
@@ -5776,11 +5880,11 @@ writes full names, and so its check is red on a short model.
 | in the YAML | in the model |
 |---|---|
 | a group under `ci:` or `cd:`, and `support:` | `ci build { ... }`, `cd deploy { ... }`, `support support { ... }`; a group below it is a `group` |
-| a command with a `task:` | `run`; one that only plans others is a `plan`, and one that also `produces:` is a `bundle` |
+| a command with a `command:` | `run`; one that only plans others is a `plan`, and one that also `produces:` is a `bundle` |
 | `produces:` and `consumes:` | `output` and `input`, named after the port |
 | an artifact's `kind:` | its class: `kind: test-result` is `artifacts checked typeOf TestResult { ... }` |
 | an artifact's other keys | `path = "build/dist"`; a list is `platforms = "linux/amd64", "linux/arm64"`, and a mapping one block per key, `build_args VERSION { text = "3" }` |
-| `accepts:` on a task's port | the kind's class, `accepts = Directory` |
+| `accepts:` on a command's port | the kind's class, `accepts = Directory` |
 | `depends_on:` | references to the commands; the bare word is written while it names one command, else the path |
 | a section the kernel reads | the section's own name, `suites { ... }` |
 | a section only the product reads | `data <name> { ... }` |
@@ -5793,7 +5897,7 @@ place.
 
 **What firn refuses itself** (si#647), with the file and the line: a key an artifact's kind does not have, a value of
 another shape than the key takes (a text where a list or a mapping stands; a number is taken as text), a kind that does
-not exist, an artifact without one, and a port of a catalogue or product task bound to an artifact of a kind it does not
+not exist, an artifact without one, and a port of a catalogue or product command bound to an artifact of a kind it does not
 accept. An `entry` on an artifact is not held to the kind's keys: the kernel refuses it when it loads the manifest.
 
 **Comments are carried**, each above the entry it stood at; one behind a value moves above it. The migration lists the
@@ -5808,7 +5912,7 @@ for a new product writes YAML.
 ## The flat form, and how to leave it
 
 You may meet an older spelling, in a manifest that predates the tree: a body written straight onto a
-command, and catalogue tasks placed through an `import:` section plus a coordinate-keyed `tasks:` entry.
+task, and catalogue commands placed through an `import:` section plus a coordinate-keyed `tasks:` entry.
 
 ```yaml
 groups:
@@ -5825,8 +5929,8 @@ tasks:
 
 **That form was abolished in 0.4.0.** A manifest written that way no longer loads, and the loader says
 so by name rather than letting it die further down as a missing key on some node. Since si#344 it says so
-second: the `groups:` key is refused first, with `simplon manifest migrate` as the way out, and the
-migration moves each group under `ci:`, `cd:` or `support:` without reading what it holds - so the flat
+last: the missing `words: 2` and the `groups:` key are refused first, with `simplon manifest migrate` as the way out, and the
+migration swaps the words and moves each group under `ci:`, `cd:` or `support:` without reading what it holds - so the flat
 groups are still flat afterwards, and this is the refusal that names them there:
 
 ```
@@ -5838,11 +5942,11 @@ What says so here: group(s) 'build' name commands directly, with `impl:` on them
 available.
 
 What it becomes:
-  - a command is an INSTANCE of a task: declare the body once under `tasks:` and let the command point
-    at it with `task:`, under `ci: build: commands:` (or the phase it belongs to), `cd: deploy:
-    commands:` or `support: commands:`
-  - a catalogue task keeps its body in the kernel - the command names the coordinate
-    (`task: "<namespace>:<name>"`) and copies nothing
+  - a task is an INSTANCE of a command: declare the body once under `commands:` and let the task point
+    at it with `command:`, under `ci: build: tasks:` (or the phase it belongs to), `cd: deploy:
+    tasks:` or `support: tasks:`
+  - a catalogue command keeps its body in the kernel - the task names the coordinate
+    (`command: "<namespace>:<name>"`) and copies nothing
   - the catalogue's own commands arrive by merging its tree, so `import:` has nothing left to do -
     delete the section
 
@@ -5858,14 +5962,14 @@ way your comments survive the move.
 The manifest above becomes:
 
 ```yaml
-tasks:
+commands:
   wheel: { impl: "orchestrator.cli:build_wheel", help: "Build the wheel." }
 
 ci:
   build:
-    commands:
-      wheel: { task: "wheel" }
-      reference: { task: "docs:reference" }
+    tasks:
+      wheel: { command: "wheel" }
+      reference: { command: "build:cli-reference" }
 ```
 
 *(Until 0.11.0 the refusal also printed that block for you, rendered from your own manifest. The
@@ -5876,25 +5980,25 @@ was written. This page is the source that is maintained.)*
 
 Seven things to know while you convert:
 
-- **An aggregate crosses unchanged.** A command with `depends_on:` and no `impl:` was never a body, so
+- **An aggregate crosses unchanged.** A task with `depends_on:` and no `impl:` was never a body, so
   there is nothing to move out of it.
-- **A shared body becomes one task.** Two commands that spelled out the same `impl:` are one template
+- **A shared body becomes one command.** Two tasks that spelled out the same `impl:` are one template
   with two placements - which is the point of the form. Do not carry the duplication across.
-- **A name collision needs two task names.** `build build` and `deploy build` are two different bodies
-  under one command name. That is legal in the tree and impossible in one flat `tasks:` block, so one of
-  the two bodies has to be declared under a different task name; the commands keep the names they had.
+- **A name collision needs two command names.** `build build` and `deploy build` are two different bodies
+  under one command name. That is legal in the tree and impossible in one flat `commands:` block, so one of
+  the two bodies has to be declared under a different command name; the tasks keep the names they had.
 - **A name the catalogue places needs `override: true`.** `support install` is your body under a name
   the platform already uses, so the merge demands you say you mean it. Where your placement names the
   platform's *own* body, it is a refinement and needs no key.
-- **A `tasks:` entry with `group:` keeps its body and loses the key.** Its body is already where the
-  tree form wants it; what makes it flat is that it places its own command. Delete `group:`, and add the
-  command under its group's `commands:` - in `ci:`, `cd:` or `support:` - pointing at the task with
-  `task:`. Leaving the key behind is
+- **A `commands:` entry with `group:` keeps its body and loses the key.** Its body is already where the
+  tree form wants it; what makes it flat is that it places its own task. Delete `group:`, and add the
+  task under its group's `tasks:` - in `ci:`, `cd:` or `support:` - pointing at the command with
+  `command:`. Leaving the key behind is
   the one case where a manifest fixed by eye is refused a second time.
-- **A coordinate-shaped name with its own `impl:` is *your* body, not the platform's.** `docs:site:` with
-  no `impl:` names the kernel's task and copies nothing; `docs:site:` carrying an `impl:` was never a
+- **A coordinate-shaped name with its own `impl:` is *your* body, not the platform's.** `build:site:` with
+  no `impl:` names the kernel's command and copies nothing; `build:site:` carrying an `impl:` was never a
   placement of the platform's body at all - it is yours under a name that looks like theirs. Keep the
-  `impl:`, rename the task to a bare name, and point the command at that.
+  `impl:`, rename the command to a bare name, and point the task at that.
 - **Your comments are yours to carry.** Nothing rewrites the file for you any more, which is the one
   respect in which this is easier than it was: a generated block was correct YAML carrying none of the
   reasoning the file it replaced carried, and a consumer whose manifest held forty lines of it kept them

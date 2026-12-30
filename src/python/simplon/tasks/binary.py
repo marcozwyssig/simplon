@@ -23,11 +23,11 @@ from simplon.manifest import artifactsection, context
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
 
-#: The manifest section this task reads, and its coordinate.
+#: The manifest section this command reads, and its coordinate.
 SECTION = "artifacts"
 COORDINATE = "build:compile"
 
-#: The kind this task writes; its keys and what `build:compile` needs are the generated schema's.
+#: The kind this command writes; its keys and what `build:compile` needs are the generated schema's.
 ENTRY = artifactschema.BinaryEntry
 
 #: The operating systems a binary's `platform:` names, as `<os>/<arch>` (the form `kind: file` entries
@@ -140,4 +140,4 @@ def file_platform(path: Path) -> str:
             arch = _PE_MACHINES.get(machine)
             return f"windows/{arch}" if arch else f"a PE file for machine {machine:#x}"
         return "an MZ file with no PE header within its first 4096 bytes"
-    return "no executable this task reads (neither ELF, 64-bit Mach-O nor PE)"
+    return "no executable this command reads (neither ELF, 64-bit Mach-O nor PE)"

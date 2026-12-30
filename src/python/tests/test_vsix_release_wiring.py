@@ -40,6 +40,7 @@ _LOOP = ("workflow 'release': jobs need each other: release -> artifacts -> rele
 
 _HEAD = f"""
 product: app
+words: 2
 artifacts:
   ext:
     kind: vsix
@@ -53,19 +54,19 @@ artifacts:
   app-release: {{ kind: release }}
 ci:
   build:
-    commands:
-      extension: {{ task: "build:vsix-pack", produces: {{ vsix: ext }} }}
+    tasks:
+      extension: {{ command: "build:vsix-pack", produces: {{ vsix: ext }} }}
   test:
-    commands:
-      vsix: {{ task: "test:vsix", consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
+    tasks:
+      vsix: {{ command: "test:vsix", consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
   release:
-    commands:
-      check: {{ task: "release:check" }}
-      notes: {{ task: "release:notes", produces: {{ release-notes: app-notes }} }}
-      open-vsx: {{ task: "release:open-vsx", consumes: {{ vsix: ext, evidence: [ext-check] }},
+    tasks:
+      check: {{ command: "release:check" }}
+      notes: {{ command: "release:notes", produces: {{ release-notes: app-notes }} }}
+      open-vsx: {{ command: "release:open-vsx", consumes: {{ vsix: ext, evidence: [ext-check] }},
                    env: {{ pass: [OVSX_PAT] }} }}
-      tag: {{ task: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
-      gh-publish: {{ task: "release:github-publish", produces: {{ github-release: app-gh }} }}
+      tag: {{ command: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
+      gh-publish: {{ command: "release:github-publish", produces: {{ github-release: app-gh }} }}
 """
 
 

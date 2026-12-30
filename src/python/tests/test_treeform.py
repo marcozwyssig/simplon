@@ -18,14 +18,14 @@ from simplon.tasks import migrate
 def test_a_flat_group_lowers_to_a_taxonomy_entry_and_a_member_map():
     # arrange
     tree = {"build": {"help": "Produce the artefacts.",
-                      "commands": {"web-image": {"task": "img", "help": "the image."}}}}
+                      "tasks": {"web-image": {"command": "img", "help": "the image."}}}}
 
     # act
     taxonomy, flat = treeform.lower(tree)
 
     # assert
     assert taxonomy == {"build": {"help": "Produce the artefacts."}}
-    assert flat == {"build": {"web-image": {"task": "img", "help": "the image."}}}
+    assert flat == {"build": {"web-image": {"command": "img", "help": "the image."}}}
 
 
 def test_a_nested_group_lowers_to_a_bare_taxonomy_child_and_a_dotted_member_key():
@@ -33,7 +33,7 @@ def test_a_nested_group_lowers_to_a_bare_taxonomy_child_and_a_dotted_member_key(
     # path, and getting either backwards silently detaches the group from the env gate
     tree = {"support": {"help": "Host tooling.",
                         "groups": {"git": {"help": "VCS helpers.",
-                                           "commands": {"push": {"task": "vcs:push"}}}}}}
+                                           "tasks": {"push": {"command": "vcs:push"}}}}}}
 
     # act
     taxonomy, flat = treeform.lower(tree)
@@ -41,7 +41,7 @@ def test_a_nested_group_lowers_to_a_bare_taxonomy_child_and_a_dotted_member_key(
     # assert
     assert taxonomy == {"support": {"help": "Host tooling.",
                                     "groups": {"git": {"help": "VCS helpers."}}}}
-    assert flat == {"support": {}, "support.git": {"push": {"task": "vcs:push"}}}
+    assert flat == {"support": {}, "support.git": {"push": {"command": "vcs:push"}}}
 
 
 def test_a_non_mapping_group_node_in_lower_is_rejected():
@@ -55,7 +55,7 @@ def test_a_non_mapping_group_node_in_lower_is_rejected():
 
 def test_env_first_survives_the_lowering():
     # arrange
-    tree = {"deploy": {"help": "Deploy.", "env_first": True, "commands": {}}}
+    tree = {"deploy": {"help": "Deploy.", "env_first": True, "tasks": {}}}
 
     # act
     taxonomy, _ = treeform.lower(tree)
@@ -65,40 +65,40 @@ def test_env_first_survives_the_lowering():
 
 
 KERNEL = {
-    "build": {"help": "Produce the artefacts.", "commands": {}},
+    "build": {"help": "Produce the artefacts.", "tasks": {}},
     "support": {"help": "Host tooling.",
                 "groups": {"git": {"help": "VCS helpers.",
-                                   "commands": {"push": {"task": "vcs:push", "help": "push it."}}}}},
+                                   "tasks": {"push": {"command": "vcs:push", "help": "push it."}}}}},
 }
 
 
 def test_a_product_adds_a_command_to_a_platform_group():
     # arrange
-    product = {"build": {"commands": {"web-image": {"task": "img"}}}}
+    product = {"build": {"tasks": {"web-image": {"command": "img"}}}}
 
     # act
     merged = treeform.merge(KERNEL, product)
 
     # assert
-    assert merged["build"]["commands"] == {"web-image": {"task": "img"}}
-    assert merged["support"]["groups"]["git"]["commands"]["push"]["help"] == "push it."
+    assert merged["build"]["tasks"] == {"web-image": {"command": "img"}}
+    assert merged["support"]["groups"]["git"]["tasks"]["push"]["help"] == "push it."
 
 
 def test_a_product_refines_an_inherited_command_key_by_key():
     # arrange: netctl pinning `tasks generate`'s target is exactly this shape
-    product = {"support": {"groups": {"git": {"commands": {"push": {"with": {"remote": "origin"}}}}}}}
+    product = {"support": {"groups": {"git": {"tasks": {"push": {"with": {"remote": "origin"}}}}}}}
 
     # act
     merged = treeform.merge(KERNEL, product)
-    push = merged["support"]["groups"]["git"]["commands"]["push"]
+    push = merged["support"]["groups"]["git"]["tasks"]["push"]
 
     # assert: the refinement lands and the inherited keys survive it
-    assert push == {"task": "vcs:push", "help": "push it.", "with": {"remote": "origin"}}
+    assert push == {"command": "vcs:push", "help": "push it.", "with": {"remote": "origin"}}
 
 
 def test_a_group_the_platform_does_not_declare_is_rejected():
     # arrange: the whole point of the lock - a product may add tasks freely but never a group
-    product = {"wildwest": {"commands": {"yeehaw": {"task": "x"}}}}
+    product = {"wildwest": {"tasks": {"yeehaw": {"command": "x"}}}}
 
     # act / assert
     with pytest.raises(ValueError, match="the platform's tree does not declare"):
@@ -107,7 +107,7 @@ def test_a_group_the_platform_does_not_declare_is_rejected():
 
 def test_a_nested_group_the_platform_does_not_declare_is_rejected():
     # arrange: the same rule one level down, where a typo in a path used to disable an env gate
-    product = {"support": {"groups": {"gti": {"commands": {"push": {"task": "vcs:push"}}}}}}
+    product = {"support": {"groups": {"gti": {"tasks": {"push": {"command": "vcs:push"}}}}}}
 
     # act / assert
     with pytest.raises(ValueError, match="the platform's tree does not declare"):
@@ -116,10 +116,10 @@ def test_a_nested_group_the_platform_does_not_declare_is_rejected():
 
 def test_refining_a_task_backed_command_into_an_aggregate_is_rejected():
     # arrange: changing a command's KIND is not a refinement, it is a different command wearing the name
-    product = {"support": {"groups": {"git": {"commands": {"push": {"depends_on": ["commit"]}}}}}}
+    product = {"support": {"groups": {"git": {"tasks": {"push": {"depends_on": ["commit"]}}}}}}
 
     # act / assert
-    with pytest.raises(ValueError, match="declared as one kind of command and refined as another"):
+    with pytest.raises(ValueError, match="declared as one kind of task and refined as another"):
         treeform.merge(KERNEL, product)
 
 
@@ -178,7 +178,7 @@ def test_a_kernel_only_group_the_product_never_touches_stays_in_the_merged_tree(
     # `merge` itself keeps it (see its docstring): whether it RENDERS is `load()`'s call, made with
     # `declared_paths` plus the OLD-form half of the manifest that `merge` never sees at all.
     kernel = {**KERNEL, "release": {"help": "Publish them."}}
-    product = {"build": {"commands": {"web-image": {"task": "img"}}}}
+    product = {"build": {"tasks": {"web-image": {"command": "img"}}}}
 
     # act
     merged = treeform.merge(kernel, product)
@@ -192,8 +192,8 @@ def test_declared_paths_names_every_path_a_tree_declares_regardless_of_content()
     # arrange: the product's OWN (un-merged) tree - the set `load()` uses to tell "the product named
     # this and it is empty" (a load error, raised by `merge`) apart from "the product never named this"
     # (a silent drop, decided in `load()`)
-    tree = {"build": {"commands": {"web-image": {"task": "img"}}},
-           "support": {"groups": {"git": {"commands": {"push": {"task": "vcs:push"}}}}}}
+    tree = {"build": {"tasks": {"web-image": {"command": "img"}}},
+           "support": {"groups": {"git": {"tasks": {"push": {"command": "vcs:push"}}}}}}
 
     # act
     paths = treeform.declared_paths(tree)
@@ -231,9 +231,9 @@ def test_a_product_declared_nested_group_left_with_no_commands_is_rejected():
 
 
 def test_a_non_mapping_command_spec_in_merge_is_rejected():
-    # arrange: a `task:` string written where the whole command mapping belongs - the realistic typo is
-    # `commands: { push: "vcs:push" }` instead of `commands: { push: { task: "vcs:push" } }`
-    product = {"build": {"commands": {"web-image": "vcs:push"}}}
+    # arrange: a `command:` string written where the whole command mapping belongs - the realistic typo is
+    # `tasks: { push: "vcs:push" }` instead of `tasks: { push: { command: "vcs:push" } }`
+    product = {"build": {"tasks": {"web-image": "vcs:push"}}}
 
     # act / assert
     with pytest.raises(ValueError, match="is not a mapping"):
@@ -247,7 +247,7 @@ PRODUCT_TASKS = {"lab-image": {"impl": "orchestrator.tooling:lab_image", "help":
 
 def test_a_coordinate_resolves_against_the_catalogue():
     # arrange
-    flat = {"support.git": {"push": {"task": "vcs:push"}}}
+    flat = {"support.git": {"push": {"command": "vcs:push"}}}
 
     # act
     resolved = treeform.resolve(flat, PRODUCT_TASKS, CATALOGUE_TASKS)
@@ -255,13 +255,13 @@ def test_a_coordinate_resolves_against_the_catalogue():
     # assert: impl and the template's help and params come along, and `task` is kept: the model and the
     # port rules read it (si#344 C.2)
     assert resolved["support.git"]["push"] == {
-        "impl": "simplon.tasks.vcs:push", "help": "push it.", "task": "vcs:push",
+        "impl": "simplon.tasks.vcs:push", "help": "push it.", "command": "vcs:push",
         "params": {"remote": {"help": "the remote"}}}
 
 
 def test_a_bare_name_resolves_against_the_product_and_the_command_keeps_its_own_help():
     # arrange: the instance's own wording wins over the template's (spec 3.7)
-    flat = {"build": {"frr-image": {"task": "lab-image", "with": {"key": "frr"},
+    flat = {"build": {"frr-image": {"command": "lab-image", "with": {"key": "frr"},
                                     "help": "Build the FRR lab node image."}}}
 
     # act
@@ -270,13 +270,13 @@ def test_a_bare_name_resolves_against_the_product_and_the_command_keeps_its_own_
     # assert
     assert resolved["build"]["frr-image"] == {
         "impl": "orchestrator.tooling:lab_image", "help": "Build the FRR lab node image.",
-        "with": {"key": "frr"}, "task": "lab-image"}
+        "with": {"key": "frr"}, "command": "lab-image"}
 
 
 def test_two_commands_may_instantiate_one_task():
     # arrange: the case netctl#1406 recorded as unmigratable - one coordinate, two commands
-    flat = {"test": {"system": {"task": "gate", "with": {"name": "system"}},
-                     "acceptance": {"task": "gate", "with": {"name": "acceptance"}}}}
+    flat = {"test": {"system": {"command": "gate", "with": {"name": "system"}},
+                     "acceptance": {"command": "gate", "with": {"name": "acceptance"}}}}
     tasks = {"gate": {"impl": "simplon.tasks.testrun:gate", "help": "run a suite."}}
 
     # act
@@ -290,22 +290,22 @@ def test_two_commands_may_instantiate_one_task():
 
 def test_a_command_naming_a_task_that_does_not_exist_is_rejected():
     # arrange
-    flat = {"build": {"frr-image": {"task": "lab-imag"}}}
+    flat = {"build": {"frr-image": {"command": "lab-imag"}}}
 
     # act / assert
-    with pytest.raises(ValueError, match="names no task"):
+    with pytest.raises(ValueError, match="names no command"):
         treeform.resolve(flat, PRODUCT_TASKS, CATALOGUE_TASKS)
 
 
 def test_a_command_with_both_a_task_and_depends_on_keeps_both():
     # arrange: si#1126 - a leaf that plans its dependencies before its own task
-    flat = {"build": {"web-image": {"task": "lab-image", "depends_on": ["aot"]}}}
+    flat = {"build": {"web-image": {"command": "lab-image", "depends_on": ["aot"]}}}
 
     # act
     spec = treeform.resolve(flat, PRODUCT_TASKS, CATALOGUE_TASKS)["build"]["web-image"]
 
     # assert
-    assert (spec["task"], spec["depends_on"]) == ("lab-image", ["aot"])
+    assert (spec["command"], spec["depends_on"]) == ("lab-image", ["aot"])
 
 
 def test_a_command_with_neither_a_task_nor_depends_on_is_rejected():
@@ -313,7 +313,7 @@ def test_a_command_with_neither_a_task_nor_depends_on_is_rejected():
     flat = {"build": {"web-image": {"help": "a command that runs nothing."}}}
 
     # act / assert
-    with pytest.raises(ValueError, match="neither `task:` nor `depends_on:`"):
+    with pytest.raises(ValueError, match="neither `command:` nor `depends_on:`"):
         treeform.resolve(flat, PRODUCT_TASKS, CATALOGUE_TASKS)
 
 
@@ -328,8 +328,8 @@ def test_an_entry_for_a_command_the_kernel_no_longer_places_says_both_ways_out()
 
     # assert: delete the line, or place the task that still exists under that name
     said = str(refused.value)
-    assert "the kernel places no command of that name" in said
-    assert "delete the entry" in said and '`task: "vcs:submodules"`' in said
+    assert "the kernel places no task of that name" in said
+    assert "delete the entry" in said and '`command: "vcs:submodules"`' in said
 
 
 def test_an_impl_inside_a_group_is_rejected():
@@ -345,7 +345,7 @@ def test_an_impl_inside_a_group_is_rejected():
 def test_a_params_entry_for_a_pinned_parameter_is_rejected():
     # arrange: `with:` takes the parameter off the command line, so describing its presentation is a
     # declaration that renders nowhere - the failure this model exists to stop
-    flat = {"test": {"system": {"task": "gate", "with": {"name": "system"},
+    flat = {"test": {"system": {"command": "gate", "with": {"name": "system"},
                                 "params": {"name": {"help": "the suite"}}}}}
     tasks = {"gate": {"impl": "simplon.tasks.testrun:gate", "help": "run a suite."}}
 
@@ -358,7 +358,7 @@ def test_a_command_pinning_a_parameter_the_template_declares_loads():
     # arrange: the design's own canonical `lab-image` shape (spec 3.7) - the TASK declares `key` and
     # `dockerfile`, and every command instantiating it pins both with `with:`. The earlier conflict check
     # intersected against the merged template+command map and rejected exactly this
-    flat = {"build": {"frr-image": {"task": "lab-image", "with": {"key": "frr", "dockerfile": "Frr"}}}}
+    flat = {"build": {"frr-image": {"command": "lab-image", "with": {"key": "frr", "dockerfile": "Frr"}}}}
     tasks = {"lab-image": {"impl": "orchestrator.tooling:lab_image", "help": "build an image.",
                            "params": {"key": {"help": "the image key"},
                                       "dockerfile": {"help": "the Dockerfile"}}}}
@@ -370,14 +370,14 @@ def test_a_command_pinning_a_parameter_the_template_declares_loads():
     # command line never shows
     assert resolved["build"]["frr-image"] == {
         "impl": "orchestrator.tooling:lab_image", "help": "build an image.",
-        "with": {"key": "frr", "dockerfile": "Frr"}, "task": "lab-image"}
+        "with": {"key": "frr", "dockerfile": "Frr"}, "command": "lab-image"}
 
 
 def test_one_command_pins_a_template_parameter_and_another_leaves_it_documented():
     # arrange: the mixed case the earlier check made unrepresentable - one instance pins `key`, another
     # leaves it on the command line and keeps the template's documentation for it
-    flat = {"build": {"frr-image": {"task": "lab-image", "with": {"key": "frr"}},
-                      "generic-image": {"task": "lab-image"}}}
+    flat = {"build": {"frr-image": {"command": "lab-image", "with": {"key": "frr"}},
+                      "generic-image": {"command": "lab-image"}}}
     tasks = {"lab-image": {"impl": "orchestrator.tooling:lab_image", "help": "build an image.",
                            "params": {"key": {"help": "the image key"}}}}
 
@@ -392,7 +392,7 @@ def test_one_command_pins_a_template_parameter_and_another_leaves_it_documented(
 def test_a_command_params_entry_for_a_parameter_it_also_pins_itself_is_still_rejected():
     # arrange: the check narrows to the command's OWN `params:`, so a command declaring both for the SAME
     # key must still fail - only the template/command split changed, not this rule
-    flat = {"build": {"frr-image": {"task": "lab-image", "with": {"key": "frr"},
+    flat = {"build": {"frr-image": {"command": "lab-image", "with": {"key": "frr"},
                                     "params": {"key": {"help": "own wording"}}}}}
     tasks = {"lab-image": {"impl": "orchestrator.tooling:lab_image", "help": "build an image."}}
 
@@ -404,7 +404,7 @@ def test_a_command_params_entry_for_a_parameter_it_also_pins_itself_is_still_rej
 def test_a_non_mapping_with_block_is_rejected():
     # arrange: `with:` given as a list instead of a mapping - would otherwise compute a nonsense pin set
     # from the list's elements rather than failing where the mistake is
-    flat = {"build": {"frr-image": {"task": "lab-image", "with": ["key", "frr"]}}}
+    flat = {"build": {"frr-image": {"command": "lab-image", "with": ["key", "frr"]}}}
     tasks = {"lab-image": {"impl": "orchestrator.tooling:lab_image", "help": "build an image."}}
 
     # act / assert
@@ -416,7 +416,7 @@ def test_a_block_with_both_forms_names_only_the_flat_group():
     # arrange: the shape a half-migrated product had for exactly as long as the migration took. Naming
     # only the flat half is the whole point - the message has to say WHICH group to rewrite, not that
     # the file is wrong somewhere.
-    groups = {"build": {"commands": {"web-image": {"task": "img"}}},
+    groups = {"build": {"tasks": {"web-image": {"command": "img"}}},
               "test":  {"unit-java": {"impl": "orchestrator.cli:unit_java", "help": "h."}}}
 
     # act
@@ -437,7 +437,8 @@ def test_a_wholly_flat_block_is_flat_throughout():
 def test_a_mixed_manifest_loads_both_halves(tmp_path):
     # arrange: the migration's central claim - a converted group and an unconverted one coexist
     catalogue = catalogue_mod.loads(textwrap.dedent("""
-        tasks:
+        words: 2
+        commands:
           vcs:push: { impl: simplon.tasks.vcs:push, help: "push it." }
         groups:
           ci:
@@ -448,32 +449,34 @@ def test_a_mixed_manifest_loads_both_halves(tmp_path):
     """))
     text = textwrap.dedent("""
         product: demo
-        tasks:
+        words: 2
+        commands:
           img: { impl: "demo.tooling:image", help: "Build an image." }
           unit-java: { impl: "demo.cli:unit_java", help: "Run the Java unit gate." }
 
         ci:
           build:
-            commands:
-              web-image: { task: "img", with: { key: "web" }, help: "Build the web image." }
+            tasks:
+              web-image: { command: "img", with: { key: "web" }, help: "Build the web image." }
           test:
-            commands:
-              unit-java: { task: "unit-java" }
+            tasks:
+              unit-java: { command: "unit-java" }
     """)
 
     # act
     mf = manifest.load(text, catalogue=catalogue)
 
     # assert: both groups carry their member, and each resolved through its own path
-    assert mf.commands["build"]["web-image"].impl == "demo.tooling:image"
-    assert mf.commands["test"]["unit-java"].impl == "demo.cli:unit_java"
+    assert mf.tasks["build"]["web-image"].impl == "demo.tooling:image"
+    assert mf.tasks["test"]["unit-java"].impl == "demo.cli:unit_java"
 
 
 def test_a_catalogue_group_the_product_never_fills_does_not_render(tmp_path):
     # arrange: the agile-cockpit shape (defect 1) - a tree-form manifest that uses `build` and `test` but
     # never mentions `release`, exactly like the real catalogue's bare CI/CD groups
     catalogue = catalogue_mod.loads(textwrap.dedent("""
-        tasks: {}
+        words: 2
+        commands: {}
         groups:
           ci:
             transparent: true
@@ -484,15 +487,16 @@ def test_a_catalogue_group_the_product_never_fills_does_not_render(tmp_path):
     """))
     text = textwrap.dedent("""
         product: demo
-        tasks:
+        words: 2
+        commands:
           img: { impl: "demo.tooling:image", help: "Build an image." }
         ci:
           build:
-            commands:
-              web-image: { task: img, help: "Build the web image." }
+            tasks:
+              web-image: { command: img, help: "Build the web image." }
           test:
-            commands:
-              unit: { task: img, help: "Run the unit gate." }
+            tasks:
+              unit: { command: img, help: "Run the unit gate." }
     """)
 
     # act
@@ -510,7 +514,8 @@ def test_a_catalogue_group_the_product_fills_old_form_still_renders_even_though_
     # fill it, just through the other half of a still-migrating manifest. It must render, and the
     # catalogue's ownership check must still recognise it as a real group (not "unknown group 'test'")
     catalogue = catalogue_mod.loads(textwrap.dedent("""
-        tasks: {}
+        words: 2
+        commands: {}
         groups:
           ci:
             transparent: true
@@ -520,17 +525,18 @@ def test_a_catalogue_group_the_product_fills_old_form_still_renders_even_though_
     """))
     text = textwrap.dedent("""
         product: demo
-        tasks:
+        words: 2
+        commands:
           img: { impl: "demo.tooling:image", help: "Build an image." }
           unit-java: { impl: "demo.cli:unit_java", help: "Run the Java unit gate." }
 
         ci:
           build:
-            commands:
-              web-image: { task: "img", help: "Build the web image." }
+            tasks:
+              web-image: { command: "img", help: "Build the web image." }
           test:
-            commands:
-              unit-java: { task: "unit-java" }
+            tasks:
+              unit-java: { command: "unit-java" }
     """)
 
     # act
@@ -546,28 +552,30 @@ def test_a_product_adding_to_a_group_the_platform_already_placed_a_command_in_ke
     # vanish: with the flat form gone there is no second declaration of a group that could shadow the
     # first, and this pins the union rather than a winner.
     catalogue = catalogue_mod.loads(textwrap.dedent("""
-        tasks:
+        words: 2
+        commands:
           test:unit-py: { impl: "simplon.tasks.x:y", help: "run the python gate." }
         groups:
           ci:
             transparent: true
             groups:
               build: { help: "Produce the artefacts." }
-              test:  { help: "Verify them.", commands: { unit-py: { task: "test:unit-py", help: "run it." } } }
+              test:  { help: "Verify them.", tasks: { unit-py: { command: "test:unit-py", help: "run it." } } }
     """))
     text = textwrap.dedent("""
         product: demo
-        tasks:
+        words: 2
+        commands:
           img: { impl: "demo.tooling:image", help: "Build an image." }
           unit-java: { impl: "demo.cli:unit_java", help: "Run the Java unit gate." }
 
         ci:
           build:
-            commands:
-              web-image: { task: "img", help: "Build the web image." }
+            tasks:
+              web-image: { command: "img", help: "Build the web image." }
           test:
-            commands:
-              unit-java: { task: "unit-java" }
+            tasks:
+              unit-java: { command: "unit-java" }
     """)
 
     # act
@@ -583,13 +591,14 @@ def _support_install_catalogue():
     """A minimal catalogue that PLACES `support install`, the way `simplon.manifest.catalogue.yaml` has since
     0.1.4 - just enough tree for the collision/refinement/override tests below."""
     return catalogue_mod.loads(textwrap.dedent("""
-        tasks:
+        words: 2
+        commands:
           support:install: { impl: "simplon.tasks.hosttools:install", help: "Provision oras." }
         groups:
           support:
             help: "Host tooling."
-            commands:
-              install: { task: "support:install" }
+            tasks:
+              install: { command: "support:install" }
     """))
 
 
@@ -600,17 +609,18 @@ def test_a_product_command_that_points_a_placed_name_at_a_different_task_is_reje
     catalogue = _support_install_catalogue()
     text = textwrap.dedent("""
         product: netctl
-        tasks:
+        words: 2
+        commands:
           install: { impl: "orchestrator.cli:install", help: "Provision Colima and containerlab." }
         support:
-          commands:
-            install: { task: install, help: "Provision Colima and containerlab." }
+          tasks:
+            install: { command: install, help: "Provision Colima and containerlab." }
     """)
 
     # act / assert: the message must name BOTH bodies by their real `module:function` - `install` and
     # `install` look identical, only `simplon.tasks.hosttools:install` and `orchestrator.cli:install` show
     # a human what they would be choosing between
-    with pytest.raises(ValueError, match=(r"redeclares `task:`.*"
+    with pytest.raises(ValueError, match=(r"redeclares `command:`.*"
                                           r"simplon\.tasks\.hosttools:install.*"
                                           r"orchestrator\.cli:install.*"
                                           r"override: true")):
@@ -618,21 +628,22 @@ def test_a_product_command_that_points_a_placed_name_at_a_different_task_is_reje
 
 
 def test_a_product_refining_help_and_params_on_a_placed_command_stays_silent():
-    # arrange: same `task:` the catalogue already placed - this is a REFINEMENT (its own help text),
+    # arrange: same `command:` the catalogue already placed - this is a REFINEMENT (its own help text),
     # not a second body, so it must keep resolving with no error and no `override:` needed.
     catalogue = _support_install_catalogue()
     text = textwrap.dedent("""
         product: netctl
+        words: 2
         support:
-          commands:
-            install: { task: "support:install", help: "Provision the host tools this product needs." }
+          tasks:
+            install: { command: "support:install", help: "Provision the host tools this product needs." }
     """)
 
     # act
     mf = manifest.load(text, catalogue=catalogue)
 
     # assert: the catalogue's body runs, under the product's own wording
-    spec = mf.commands["support"]["install"]
+    spec = mf.tasks["support"]["install"]
     assert spec.impl == "simplon.tasks.hosttools:install"
     assert spec.help == "Provision the host tools this product needs."
 
@@ -643,52 +654,53 @@ def test_a_product_command_with_explicit_override_replaces_the_placed_task_silen
     catalogue = _support_install_catalogue()
     text = textwrap.dedent("""
         product: netctl
-        tasks:
+        words: 2
+        commands:
           install: { impl: "orchestrator.cli:install", help: "Provision Colima and containerlab." }
         support:
-          commands:
-            install: { task: install, override: true, help: "Provision Colima and containerlab." }
+          tasks:
+            install: { command: install, override: true, help: "Provision Colima and containerlab." }
     """)
 
     # act
     mf = manifest.load(text, catalogue=catalogue)
 
     # assert
-    spec = mf.commands["support"]["install"]
+    spec = mf.tasks["support"]["install"]
     assert spec.impl == "orchestrator.cli:install"
     assert spec.help == "Provision Colima and containerlab."
 
 
-TASK_KEYS_OK = {"impl": "a:b", "help": "h.", "passthrough_args": True, "params": {"x": {"help": "y"}}}
+COMMAND_KEYS_OK = {"impl": "a:b", "help": "h.", "passthrough_args": True, "params": {"x": {"help": "y"}}}
 
 
 def test_a_task_declaring_every_allowed_key_is_accepted():
     # arrange / act / assert: no exception
-    treeform.check_task("lab-image", TASK_KEYS_OK)
+    treeform.check_command("lab-image", COMMAND_KEYS_OK)
 
 
 def test_a_task_without_an_impl_is_rejected_by_name():
     # arrange: today this dies as a bare KeyError deep inside resolve()
     with pytest.raises(ValueError, match="declares no `impl:`"):
-        treeform.check_task("lab-image", {"help": "h."})
+        treeform.check_command("lab-image", {"help": "h."})
 
 
 def test_a_task_declaring_a_command_only_key_is_rejected():
-    # arrange: `hidden` is a real _CommandSpecModel key and reads as plausible on a template, which is
+    # arrange: `hidden` is a real _TaskSpecModel key and reads as plausible on a template, which is
     # exactly why silently dropping it is worse than refusing it
-    with pytest.raises(ValueError, match="belongs on a command"):
-        treeform.check_task("lab-image", {"impl": "a:b", "help": "h.", "hidden": True})
+    with pytest.raises(ValueError, match="belongs on a task"):
+        treeform.check_command("lab-image", {"impl": "a:b", "help": "h.", "hidden": True})
 
 
 def test_a_task_declaring_an_unknown_key_is_rejected():
     # arrange
     with pytest.raises(ValueError, match="unknown key"):
-        treeform.check_task("lab-image", {"impl": "a:b", "help": "h.", "helo": "typo"})
+        treeform.check_command("lab-image", {"impl": "a:b", "help": "h.", "helo": "typo"})
 
 
 def test_a_node_carrying_node_keys_is_not_the_flat_form():
     # arrange
-    tree = {"build": {"help": "Produce.", "commands": {"web-image": {"task": "img"}}}}
+    tree = {"build": {"help": "Produce.", "tasks": {"web-image": {"command": "img"}}}}
 
     # act / assert
     assert treeform.old_form_groups(tree) == {}
@@ -719,12 +731,12 @@ def test_an_import_section_is_rejected():
 
 def test_a_tree_form_manifest_passes_the_flat_form_check():
     # arrange / act / assert: no exception
-    treeform.check_no_old_form({"product": "demo", "ci": {}})
-    treeform.check_no_old_form({"product": "demo",
-                                "tasks": {"img": {"impl": "a:b", "help": "h."}},
-                                "ci": {"build": {"commands": {"img": {"task": "img"}}}},
+    treeform.check_no_old_form({"product": "demo", "words": 2, "ci": {}})
+    treeform.check_no_old_form({"product": "demo", "words": 2,
+                                "commands": {"img": {"impl": "a:b", "help": "h."}},
+                                "ci": {"build": {"tasks": {"img": {"command": "img"}}}},
                                 "cd": {"default": "dev", "environments": {"dev": {}}},
-                                "support": {"commands": {"img": {"task": "img"}}}})
+                                "support": {"tasks": {"img": {"command": "img"}}}})
 
 
 def test_the_flat_form_is_found_in_the_areas_where_the_migration_leaves_it():
@@ -746,7 +758,7 @@ def test_the_flat_form_is_found_in_the_areas_where_the_migration_leaves_it():
 def test_a_declared_task_no_command_places_is_accepted():
     """si#53 struck `check_every_task_is_used`, and this is the assertion the deletion is worth.
 
-    The rule refused a `tasks:` entry no command instantiated. It was the ONE expression rule the kernel
+    The rule refused a `commands:` entry no command instantiated. It was the ONE expression rule the kernel
     exempted itself from, because its own catalogue declares far more than it places - a task needing
     product data must not become a baseline command that dies on its first line - and si#48 measured the
     exemption at 14 of 22. Over every reachable manifest - this kernel's own and the five in
@@ -760,21 +772,22 @@ def test_a_declared_task_no_command_places_is_accepted():
     from simplon.manifest import load as manifest_mod
     text = """
 product: demo
-tasks:
+words: 2
+commands:
   placed: { impl: "simplon.tasks.docs:site", help: "Placed." }
   offered: { impl: "simplon.tasks.docs:site", help: "Declared and not placed - an offer." }
 ci:
   build:
-    commands:
-      placed: { task: "placed", help: "The one command." }
+    tasks:
+      placed: { command: "placed", help: "The one command." }
 """
 
     # act
     loaded = manifest_mod.load(text)
 
     # assert: it loaded, and the unplaced task really was in the manifest that loaded
-    assert loaded.commands["build"]["placed"].impl == "simplon.tasks.docs:site"
-    assert "offered" not in loaded.commands.get("build", {})
+    assert loaded.tasks["build"]["placed"].impl == "simplon.tasks.docs:site"
+    assert "offered" not in loaded.tasks.get("build", {})
     assert not hasattr(treeform, "check_every_task_is_used")
 
 
@@ -785,7 +798,7 @@ ci:
 # without guessing at a shape nobody can read out of the code any more.
 #
 # The manifest below is not an illustration. It is simplon's OWN `simplon.yaml` as it stood at 0.3.0 -
-# flat groups, `import:`, and coordinate-keyed `tasks:` entries all three - which is what makes these
+# flat groups, `import:`, and coordinate-keyed `commands:` entries all three - which is what makes these
 # tests a measurement rather than a restatement of the renderer.
 #
 # Since si#344 such a manifest meets the cut first: it declares `groups:`, and the loader refuses that by
@@ -795,6 +808,7 @@ ci:
 # output, not a hand-written guess at it.
 _REAL_OLD_MANIFEST = """
 product: simplon
+words: 2
 default: dev
 
 groups:
@@ -816,13 +830,13 @@ groups:
 
 import:
   delivery: [docs, test, release]
-tasks:
-  docs:reference:
+commands:
+  build:cli-reference:
     group: build
     with:
       output: site/content/using/commands.md
       title: "Command reference"
-  docs:site:
+  build:site:
     group: build
   test:typecheck-python:
     group: test
@@ -915,13 +929,13 @@ def test_the_refusal_no_longer_promises_a_rewrite():
 def test_a_task_that_places_its_own_command_is_told_to_delete_the_group_key():
     """The one case where following the message literally leaves the reader refused a second time.
 
-    A `tasks:` entry with `group:` already HAS its body under `tasks:`, so "declare the body once under
-    `tasks:` and point a command at it" describes work that is done. What makes it flat is the `group:`
-    key, and `old_form_tasks` keeps flagging the manifest until it goes.
+    A `commands:` entry with `group:` already HAS its body under `commands:`, so "declare the body once under
+    `commands:` and point a command at it" describes work that is done. What makes it flat is the `group:`
+    key, and `old_form_commands` keeps flagging the manifest until it goes.
     """
     # arrange / act
     with pytest.raises(ValueError) as exc:
-        treeform.check_no_old_form({"tasks": {"lab": {"impl": "o.cli:lab", "group": "build"}}})
+        treeform.check_no_old_form({"commands": {"lab": {"impl": "o.cli:lab", "group": "build"}}})
     message = str(exc.value)
 
     # assert
@@ -938,8 +952,8 @@ def test_a_coordinate_named_task_with_its_own_impl_is_told_the_body_is_the_produ
     in the kernel" would send its owner to a body that is not theirs and lose the one that is.
     """
     # arrange: both shapes at once, so the message has to distinguish rather than pick
-    data = {"tasks": {"docs:site": {"group": "build"},
-                      "docs:reference": {"impl": "my.own:renderer", "group": "build"}}}
+    data = {"commands": {"build:site": {"group": "build"},
+                      "build:cli-reference": {"impl": "my.own:renderer", "group": "build"}}}
 
     # act
     with pytest.raises(ValueError) as exc:
@@ -948,9 +962,9 @@ def test_a_coordinate_named_task_with_its_own_impl_is_told_the_body_is_the_produ
 
     # assert: one note each, and the product's own body named
     assert "keeps its body in the kernel" in message
-    assert "'docs:reference' declare an `impl:` of their own" in message
+    assert "'build:cli-reference' declare an `impl:` of their own" in message
     assert "the body is YOURS and not the platform's" in message
-    assert "'docs:site' declare an `impl:`" not in message
+    assert "'build:site' declare an `impl:`" not in message
 
 
 
@@ -967,15 +981,16 @@ def test_a_command_inherits_unattended_from_the_task_it_instantiates():
     body. A product restating it would be a second source for one truth, which is the drift `impl:` in
     a manifest already refuses one level down."""
     loaded = _loaded("""
-        tasks:
+        words: 2
+        commands:
           gate: { impl: "simplon.test_impls:nullary", help: "Gate.", unattended: true }
         ci:
           test:
-            commands:
-              gate: { task: gate }
+            tasks:
+              gate: { command: gate }
         """)
 
-    assert loaded.commands["test"]["gate"].unattended is True
+    assert loaded.tasks["test"]["gate"].unattended is True
 
 
 def test_a_command_may_override_what_its_task_says():
@@ -983,15 +998,16 @@ def test_a_command_may_override_what_its_task_says():
     interactive task driven from a script, or a machine-safe one a product wants kept out of a pipeline.
     It is the instance's call, the same way `hidden:` is."""
     loaded = _loaded("""
-        tasks:
+        words: 2
+        commands:
           gate: { impl: "simplon.test_impls:nullary", help: "Gate.", unattended: true }
         ci:
           test:
-            commands:
-              gate: { task: gate, unattended: false }
+            tasks:
+              gate: { command: gate, unattended: false }
         """)
 
-    assert loaded.commands["test"]["gate"].unattended is False
+    assert loaded.tasks["test"]["gate"].unattended is False
 
 
 def test_a_task_that_says_nothing_leaves_the_command_saying_nothing():
@@ -999,15 +1015,16 @@ def test_a_task_that_says_nothing_leaves_the_command_saying_nothing():
     so any coercion on the way in would turn "nobody has said" into "must not run" before the
     derivation ever got to name it."""
     loaded = _loaded("""
-        tasks:
+        words: 2
+        commands:
           gate: { impl: "simplon.test_impls:nullary", help: "Gate." }
         ci:
           test:
-            commands:
-              gate: { task: gate }
+            tasks:
+              gate: { command: gate }
         """)
 
-    assert loaded.commands["test"]["gate"].unattended is None
+    assert loaded.tasks["test"]["gate"].unattended is None
 
 
 @pytest.mark.parametrize("value", ["maybe", "7", '"true"'])
@@ -1016,29 +1033,31 @@ def test_an_unattended_that_is_not_written_true_or_false_is_refused(value):
     like the flag is exactly how a third state gets a fourth one. Refused rather than coerced."""
     with pytest.raises(ValueError) as exc:
         _loaded(f"""
-            tasks:
+            words: 2
+            commands:
               gate: {{ impl: "simplon.test_impls:nullary", help: "Gate.", unattended: {value} }}
             ci:
               test:
-                commands:
-                  gate: {{ task: gate }}
+                tasks:
+                  gate: {{ command: gate }}
             """)
 
     assert "unattended" in str(exc.value)
 
 
 def test_a_task_misspelling_the_flag_is_refused_rather_than_silently_ignored():
-    """`check_task`'s existing rule, now guarding this key too: a declaration that renders nowhere is
+    """`check_command`'s existing rule, now guarding this key too: a declaration that renders nowhere is
     worse than one that fails, and `unattend: true` would otherwise leave the command in the third state
     while its author believed they had answered."""
     with pytest.raises(ValueError) as exc:
         _loaded("""
-            tasks:
+            words: 2
+            commands:
               gate: { impl: "simplon.test_impls:nullary", help: "Gate.", unattend: true }
             ci:
               test:
-                commands:
-                  gate: { task: gate }
+                tasks:
+                  gate: { command: gate }
             """)
 
     assert "unattend" in str(exc.value)
@@ -1052,11 +1071,12 @@ def test_against_the_shipped_catalogue_the_message_names_the_platforms_body_and_
     from conftest import ROOT
     text = textwrap.dedent("""
         product: netctl
-        tasks:
+        words: 2
+        commands:
           install: { impl: "orchestrator.cli:install", help: "Provision Colima and containerlab." }
         support:
-          commands:
-            install: { task: install, help: "Provision Colima and containerlab." }
+          tasks:
+            install: { command: install, help: "Provision Colima and containerlab." }
     """)
     quoted = "placed under one name: the platform's is `simplon.tasks.hosttools:install`, the product's is"
     pages = [ROOT / "src" / "site" / "content" / "with-what" / "rules.md",

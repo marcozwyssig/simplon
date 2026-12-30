@@ -12,10 +12,10 @@ calls ``image_ref``, ``registry_prefix`` and ``require_registry``. (The head sai
 derivations" from #730 until #37, back when there were two.)
 
 IT WAS CALLED ``simplon.images`` UNTIL #37, and the rename is the point rather than a tidy-up. That name
-sat one character of path away from ``simplon.tasks.image``, the container-image task body, and the #31
-review tripped over exactly that pair - while the two are not related at all: the task body builds and
+sat one character of path away from ``simplon.tasks.image``, the container-image command body, and the #31
+review tripped over exactly that pair - while the two are not related at all: the command body builds and
 pushes with docker and has never imported this module. What is here is naming, so ``imagenames`` says
-what it is and no longer reads like the task. A tombstone at the old path says where
+what it is and no longer reads like the command. A tombstone at the old path says where
 it went; see ``simplon.cli.surface``.
 """
 from __future__ import annotations

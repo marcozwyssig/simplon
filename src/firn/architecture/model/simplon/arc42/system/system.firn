@@ -51,7 +51,7 @@ Simplon typeOf NamedSoftwareArc42Document {
       }
       components adapters typeOf ComponentByTemplate {
         componentTemplate = Microkernel.Adapter
-        descriptions = "The tools and platforms a task drives: docker, oras, a registry, a lab, a proxy."
+        descriptions = "The tools and platforms a command drives: docker, oras, a registry, a lab, a proxy."
         depends typeOf AbstractComponentDependency {
           cmp = kernel
         }
@@ -64,7 +64,7 @@ Simplon typeOf NamedSoftwareArc42Document {
       }
       components tasks typeOf ComponentByTemplate {
         componentTemplate = Microkernel.PlugIn
-        descriptions = "The catalogue's task bodies, and the generators they call."
+        descriptions = "The catalogue's command bodies, and the generators they call."
         depends typeOf AbstractComponentDependency {
           cmp = kernel
         }
@@ -521,8 +521,8 @@ kernel_code typeOf ComponentCode {
 model_code typeOf ComponentCode {
   component = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.model
   layer = 1
-  module m_model_command typeOf Module {
-    path = "model.command"
+  module m_model_work typeOf Module {
+    path = "model.work"
   }
   module m_model_artifactschema typeOf Module {
     path = "model.artifactschema"
@@ -539,9 +539,6 @@ model_code typeOf ComponentCode {
   module m_model_carrierspec typeOf Module {
     path = "model.carrierspec"
   }
-  module m_model_task typeOf Module {
-    path = "model.task"
-  }
 }
 
 manifest_code typeOf ComponentCode {
@@ -553,9 +550,9 @@ manifest_code typeOf ComponentCode {
   module m_manifest_treeform typeOf Module {
     path = "manifest.treeform"
   }
-  // si#561: TASK_KEYS and INHERITED, generated from the M2 for treeform.
-  module m_manifest_taskkeys typeOf Module {
-    path = "manifest.taskkeys"
+  // si#561: COMMAND_KEYS and INHERITED, generated from the M2 for treeform.
+  module m_manifest_commandkeys typeOf Module {
+    path = "manifest.commandkeys"
   }
   module m_manifest_yamlkeys typeOf Module {
     path = "manifest.yamlkeys"
@@ -563,6 +560,14 @@ manifest_code typeOf ComponentCode {
   // si#670 item 11: the one line-based block reader the manifest's text splices share.
   module m_manifest_yamllines typeOf Module {
     path = "manifest.yamllines"
+  }
+  // si#1422: the keys a manifest says its commands with, and nothing else.
+  module m_manifest_yamlwords typeOf Module {
+    path = "manifest.yamlwords"
+  }
+  // si#1422: the same words in a firn model, and the metamodel of the last release that had the old ones.
+  module m_manifest_modelwords typeOf Module {
+    path = "manifest.modelwords"
   }
   module m_manifest_artifactsection typeOf Module {
     path = "manifest.artifactsection"
@@ -1005,6 +1010,12 @@ tasks_code typeOf ComponentCode {
   }
   module m_tasks_migrate typeOf Module {
     path = "tasks.migrate"
+  }
+  module m_tasks_migratefirn typeOf Module {
+    path = "tasks.migratefirn"
+  }
+  module m_tasks_migratewords typeOf Module {
+    path = "tasks.migratewords"
   }
   module m_tasks_nexus typeOf Module {
     path = "tasks.nexus"

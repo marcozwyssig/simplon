@@ -35,23 +35,23 @@ artifacts:
   app-checked: { kind: test-result, path: build/test/app.json }
 ci:
   build:
-    commands:
-      model: { task: "build:model" }
-      image: { task: "build:image", produces: { image: app } }
+    tasks:
+      model: { command: "build:model" }
+      image: { command: "build:image", produces: { image: app } }
   test:
-    commands:
-      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
+    tasks:
+      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
                with: { argv: "app --help", expect: "usage" } }
   release:
-    commands:
-      push-image: { task: "release:image", consumes: { image: app, evidence: [app-checked] },
+    tasks:
+      push-image: { command: "release:image", consumes: { image: app, evidence: [app-checked] },
                   with: { also: [latest] } }
-      publish: { task: "release:github-publish" }
+      publish: { command: "release:github-publish" }
 """
 
 
 def _document() -> dict:
-    return yaml.safe_load("product: demo\n" + _COMMANDS)
+    return yaml.safe_load("product: demo\nwords: 2\n" + _COMMANDS)
 
 
 @pytest.mark.parametrize("task", ["release:image", "release:github-publish"])
@@ -63,7 +63,7 @@ def test_a_release_image_without_also_is_handed_nothing_and_its_launcher_unchang
     """The decision is handed to `release:image` only where it sets `also:` tags, so a product publishing its image
     under the version alone (simplon itself) keeps the launcher it has."""
     document = _document()
-    document["ci"]["release"]["commands"]["push-image"].pop("with")
+    document["ci"]["release"]["tasks"]["push-image"].pop("with")
 
     assert deploy.variable_roles(document, "release:image") == {}
 
@@ -71,8 +71,8 @@ def test_a_release_image_without_also_is_handed_nothing_and_its_launcher_unchang
 def test_a_release_artifact_is_handed_it_only_with_also():
     """si#1163: by its own `also:`, not by the image's beside it."""
     document = _document()
-    commands = document["ci"]["release"]["commands"]
-    commands["site"] = {"task": "release:artifact", "with": {"name": "site"}}
+    commands = document["ci"]["release"]["tasks"]
+    commands["site"] = {"command": "release:artifact", "with": {"name": "site"}}
 
     assert deploy.variable_roles(document, "release:artifact") == {}
     commands["site"]["with"]["also"] = ["latest"]

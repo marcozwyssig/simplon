@@ -303,18 +303,18 @@ def test_a_job_may_still_set_variables_of_its_own_beside_the_kinds():
 def test_the_disk_coordinates_resolve_to_the_impls_the_table_names():
     # arrange: `runners.PREFLIGHT`/`CLEANUP` carry an impl reference so `workflowgen` can find the command a
     # product placed WITHOUT assuming what that product called it. Since si#400 4c the reference is derived
-    # from the coordinate (`task.class_ref`), as the catalogue's is, so the two cannot drift; what can still
+    # from the coordinate (`work.class_ref`), as the catalogue's is, so the two cannot drift; what can still
     # be wrong is the coordinate itself - gone, or no longer the disk body the workflow step means to run.
     from simplon.manifest import catalogue as catalogue_mod
-    from simplon.model import task
+    from simplon.model import work
     from simplon.model.artifactschema import BODIES
-    tasks = catalogue_mod.load().tasks
+    tasks = catalogue_mod.load().commands
 
     # act / assert
     for coordinate, impl in (runners.PREFLIGHT, runners.CLEANUP):
         assert coordinate in tasks, f"the catalogue no longer declares {coordinate}"
         assert tasks[coordinate]["impl"] == impl
-        assert task.body_identity(impl) == BODIES[coordinate]
+        assert work.body_identity(impl) == BODIES[coordinate]
         assert BODIES[coordinate].startswith("simplon.tasks.cidisk:"), (
             f"{coordinate} runs {BODIES[coordinate]!r}, not a disk body - a generated workflow's disk step "
             f"would run something else")
@@ -328,7 +328,7 @@ def test_the_docker_probe_coordinate_resolves_to_the_body_that_runs_a_container(
     coordinate, impl = runners.DOCKER_PREFLIGHT
 
     # act / assert
-    assert catalogue_mod.load().tasks[coordinate]["impl"] == impl
+    assert catalogue_mod.load().commands[coordinate]["impl"] == impl
     assert BODIES[coordinate] == "simplon.tasks.dockerpreflight:ci_preflight"
 
 

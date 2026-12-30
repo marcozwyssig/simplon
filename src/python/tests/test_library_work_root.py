@@ -11,7 +11,7 @@ from simplon.manifest import context, outputs
 def product(tmp_path, monkeypatch):
     root, work = tmp_path / "library", tmp_path / "work"
     root.mkdir()
-    (root / "shop.yaml").write_text("product: shop\n")
+    (root / "shop.yaml").write_text("product: shop\nwords: 2\n")
     monkeypatch.setattr(context, "_current", None)
     return root, work
 

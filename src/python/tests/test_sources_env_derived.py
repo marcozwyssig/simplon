@@ -72,7 +72,7 @@ def test_without_sources_the_rendered_launchers_are_byte_identical(tmp_path):
 
 def _context(monkeypatch, tmp_path, document):
     manifest = tmp_path / "sample.yaml"
-    manifest.write_text(yaml.safe_dump(document), encoding="utf-8")
+    manifest.write_text(yaml.safe_dump({"words": 2, **document}), encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("sample", tmp_path, manifest))
 
 
@@ -109,17 +109,18 @@ def test_github_actions_is_never_masked(monkeypatch, tmp_path):
 
 _GENERATED = """
 product: demo
+words: 2
 sources:
   - submodule: lib/platform
     secret: PLATFORM_REPO_TOKEN
-tasks:
+commands:
   ship:
     impl: "simplon.tasks.sources:sources_cmd"
     help: "Ship it."
 support:
-  commands:
+  tasks:
     ship:
-      task: ship
+      command: ship
       env: { pass: [VSCE_PAT] }
 """
 
@@ -144,16 +145,17 @@ def test_the_generated_module_keeps_the_sources_names_for_support_sources_only()
 
 _NO_PASS = """
 product: demo
+words: 2
 sources:
   - submodule: lib/platform
     secret: PLATFORM_REPO_TOKEN
-tasks:
+commands:
   ship:
     impl: "simplon.tasks.sources:sources_cmd"
     help: "Ship it."
 support:
-  commands:
-    ship: { task: ship }
+  tasks:
+    ship: { command: ship }
 """
 
 
@@ -187,7 +189,7 @@ def test_an_aggregate_whose_plan_reaches_support_sources_keeps_the_names():
     text = _render(_NO_PASS + """
     ci:
       build:
-        commands:
+        tasks:
           prepare:
             help: "Check out and ship."
             depends_on: [support sources, support ship]

@@ -297,8 +297,8 @@ WORKSPACE_TOML = "firn-workspace.toml"
 
 def _model_folders(data: Mapping[str, object]) -> list[str]:
     folders: list[str] = []
-    for _, with_, _, _ in firnrelease.firn_commands(data):
-        cwd = with_.get("cwd")  # a string or null: firn_commands refuses any other cwd
+    for _, with_, _, _ in firnrelease.firn_tasks(data):
+        cwd = with_.get("cwd")  # a string or null: firn_tasks refuses any other cwd
         folder = Path("." if cwd is None else str(cwd)).as_posix()
         if folder not in folders:
             folders.append(folder)
@@ -394,7 +394,7 @@ def aggregate_gate(root: Path, product: str, data: Mapping[str, object], source:
     if why:
         return hostinstall.Outcome(hostinstall.State.FAILED, why)
     builders = firnaggregate.placed(data)
-    pinned = [where for where, _, _, at in firnrelease.firn_commands(data) if at == tag]
+    pinned = [where for where, _, _, at in firnrelease.firn_tasks(data) if at == tag]
     why = firnaggregate.pin_refusal(tag, pinned, builders)
     if why:
         return hostinstall.Outcome(hostinstall.State.FAILED, why)
@@ -489,7 +489,7 @@ def _pinned(document: Mapping[str, object], source: str) -> tuple[Mapping[str, o
     the refusal census walks what is decided on the manifest with nothing run yet: the pin. The workspace
     gate's own refusals come after the runtime gate has consulted docker or the release."""
     tag = firnrelease.pinned_tag(document, source)
-    image = next(image for _, _, image, at in firnrelease.firn_commands(document) if at == tag)
+    image = next(image for _, _, image, at in firnrelease.firn_tasks(document) if at == tag)
     return document, tag, image
 
 

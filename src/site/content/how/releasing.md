@@ -403,7 +403,7 @@ $ ./myctl.sh build wheel               # optional, but it fails faster than the 
 $ ./myctl.sh release tag v1.4.0        # the release
 ```
 
-In a product that ships a Homebrew formula, the tasks `build:homebrew-formula`, `test:homebrew-formula`
+In a product that ships a Homebrew formula, the commands `build:homebrew-formula`, `test:homebrew-formula`
 and `release:homebrew-tap` follow the tag, in that order and after the PyPI upload. The release workflow
 derives them (si#916): `release:homebrew-tap` gets a job of its own, the formula's build and test run in
 it because they consume that job's input, and they come after the upload because the formula consumes the
@@ -657,8 +657,8 @@ but nothing that moves a pointer every release moves:
   "Latest" mark;
 - the run says which, and why, as a notice in the release job's log and a line in the run's summary;
 - a "newest" is asked again on origin before a later job moves anything (si#1322), because a re-run can come long after
-  the decision; "not newest" is final. The tasks that are handed `RELEASE_NEWEST` ask themselves, and the jobs `docs`,
-  `release homebrew-tap` and `release pin-pr` in a step of their own. A listing that fails is red. A task's
+  the decision; "not newest" is final. The commands that are handed `RELEASE_NEWEST` ask themselves, and the jobs `docs`,
+  `release homebrew-tap` and `release pin-pr` in a step of their own. A listing that fails is red. A command's
   dry run takes the handed answer without asking, because it moves nothing. `refresh-pages`
   does not ask: it moves no pointer, and pages.yml builds the site with what the included tags name by then.
 
@@ -718,15 +718,15 @@ deploys what this run's `docs` built, and does not ask. Leave it red: the newer 
 - **The run was cancelled between the tag push and the publish.** Re-run.
 - **A draft was abandoned.** A draft is not public. Delete it by hand.
 
-A **dry run** (the default) builds and checks everything and publishes nothing. Every step whose task
+A **dry run** (the default) builds and checks everything and publishes nothing. Every step whose command
 declares `publishes: true` is skipped (`release:maven` has a `--dry-run` step in its place, si#1284), and the last step prints the notes the release would have carried.
-A publishing task that forgot the field would run on a rehearsal, which is why the catalogue's own
-release tasks are held to it by a test.
+A publishing command that forgot the field would run on a rehearsal, which is why the catalogue's own
+release commands are held to it by a test.
 
 **On the command line, an aggregate whose plan publishes takes `--dry-run`** (si#1124), and a leaf that
-plans rehearses its plan with its own `--dry-run` where its task takes one. A plan that publishes nothing
+plans rehearses its plan with its own `--dry-run` where its command takes one. A plan that publishes nothing
 (`test all`, `deploy all`) is offered no `--dry-run`: there it would run everything for real. A rehearsal
-runs every leaf that publishes nothing as it is, hands `--dry-run` to every publishing leaf whose task
+runs every leaf that publishes nothing as it is, hands `--dry-run` to every publishing leaf whose command
 takes it (`release:image` checks everything a push needs and pushes nothing) and to the two Homebrew leaves of a native
 binary, which read what the attach did not write (si#1300), and treats a leaf pinned
 `with: { dry_run: true }` as rehearsed already. A publishing leaf that takes no `dry_run`, or pins it
@@ -734,7 +734,7 @@ false, is neither run for real nor skipped: the rehearsal is refused before anyt
 naming each such leaf and its task. Running it would publish under a dry run, and skipping it would
 leave a rehearsal that reads green over a leaf nobody rehearsed. `release:homebrew-tap` takes no
 `dry_run`, so a plan that holds it is refused that way. Whether a publisher takes a `dry_run` is its
-task's own parameter list, in the task reference.
+command's own parameter list, in the command reference.
 
 **`release:tag` and the `release:github-*` publishers take `dry_run`** (si#1251), so a release that ends
 in a tag and a GitHub Release is rehearsed all the way through: this kernel's own `release all --tag
@@ -827,9 +827,9 @@ cannot tell what the real run would do is no rehearsal. A published release, two
 file and an empty notes file are red, as in the real run.
 
 In the derived release.yml the `release` job skips every publishing step on a dispatch dry run, whether or not
-the task takes `dry_run`; `release:maven` alone has a rehearsal step beside it (si#1284). A promotion job (a publishing command of `ci:
+the command takes `dry_run`; `release:maven` alone has a rehearsal step beside it (si#1284). A promotion job (a publishing command of `ci:
 release:` outside the release aggregate) rehearses with no token (si#916), and these four dry runs must
-ask GitHub. So a promotion job skips them on a rehearsal, as it skips a task with no `dry_run`, and its
+ask GitHub. So a promotion job skips them on a rehearsal, as it skips a command with no `dry_run`, and its
 note says why (Marco's option P1; `releasepipeline.REHEARSED_WITH_A_TOKEN` names the four, and `release:maven`
 since si#1239, whose dry run asks GitHub Packages). si#916's
 "no token on a rehearsal" stands. Rejected: handing the rehearsal the run's token (P2), which reverses

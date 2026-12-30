@@ -29,15 +29,16 @@ _PINNED = "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3
 
 _PRODUCT = """
 product: app
-tasks:
+words: 2
+commands:
   tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", token: app, unattended: true }
   plain: { impl: "test_workflowgen_app_token:tap", help: "Plain.", unattended: true }
 ci:
   release:
-    commands:
-      tap: { task: tap, with: { repository: marcozwyssig/homebrew-tap } }
-      cask: { task: tap, with: { repository: marcozwyssig/homebrew-cask } }
-      plain: { task: plain }
+    tasks:
+      tap: { command: tap, with: { repository: marcozwyssig/homebrew-tap } }
+      cask: { command: tap, with: { repository: marcozwyssig/homebrew-cask } }
+      plain: { command: plain }
       both: { depends_on: [plain, tap], help: "Both." }
 """
 
@@ -94,9 +95,9 @@ def test_the_pin_carries_its_version_as_a_comment():
 
 def test_the_derived_release_job_gets_the_token_step_too():
     product = (_RELEASE_PRODUCT
-               .replace("ci:\n", 'tasks:\n  tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", '
+               .replace("ci:\n", 'commands:\n  tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", '
                                  "token: app, unattended: true, publishes: true }\nci:\n", 1)
-               .replace("      all:\n", "      tap: { task: tap, with: { repository: marcozwyssig/homebrew-tap } }\n"
+               .replace("      all:\n", "      tap: { command: tap, with: { repository: marcozwyssig/homebrew-tap } }\n"
                                        "      all:\n", 1)
                .replace("tag, gh-publish]", "tag, gh-publish, tap]"))
     loaded = manifest_mod.load(product, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
@@ -148,8 +149,8 @@ def test_a_step_without_an_app_leaf_gets_no_token_step():
 
 
 def test_a_token_app_leaf_without_repository_is_refused():
-    product = _PRODUCT.replace("tap: { task: tap, with: { repository: marcozwyssig/homebrew-tap } }",
-                               "tap: { task: tap }")
+    product = _PRODUCT.replace("tap: { command: tap, with: { repository: marcozwyssig/homebrew-tap } }",
+                               "tap: { command: tap }")
     with pytest.raises(ValueError, match="'release tap'") as exc:
         _render("- command: release tap\n", product)
     assert "repository: <owner>/<repo>" in str(exc.value)
@@ -204,9 +205,9 @@ def test_the_note_mentions_the_if_only_when_one_is_copied():
 
 # --- si#574: the release's dry run is red when a secret a `token: app` step needs is not set -----------------
 
-_TAP_TASK = ('tasks:\n  tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", '
+_TAP_TASK = ('commands:\n  tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", '
              "token: app, unattended: true, publishes: true }\nci:\n")
-_TAP_COMMAND = "      tap: { task: tap, with: { repository: marcozwyssig/homebrew-tap } }\n      all:\n"
+_TAP_COMMAND = "      tap: { command: tap, with: { repository: marcozwyssig/homebrew-tap } }\n      all:\n"
 _CHECK_NAME = "Check the secrets every `token: app` step needs"
 
 _TAP_JOB = """      tap-job:
@@ -307,12 +308,13 @@ def owner_wide(owner: str = "") -> int:
 
 _OWNER_PRODUCT = """
 product: app
-tasks:
+words: 2
+commands:
   census: { impl: "test_workflowgen_app_token:owner_wide", help: "Census.", token: app, unattended: true }
 ci:
   release:
-    commands:
-      census: { task: census, with: { owner: marcozwyssig } }
+    tasks:
+      census: { command: census, with: { owner: marcozwyssig } }
 """
 
 
@@ -340,8 +342,8 @@ def test_the_owner_wide_note_says_every_repository_of_the_owner_and_read():
 def test_a_bound_repository_still_mints_for_that_one_repository_beside_an_owner():
     """`repository:` decides when it is bound: the per-repository form is unchanged by the owner-wide one."""
     product = (_OWNER_PRODUCT
-               + "      tap: { task: tap, with: { repository: marcozwyssig/homebrew-tap } }\n").replace(
-        "tasks:\n", 'tasks:\n  tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", token: app, '
+               + "      tap: { command: tap, with: { repository: marcozwyssig/homebrew-tap } }\n").replace(
+        "commands:\n", 'commands:\n  tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", token: app, '
                     "unattended: true }\n", 1)
     token, _ = _token_and_leaf(_steps(_render("- command: release tap\n", product)), "./app.sh release tap")
     assert token["with"]["repositories"] == "homebrew-tap"
@@ -367,9 +369,9 @@ def test_the_release_job_checks_an_owner_wide_leafs_secrets_too():
     """si#574 covers the owner-wide form: its secrets are named after the owner."""
     # arrange
     product = (_RELEASE_PRODUCT
-               .replace("ci:\n", 'tasks:\n  census: { impl: "test_workflowgen_app_token:owner_wide", help: "C.", '
+               .replace("ci:\n", 'commands:\n  census: { impl: "test_workflowgen_app_token:owner_wide", help: "C.", '
                                  "token: app, unattended: true, publishes: true }\nci:\n", 1)
-               .replace("      all:\n", "      census: { task: census, with: { owner: marcozwyssig } }\n"
+               .replace("      all:\n", "      census: { command: census, with: { owner: marcozwyssig } }\n"
                                        "      all:\n", 1)
                .replace("tag, gh-publish]", "tag, gh-publish, census]"))
 
@@ -383,23 +385,27 @@ def test_the_release_job_checks_an_owner_wide_leafs_secrets_too():
 
 
 def test_the_census_as_a_nightly_leaf_gets_its_owner_wide_token_in_the_derived_cadence_file(tmp_path, monkeypatch):
-    """The shape #1026's done-when asks for: the catalogue's `docs:workflows-census`, placed under `ci test` with
+    """The shape #1026's done-when asks for: the census of workflows under `ci test` with
     `cadence: nightly`, declares `token: app` on the leaf and binds `owner`; the derived ci-nightly.yml mints the
-    token right before it. The real path, `support github workflows`, not a model."""
+    token right before it. The coordinate is `support:` since si#1422 and no derived workflow runs what stands there, so the product
+    names the kernel's body itself, as the migration says. The real path, `support github workflows`, not a model."""
     from simplon.manifest import context
     from simplon.tasks import workflows as workflows_task
     # arrange
     manifest = tmp_path / "demo.yaml"
     manifest.write_text(textwrap.dedent("""
         product: demo
-        tasks:
+        words: 2
+        commands:
           ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
+          census: { impl: "simplon.tasks.workflowscensus:census", help: "Measure." }
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
               census:
-                task: "docs:workflows-census"
+                command: census
+                unattended: true
                 token: app
                 with: { owner: marcozwyssig, output: site/data/census.json }
                 ci: { cadence: nightly }

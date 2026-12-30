@@ -92,8 +92,8 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "release:open-vsx": (P("vsix", "input", "vsix", "name", ("path", "image", "extension")), EVIDENCE),
         # si#1272: the metamodel's jar, written by one task and validated against by the other
         # si#1418: the generated pages, and the site that takes them
-        "docs:reference": (P("page", "output", "file", "", ("path",)),),
-        "docs:acceptance": (P("page", "output", "file", "", ("path",)),),
+        "build:cli-reference": (P("page", "output", "file", "", ("path",)),),
+        "build:acceptance-page": (P("page", "output", "file", "", ("path",)),),
         "build:m2-library": (P("library", "output", "file", "library", ("path",)),),
         "test:manifest-model": (P("library", "input", "file", "library", ("path",)),),
         # si#1128: the editor's binary, which an image takes through its `contexts:`
@@ -127,7 +127,7 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
                                          P("test-result", "output", "test-result", "results", ("path",))),
         "release:maven": (P("maven", "input", "maven", "name", ("registry", "group", "modules", "path")),
                           EVIDENCE),
-        "docs:site": (P("pages", "input", "file", "", ()), P("site", "output", "site", "", ())),
+        "build:site": (P("pages", "input", "file", "", ()), P("site", "output", "site", "", ())),
         # si#435: bound by `deploy: source:`, so no `param:` - the body reads the section itself
         "deploy:up": (P("source", "input", "artifact", "", ()),),
         "toolchain:run": (P("source", "input", "artifact", "", ()), P("out", "output", "artifact", "", ())),
@@ -138,8 +138,8 @@ def test_every_wrapper_wraps_the_body_the_model_names():
     # arrange: since si#400 4c the catalogue names no body; the model's `body` seeds each class's
     # `<task>.imports` region, and while that region holds the wrapper, the two are two sources for one body
     from pathlib import Path
-    from simplon.model.task import mangle
-    tasks = catalogue.load().tasks
+    from simplon.model.work import mangle
+    tasks = catalogue.load().commands
     classes = Path(__file__).resolve().parents[1] / "simplon" / "tasks"
 
     # act
@@ -153,24 +153,24 @@ def test_every_wrapper_wraps_the_body_the_model_names():
 
 
 def test_every_catalogue_instance_is_named_as_the_export_references_it():
-    # arrange: manifestmodel writes `task = simplon.catalogue.<mangle(coordinate)>`; a misnamed instance
+    # arrange: manifestmodel writes `command = simplon.catalogue.<mangle(coordinate)>`; a misnamed instance
     # passes every pure test and is firn's E200 only where docker runs
     import re
     from pathlib import Path
-    from simplon.model.task import mangle
+    from simplon.model.work import mangle
     text = (Path(__file__).resolve().parents[2] / "firn" / "model" / "simplon" / "catalogue" / "tasks.firn").read_text()
 
     # act
     declared = dict(re.findall(
-        r'^(\w+) typeOf simplon\.pipeline\.CatalogueTask \{\n  key = "([^"]+)"$', text, re.MULTILINE))
+        r'^(\w+) typeOf simplon\.pipeline\.Command \{\n  key = "([^"]+)"$', text, re.MULTILINE))
 
     # assert
-    assert declared == {mangle(c): c for c in catalogue.load().tasks}
+    assert declared == {mangle(c): c for c in catalogue.load().commands}
 
 
 def test_a_port_that_binds_a_parameter_names_one_its_body_takes():
     # arrange
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
 
     # act: the body's real signature, imported - a `param:` the body lacks would bind nothing at run time
     missing = {}

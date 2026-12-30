@@ -236,7 +236,7 @@ What it carries, and why each line is shaped the way it is:
     /.simplon-toolchain/    the python profile's user base (80 MB)
     /build/                 every build output the kernel names: logs, the run transcript, the fetched
                             tool binaries, the hugo cache, docToolchain, dotnet's home, the nupkgs
-    /.gradle/               gradle's project-local state, written by `docs:render`
+    /.gradle/               gradle's project-local state, written by `build:documents`
     /tests/reports/         a gate's allure run, its junit xml and its verdict stamp
     allure-results/         ... the two of those whose names hold wherever `reports:` points
     allure-report/
@@ -263,8 +263,8 @@ Three things are deliberately absent:
 - **What the kernel generates to be committed**: the CMake files, the solution and its projects,
   `nuget.config`, `deploy/completions/myctl.bash`, `.github/workflows/*.yml` and the generated CLI
   module. They land among your sources and carry a `DO NOT EDIT` header, not an ignore rule.
-- **Paths only your manifest knows.** `docs:site` writes to the `output` you declare and reads the
-  `source` you declare, where hugo leaves a `resources/` cache; `docs:reference` writes the page you name.
+- **Paths only your manifest knows.** `build:site` writes to the `output` you declare and reads the
+  `source` you declare, where hugo leaves a `resources/` cache; `build:cli-reference` writes the page you name.
   None of those keys has a default - the kernel refuses the section rather than guessing - so a scaffolder
   running before any of them exists cannot write their lines either. Those are yours.
 
@@ -274,8 +274,9 @@ Stripped of its comments, `myctl.yaml` is this:
 
 ```yaml
 product: myctl
+words: 2
 
-tasks:
+commands:
   build:   { impl: "simplon.cli.placeholder:build",   help: "Build the product artefacts (placeholder)." }
   check:   { impl: "simplon.cli.placeholder:check",   help: "Verify the artefacts (placeholder)." }
   up:      { impl: "simplon.cli.placeholder:up",      help: "Deploy the product to the target environment (placeholder)." }
@@ -284,32 +285,32 @@ tasks:
 
 ci:
   build:
-    commands:
-      build: { task: build }
+    tasks:
+      build: { command: build }
   test:
-    commands:
-      check: { task: check }
+    tasks:
+      check: { command: check }
   release:
-    commands:
-      tag: { task: "release:tag" }
+    tasks:
+      tag: { command: "release:tag" }
 cd:
   default: dev
   environments:
     dev: { backend: local, description: "Local development environment (the default)." }
   deploy:
-    commands:
-      up:   { task: up }
-      down: { task: down }
+    tasks:
+      up:   { command: up }
+      down: { command: down }
       all:
         help: "Run build then deploy up end to end (the build->up dependency plan)."
         depends_on: [build, up]
         stop_on_failure: false
   monitor:
-    commands:
-      status: { task: status }
+    tasks:
+      status: { command: status }
 support:
-  commands:
-    install: { task: "support:install" }
+  tasks:
+    install: { command: "support:install" }
 ```
 
 **All five phases of the loop are there, plus `support`** - `build`, `test`, `release`, `deploy`,
@@ -317,30 +318,30 @@ support:
 declares them, every Simplon product hangs its commands off the same six, and a group name the catalogue
 does not declare is refused at load. A scaffold that showed two of them would teach you two ribs of a
 corset you are going to be wearing anyway. Each starts with one command so you can run it today; grow a
-phase by adding to its `commands:` list.
+phase by adding to its `tasks:` list.
 
 Two kinds of section, and the split is the model:
 
-- **`tasks:`** holds the **bodies**, each written down once as a `module:function`. These five are the kernel's
+- **`commands:`** holds the **bodies**, each written down once as a `module:function`. These five are the kernel's
   placeholders, to be replaced.
 - **`ci:`**, **`cd:`** and **`support:`** hold the **placements**: the integration phases, the delivery
   phases beside the environments they run in, and the host tooling beside the loop. The area never
-  appears on the command line - `myctl test check`, not `myctl ci test check`. A command is an *instance* of a task, so it names one with
-  `task:` and never writes an `impl:` of its own. That is what lets the same body sit at two commands
+  appears on the command line - `myctl test check`, not `myctl ci test check`. A task is an *instance* of a command, so it names one with
+  `command:` and never writes an `impl:` of its own. That is what lets the same body sit at two tasks
   with different pinned values - `test unit` and `test system` over one `test:gate` - without being
   copied.
 
-Six commands, and each is a live example of a different shape:
+Six tasks, and each is a live example of a different shape:
 
 - **`build`** is a single-member group whose member shares the group's name. Simplon collapses that to
   one flat top-level command, so you type `myctl build`, not `myctl build build`.
 - **`up`**, **`down`** and **`status`** sit in env-first groups. They take a target environment as the
   outer token: `myctl dev deploy up`. They are env-first because they stand under `cd:`, which is the
   catalogue's statement, not a second list in your manifest.
-- **`tag`** and **`install`** name a **catalogue coordinate** - `task: "release:tag"`, with a colon. The
-  body lives in the kernel; the line only says where the command sits in your tree. A `task:` without a
-  colon names one of your own tasks above.
-- **`all`** names no task at all - only `depends_on: [build, up]`. That is an **aggregate**: the kernel
+- **`tag`** and **`install`** name a **catalogue coordinate** - `command: "release:tag"`, with a colon. The
+  body lives in the kernel; the line only says where the task sits in your tree. A `command:` without a
+  colon names one of your own commands above.
+- **`all`** names no command at all - only `depends_on: [build, up]`. That is an **aggregate**: the kernel
   plans its dependencies and runs each as a step. It is a working example rather than a dead
   placeholder, which matters, because the aggregate is the shape people get wrong first.
 
@@ -369,11 +370,11 @@ word after the final slash, so the same registration answers for `./myctl.sh` an
 
 **`myctl.yaml`** says what commands exist, what they are called, which group they live in, what their
 options are named, which ones take an environment, what depends on what. Most phases need no Python: a
-command names a kernel coordinate (`task: "build:image"`) and the manifest holds its data.
+command names a kernel coordinate (`command: "build:image"`) and the manifest holds its data.
 
 **A body of your own** is a module-level function in a module under the block, `src/python/orchestrator/`, which
 the launcher puts on `PYTHONPATH`. Put `def build() -> int` into `src/python/orchestrator/bodies.py` and write
-`impl: "bodies:build"` in the `tasks:` block: import this module, get the attribute named after the colon.
+`impl: "bodies:build"` in the `commands:` block: import this module, get the attribute named after the colon.
 
 Everything else - the sub-application per group, the flat aliases, the help panels, the option types and
 defaults, the environment gate - is assembled from the manifest by the kernel. That is why the next

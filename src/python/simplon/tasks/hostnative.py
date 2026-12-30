@@ -13,7 +13,7 @@ reachable product needs a toolchain the kernel does not run.
 
 WHY ON THE HOST. GraalVM's native-image does not cross-compile, so a macOS binary is built on macOS and a Windows
 binary on Windows, and the GitHub-hosted machines that offer those (`runners.firn`: `github-macos-arm64`,
-`github-windows-x64`) have no docker. Every toolchain task the kernel had (`toolchain:run`, `build:model-binary`,
+`github-windows-x64`) have no docker. Every toolchain command the kernel had (`toolchain:run`, `build:model-binary`,
 `test:file`) starts a container, so none of them could run there (firn#1133, #1134, #1136 asked for this).
 
 WHAT IS PINNED, AND HOW. Each `toolchains:` name is a `kind: file` entry with `url:` and `sha256:` - the checksum
@@ -32,7 +32,7 @@ JDK 17+ can detect the Windows environment automatically", and if it cannot, nat
 MEASURED on a Windows runner: nothing here can run one; the first real release run is the measurement.
 
 THE PLATFORM IS A DIAGNOSIS, BOTH WAYS. An entry names its `platform:` (`darwin/arm64`, `windows/amd64`), and
-both tasks refuse one whose platform is not this host's: built elsewhere it would be uploaded under another
+both commands refuse one whose platform is not this host's: built elsewhere it would be uploaded under another
 platform's name, and run elsewhere it would be a green smoke of a binary nobody checked on its own machine.
 
 "NOTHING TO DO" AND "FAILED" ARE TWO ANSWERS, and a compile has a third way to look green. The entry's `path:` is
@@ -54,7 +54,7 @@ empty or missing tree on either side is red, never "no differences". A written d
 else with it (the expected tree, the file to run, its stdin, a file git tracks, git's own directory, a path out of the root through a
 symlink) is refused before anything is removed, on the resolved paths. The bytes are compared as they are on every system; on a Windows checkout, which converts text
 files to CRLF (core.autocrlf=true, si#1250), an expected tree is marked `-text` in the product's .gitattributes, and
-a file that differs only in its line endings is said so. A parameter rather than a sibling task, so the tree
+a file that differs only in its line endings is said so. A parameter rather than a sibling command, so the tree
 compared is the one this run wrote; a `test:tree` of its own is reopened when a product wants a tree compared that no
 `test:host-file` run writes.
 
@@ -98,7 +98,7 @@ from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
 from simplon.tasks import binary, fetchfile, gitops, image
 
-#: The manifest section both tasks read, and the kind `build:compile` writes (`binary`'s reader).
+#: The manifest section both commands read, and the kind `build:compile` writes (`binary`'s reader).
 SECTION = "artifacts"
 ENTRY = binary.ENTRY
 BUILD = "build:compile"
@@ -111,9 +111,9 @@ REPORT_GLOB = "TEST-*.xml"
 #: Review of si#1248: last on Gradle's line, so a task Gradle would restore FROM-CACHE (an earlier run's reports, an
 #: earlier run's verdict) runs instead.
 NO_BUILD_CACHE = "--no-build-cache"
-#: si#1248: a case's verdict, as the task says it and records it.
+#: si#1248: a case's verdict, as the command says it and records it.
 PASSED, FAILED, SKIPPED = "passed", "failed", "skipped"
-#: si#1248: the heading the task's lines open with in `$GITHUB_STEP_SUMMARY`.
+#: si#1248: the heading the command's lines open with in `$GITHUB_STEP_SUMMARY`.
 SUMMARY_HEADING = "### `{where}` on {platform}"
 
 #: Where the toolchains are unpacked, under the output root (beside `tools/bin`, not among the kinds), and the
@@ -411,18 +411,18 @@ def _toolchain(where: str, pinned: Sequence[tuple[str, fetchfile.File]], workdir
 def resolved_tag(root: Path, tag: str) -> str:
     """What `{tag}` stands for: `tag` when one was given, else the version the product's own checkout derives
     (`image.provenance`, the describe `build:image` stamps as VERSION), else "" - said by provenance's warning. The one
-    resolution both tasks use (si#1253): `test:host-file`'s `expect:` and `build:compile`'s `args:`."""
+    resolution both commands use (si#1253): `test:host-file`'s `expect:` and `build:compile`'s `args:`."""
     return tag or image.provenance(root).get(image.VERSION_ARG, "")
 
 
 def no_tag(said: str) -> str:
-    """The refusal both tasks give when `said` holds `{tag}` and `resolved_tag` found nothing: one wording, naming
+    """The refusal both commands give when `said` holds `{tag}` and `resolved_tag` found nothing: one wording, naming
     `--tag` and the `with:` key alike, since either sets the one parameter. `image.provenance` has just warned what
     git answered, in an image build's words; this says which of them do not apply here (`walk.run_key` does the
     same for a walk)."""
     return (f"{said} says {{tag}}, and no tag was given and no version could be derived from the product's own git "
             f"checkout (the warning above says what git answered; its words about VERSION/REVISION build arguments "
-            f"and the Dockerfile are build:image's, not this task's); pass --tag, or `tag:` under `with:`")
+            f"and the Dockerfile are build:image's, not this command's); pass --tag, or `tag:` under `with:`")
 
 
 def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] | None = None,
@@ -1196,7 +1196,7 @@ def read_cases(reports: Path, shown: str) -> list[tuple[str, str]] | str:
     """si#1248: every test case of the JUnit files (`REPORT_GLOB`) at the top of `reports`, as (`classname::name`,
     verdict) in file and document order; an error is `failed`. A str, saying why, where there is no case to say: no
     directory, no report, a report that is not JUnit XML, or reports that hold no case."""
-    from xml.etree import ElementTree  # lazy: only this task reads XML
+    from xml.etree import ElementTree  # lazy: only this command reads XML
 
     if not reports.is_dir():
         return f"no directory at {shown}"

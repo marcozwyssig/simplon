@@ -16,7 +16,7 @@ neither the page nor the built site is committed.
 The manifest is loaded through the real loader with the real catalogue - the same path the CLI takes -
 so a section this file asserts on is a section the running product actually has. AAA throughout.
 """
-from simplon.model.command import AggregateCommand
+from simplon.model.work import AggregateTask
 import shutil
 import subprocess
 
@@ -48,7 +48,7 @@ def product():
 
 
 def test_the_site_section_is_declared_and_valid(product):
-    """The `site:` section parses through the very validator `docs:site` runs it through."""
+    """The `site:` section parses through the very validator `build:site` runs it through."""
     # Arrange: the raw manifest data, as simplon.manifest.context.manifest_data would hand it to the task.
     import yaml
     data = ownmanifest.document()
@@ -108,8 +108,8 @@ def test_the_image_and_the_theme_are_pinned(product):
 def test_the_reference_is_written_where_hugo_reads_it(product):
     """The generated page lands inside the Hugo project's content tree.
 
-    This is the join between the two commands, and it is a join by PATH: `docs:reference` writes a file
-    and `docs:site` renders a directory, and nothing connects them except that the first path is under
+    This is the join between the two commands, and it is a join by PATH: `build:cli-reference` writes a file
+    and `build:site` renders a directory, and nothing connects them except that the first path is under
     the second. Hugo renders only what lives under its content directory, so a page written anywhere
     else is a page that silently does not appear.
     """
@@ -118,7 +118,7 @@ def test_the_reference_is_written_where_hugo_reads_it(product):
     declared = site_task.declared(ownmanifest.document())
 
     # Act
-    pinned = product.commands["build"]["reference"].with_
+    pinned = product.tasks["build"]["reference"].with_
 
     # Assert
     assert str(pinned["output"]).startswith(f"{declared.source}/content/")
@@ -132,7 +132,7 @@ def test_the_reference_output_is_pinned_off_the_command_line(product):
     A `reference` that still took a positional path would fail as a step while working by hand.
     """
     # Arrange / Act
-    spec = product.commands["build"]["reference"]
+    spec = product.tasks["build"]["reference"]
 
     # Assert
     assert "output" in spec.with_
@@ -160,22 +160,22 @@ def test_the_docs_aggregate_carries_no_body_of_its_own(product):
     still load, still run, and quietly stop planning anything.
     """
     # Arrange / Act
-    spec = product.commands["build"][DOCS_AGGREGATE]
+    spec = product.tasks["build"][DOCS_AGGREGATE]
 
     # Assert
-    assert isinstance(spec, AggregateCommand)   # runs no body of its own (si#400 4d)
+    assert isinstance(spec, AggregateTask)   # runs no body of its own (si#400 4d)
     assert spec.depends_on == EXPECTED_PLAN
 
 
 def test_both_documentation_commands_are_real_commands(product):
     """The two leaves exist under the names the aggregate plans, and each resolves to a kernel task."""
     # Arrange / Act
-    members = product.commands["build"]
+    members = product.tasks["build"]
 
     # Assert
     # since si#400 4c a coordinate's impl names its generated class
-    assert members["reference"].impl == "simplon.tasks.docs_reference:DocsReference"
-    assert members["site"].impl == "simplon.tasks.docs_site:DocsSite"
+    assert members["reference"].impl == "simplon.tasks.build_cli_reference:BuildCliReference"
+    assert members["site"].impl == "simplon.tasks.build_site:BuildSite"
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not on PATH")
@@ -191,7 +191,7 @@ def test_the_generated_half_of_the_site_is_not_committed(product):
     import yaml
     data = ownmanifest.document()
     declared = site_task.declared(data)
-    paths = [f"{declared.output}/index.html", str(product.commands["build"]["reference"].with_["output"])]
+    paths = [f"{declared.output}/index.html", str(product.tasks["build"]["reference"].with_["output"])]
 
     # Act
     verdicts = [subprocess.run(["git", "check-ignore", "-q", path], cwd=ROOT).returncode

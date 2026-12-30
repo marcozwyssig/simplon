@@ -1,13 +1,13 @@
 """Render a committed module of Typer commands from a product manifest (netctl#1434, retargeted #1437).
 
 The manifest is the MODEL: it names each task, its help, its group and any `with:` overrides. Every
-SIGNATURE is introspected from the body the task delegates to - declaring it in YAML would state it
+SIGNATURE is introspected from the body the command delegates to - declaring it in YAML would state it
 twice and let the two drift, which is the failure `impl:` already has today.
 
 Product-agnostic on purpose (netctl#1280): the only product input is the Manifest it is handed.
 
 The target framework is Typer, and the coupling to it lives HERE and in the template, nowhere else.
-Invoke was measured during design and rejected: its task listing is a flat dotted list with no panels
+Invoke was measured during design and rejected: its command listing is a flat dotted list with no panels
 and it derives short flags of its own, so netctl's help display would have had to be rebuilt by hand
 (design section 0).
 """
@@ -26,12 +26,11 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from simplon.manifest import bound, clitaxonomy, launcherenv, results, signatures
 from simplon.kernel import log
 from simplon.manifest import sources as declared_sources
-from simplon.model import task
+from simplon.model import work
 from simplon.tasks import deploy, testrun
-from simplon.model.command import AggregateCommand, TaskCommand
+from simplon.model.work import AggregateTask, Task, resolve_ref
 from simplon.manifest.context import ManifestRefused
 from simplon.manifest.load import Manifest, resolve_impl
-from simplon.model.task import resolve_ref
 
 _TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
 
@@ -131,8 +130,8 @@ def _call(target: str, params: list[_Param], *, takes_context: bool, impl: str) 
 def _docstring(spec, body: object) -> str:
     """The wrapper's docstring, which is what Typer renders as the command's help summary.
 
-    Command help wins, then the task's, then the body's docstring: an instance's own wording is instance
-    data, a template's is the fallback, and the body's is the last resort for a task nobody described
+    Task help wins, then the command's, then the body's docstring: an instance's own wording is instance
+    data, a template's is the fallback, and the body's is the last resort for a command nobody described
     (netctl#1469 spec 3.7). This replaces the rule where a non-shared body's docstring beat the
     manifest - an artefact of the reflective assembly, which bound the body itself as the callback.
     """
@@ -145,7 +144,7 @@ def _docstring(spec, body: object) -> str:
 def _kwargs(spec) -> str:
     """The registration kwargs a command carries beyond its name, as source."""
     out = []
-    if isinstance(spec, TaskCommand) and spec.passthrough_args:
+    if isinstance(spec, Task) and spec.passthrough_args:
         out.append(f"context_settings={_PASSTHROUGH_CTX!r}")
     return "".join(", " + kw for kw in out)
 
@@ -160,7 +159,7 @@ class Receiver(NamedTuple):
 
 
 def receivers(mf: Manifest, group: str, name: str,
-              spec: AggregateCommand | TaskCommand, *, exclude: str = "") -> dict[str, list[Receiver]]:
+              spec: AggregateTask | Task, *, exclude: str = "") -> dict[str, list[Receiver]]:
     """For each parameter aggregate `group name` passes (si#433): the planned leaves that take it
     UNPINNED, in plan order, each with the form ITS OWN command line gives that parameter.
 
@@ -181,7 +180,7 @@ def receivers(mf: Manifest, group: str, name: str,
     for leaf in tree.leaves():
         if leaf.name == exclude:      # si#1126: a leaf that plans is handed its own values whole
             continue
-        leaf_spec = cast(TaskCommand, leaf.spec)
+        leaf_spec = cast(Task, leaf.spec)
         params = signatures.bindable(resolve_impl(leaf_spec))
         for param in params:
             if param.name not in out or param.name in (leaf_spec.with_ or {}):
@@ -212,7 +211,7 @@ DRY_RUN_HELP = ("Rehearse the plan: run every leaf that publishes nothing, hand 
                 "publishes and takes it, and refuse before anything runs where a publishing leaf takes none.")
 
 
-#: si#1300: tasks that publish nothing and still get their `dry_run` on a rehearsal: they read what
+#: si#1300: commands that publish nothing and still get their `dry_run` on a rehearsal: they read what
 #: `release:github-attach` leaves behind, which a rehearsal does not attach, so run as they are they could only be
 #: red. Here for the command line (`rehearsal`) and for the derived release (`releasepipeline`) alike.
 REHEARSED_UNPUBLISHED: frozenset[str] = frozenset({"build:homebrew-binary-formula", "test:homebrew-binary-formula"})
@@ -227,10 +226,10 @@ class Rehearsal(NamedTuple):
 
 def rehearses(mf: Manifest, group: str, name: str, *, exclude: str = "") -> bool:
     """Whether command `group name` offers `--dry-run` (si#1124, Marco's choice (b)): its plan holds a leaf whose
-    task publishes, `exclude` (a leaf that plans) aside. A plan that publishes nothing has nothing to rehearse:
+    command publishes, `exclude` (a leaf that plans) aside. A plan that publishes nothing has nothing to rehearse:
     offered there, `--dry-run` would run it for real - `deploy all --dry-run` deploying - so it is not offered, and
     a `test` or `deploy` aggregate keeps its command line and its generated bytes."""
-    return any(cast(TaskCommand, leaf.spec).publishes
+    return any(cast(Task, leaf.spec).publishes
                for leaf in mf.plan_tree_for(name, group=group).leaves() if leaf.name != exclude)
 
 
@@ -238,7 +237,7 @@ def rehearsal(mf: Manifest, group: str, name: str, *, exclude: str = "") -> Rehe
     """How command `group name`'s plan is rehearsed (si#1124), decided once for both CLI mechanisms - the rule
     the derived release workflow already reads off `publishes:` (si#490 decision 5, si#916):
 
-    - a leaf whose task does not publish runs as it is: building and testing IS the rehearsal - but for
+    - a leaf whose command does not publish runs as it is: building and testing IS the rehearsal - but for
       `REHEARSED_UNPUBLISHED`, handed `dry_run` unless `with:` pins it (si#1300);
     - a publishing leaf that takes `dry_run` unpinned is handed its own flag for it (`signatures.shape`);
     - one that pins `dry_run: true` with `with:` is rehearsed already and handed nothing;
@@ -252,12 +251,12 @@ def rehearsal(mf: Manifest, group: str, name: str, *, exclude: str = "") -> Rehe
     flags: dict[str, str] = {}
     blocked: list[str] = []
     for leaf in mf.plan_tree_for(name, group=group).leaves():
-        spec = cast(TaskCommand, leaf.spec)
-        if leaf.name != exclude and spec.task in REHEARSED_UNPUBLISHED and DRY_RUN not in (spec.with_ or {}):
+        spec = cast(Task, leaf.spec)
+        if leaf.name != exclude and spec.command in REHEARSED_UNPUBLISHED and DRY_RUN not in (spec.with_ or {}):
             flags[leaf.name] = DRY_RUN_FLAG
         if leaf.name == exclude or not spec.publishes:
             continue
-        what = f"`{leaf.path}` ({spec.task or spec.impl})"
+        what = f"`{leaf.path}` ({spec.command or spec.impl})"
         params = {p.name: p for p in signatures.bindable(resolve_impl(spec))}
         param = params.get(DRY_RUN)
         if param is None:
@@ -300,18 +299,18 @@ def passed_options(takers: Mapping[str, list[Receiver]]) -> list[Passed]:
             for passed, receivers_of in takers.items()]
 
 
-def planning_receivers(mf: Manifest, group: str, name: str, spec: TaskCommand,
+def planning_receivers(mf: Manifest, group: str, name: str, spec: Task,
                        own: Collection[str]) -> dict[str, list[Receiver]]:
     """What a leaf that plans (si#1126) hands on: for each name it `passes:`, the leaves of its plan that take it.
 
-    What it passes is its OWN parameter - `own`, the names on its command line - so a name its task does not take
+    What it passes is its OWN parameter - `own`, the names on its command line - so a name its command does not take
     there is refused: there is no value to pass. The leaf itself is excluded, because it is handed its own values
     whole (`simplon.cli.replayed`).
     """
     foreign = [passed for passed in spec.passes if passed not in own]
     if foreign:
         raise ManifestRefused(
-            f"{group} {name}: passes {', '.join(f'`{p}`' for p in foreign)}, which its own task does not take on "
+            f"{group} {name}: passes {', '.join(f'`{p}`' for p in foreign)}, which its own command does not take on "
             f"its command line - a leaf that plans hands on its own parameters, so there is no value to pass")
     return receivers(mf, group, name, spec, exclude=mf.word_for(group, name)) if spec.passes else {}
 
@@ -345,12 +344,12 @@ def render(manifest: Manifest, *, source: str, product: str,
     uses_bound = False
     # si#757: a manifest whose commands pass no name has nothing for a launcher to forward, so its module
     # stays as it was; otherwise every command is confined to the names it (or its plan) declares. si#810: a
-    # command bound to a task the kernel derives names for (`deploy:up`) makes the launcher forward them, so
+    # task bound to a command the kernel derives names for (`deploy:up`) makes the launcher forward them, so
     # it counts as passing; what it derives is asked when it runs, so a changed environment needs no render.
     # si#1184: so does a `token: app` command, whose App token the launcher forwards.
-    passes_any = any(isinstance(spec, TaskCommand) and (spec.env_pass or spec.task in deploy.READS
+    passes_any = any(isinstance(spec, Task) and (spec.env_pass or spec.command in deploy.READS
                                                         or launcherenv.app_token(spec.token))
-                     for members in manifest.commands.values() for spec in members.values())
+                     for members in manifest.tasks.values() for spec in members.values())
     # si#873: a `sources:` secret is on the launcher's list too, so every command is confined and only
     # `support sources` keeps it; a manifest without one renders as before.
     passes_any = passes_any or any(source.secret for source in manifest.sources)
@@ -361,22 +360,22 @@ def render(manifest: Manifest, *, source: str, product: str,
     uses_rehearsal = False
     uses_signatures = False
 
-    # Every function first, so the module reads as a list of what a task IS before how it is wired.
+    # Every function first, so the module reads as a list of what a command IS before how it is wired.
     funcs = _function_names(manifest)
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         if group not in selected:
             continue
         for name, spec in members.items():
             where = f"`{group} {name}`"
             func = funcs[(group, name)]
-            if isinstance(spec, TaskCommand):
+            if isinstance(spec, Task):
                 module, attribute = spec.impl.split(":", 1)
                 if module not in imports:
                     imports.append(module)
-                impl_body = task.body_of(spec, where=where)
+                impl_body = work.body_of(spec, where=where)
                 takes_ctx = signatures.takes_context(impl_body)
                 params = _params(impl_body, spec.with_, spec.params, where=where)
-                # si#400 4c: a catalogue coordinate names its task CLASS; calling the class would only build
+                # si#400 4c: a catalogue coordinate names its command CLASS; calling the class would only build
                 # an instance and run nothing, with rc 0 - so the generated call goes through its `run`
                 is_class = isinstance(resolve_ref(spec.impl, where), type)
                 target = f"{module}.{attribute}().run" if is_class else f"{module}.{attribute}"
@@ -417,16 +416,16 @@ def render(manifest: Manifest, *, source: str, product: str,
                 # `token: app` command keeps its App token.
                 if passes_any and not testrun._runs_gates(impl_body):
                     keep = repr((*spec.env_pass, *launcherenv.app_token(spec.token)))
-                    if spec.task in deploy.READS:
+                    if spec.command in deploy.READS:
                         uses_derived = True
-                        keep = f"{keep} + _deploy.variables_kept({spec.task!r})"
+                        keep = f"{keep} + _deploy.variables_kept({spec.command!r})"
                     # si#873: what the `sources:` section derives is kept by `support sources` alone.
-                    if spec.task == declared_sources.TASK:
+                    if spec.command == declared_sources.COMMAND:
                         uses_sources = True
-                        keep = f"{keep} + _sources.variables_kept({spec.task!r})"
+                        keep = f"{keep} + _sources.variables_kept({spec.command!r})"
                     wrapped = f"_launcherenv.confined({keep}, lambda: {wrapped})"
                 if spec.depends_on:
-                    # si#1126/si#1155: a leaf that plans runs its task alone as a plan's step - `wrapped` - and its
+                    # si#1126/si#1155: a leaf that plans runs its command alone as a plan's step - `wrapped` - and its
                     # plan when typed, handing on what it `passes:` and its own line to its own step, as
                     # `simplon.cli._planning_leaf` does: the same receivers, the same mark, the same replay.
                     has_aggregate = uses_plan_args = True
@@ -469,7 +468,7 @@ def render(manifest: Manifest, *, source: str, product: str,
                     uses_rehearsal = True
                     rehearse = _rehearsed(manifest, group, name, "{}")
                     call = f"(_plan_with({name!r}, {group!r}, {rehearse}) if {DRY_RUN} else {call})"
-                if isinstance(spec, AggregateCommand) and spec.passes:
+                if isinstance(spec, AggregateTask) and spec.passes:
                     uses_plan_args = True
                     takers = receivers(manifest, group, name, spec)
                     signature = ", ".join([*(_passed_decl(option) for option in passed_options(takers)),
@@ -586,12 +585,12 @@ def _confined_plan(manifest: Manifest, name: str, group: str, call: str) -> tupl
     (si#873). With whether the module needs `_deploy` and `_sources` for it."""
     tree = manifest.plan_tree_for(name, group=group)
     keep = repr(launcherenv.of_plan(tree))
-    derived = tuple(t for t in launcherenv.tasks_of_plan(tree) if t in deploy.READS)
+    derived = tuple(t for t in launcherenv.commands_of_plan(tree) if t in deploy.READS)
     if derived:
         keep = f"{keep} + _deploy.variables_kept({', '.join(map(repr, derived))})"
-    sourced = declared_sources.TASK in launcherenv.tasks_of_plan(tree)
+    sourced = declared_sources.COMMAND in launcherenv.commands_of_plan(tree)
     if sourced:
-        keep = f"{keep} + _sources.variables_kept({declared_sources.TASK!r})"
+        keep = f"{keep} + _sources.variables_kept({declared_sources.COMMAND!r})"
     return f"_launcherenv.confined({keep}, lambda: {call})", bool(derived), sourced
 
 
@@ -657,13 +656,13 @@ def unrenderable(manifest: Manifest) -> dict[tuple[str, str], str]:
     still runs that check, which is how a product asserts no clash is hiding behind an empty report here.
     """
     out: dict[tuple[str, str], str] = {}
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         for name, spec in members.items():
-            if not isinstance(spec, TaskCommand):
+            if not isinstance(spec, Task):
                 continue
             where = f"`{group} {name}`"
             try:
-                _params(task.body_of(spec, where=where), spec.with_, spec.params, where=where)
+                _params(work.body_of(spec, where=where), spec.with_, spec.params, where=where)
             except ValueError as exc:
                 out[(group, name)] = str(exc)
     return out
@@ -701,9 +700,9 @@ def _function_names(manifest: Manifest) -> dict[tuple[str, str], str]:
     """
     out: dict[tuple[str, str], str] = {}
     owners: dict[str, list[str]] = {}
-    ambiguous = {name for name in {n for members in manifest.commands.values() for n in members}
-                 if sum(1 for members in manifest.commands.values() if name in members) > 1}
-    for group, members in manifest.commands.items():
+    ambiguous = {name for name in {n for members in manifest.tasks.values() for n in members}
+                 if sum(1 for members in manifest.tasks.values() if name in members) > 1}
+    for group, members in manifest.tasks.items():
         for name in members:
             where = f"`{group} {name}`"
             candidate = f"{group}_{name}".replace(".", "_") if name in ambiguous else name
@@ -763,17 +762,17 @@ def selection(manifest: Manifest) -> Selection:
     also described in `params:`. Counted as held back it would be dropped without a word (si#1059 review).
     """
     blocked: dict[str, list[str]] = {}
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         for name, spec in members.items():
             where = f"`{group.replace('.', ' ')} {name}`"
             tree = group.split(".", 1)[0]
-            if not isinstance(spec, TaskCommand):
+            if not isinstance(spec, Task):
                 continue
             # A ValueError is not caught: each one already names the command (`where`) and its cause, and is
             # counted where it is raised. Anything else a body module raises at import keeps its type and its
             # traceback, and is told which command it was generating.
             try:
-                body = task.body_of(spec, where=where)
+                body = work.body_of(spec, where=where)
             except ValueError:
                 raise
             except Exception as exc:

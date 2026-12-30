@@ -21,13 +21,14 @@ from simplon.manifest import context
 from simplon.tasks import completion as completion_task
 
 _MANIFEST = """
-tasks:
+words: 2
+commands:
   suite: { impl: "simplon.test_impls:nullary", help: "Run every test." }
 
 ci:
   test:
-    commands:
-      all: { task: suite }
+    tasks:
+      all: { command: suite }
 """
 
 
@@ -104,8 +105,8 @@ def test_check_returns_one_when_the_manifest_has_grown_a_command(product):
     # arrange: a generated file, then a manifest with one more command in it
     completion_task.generate()
     product.manifest_path.write_text(
-        textwrap.dedent(_MANIFEST).replace("      all: { task: suite }",
-                                           "      all: { task: suite }\n      unit: { task: suite }"),
+        textwrap.dedent(_MANIFEST).replace("      all: { command: suite }",
+                                           "      all: { command: suite }\n      unit: { command: suite }"),
         encoding="utf-8")
 
     # act
@@ -121,8 +122,8 @@ def test_check_names_the_new_command_and_the_command_that_fixes_it(product, caps
     # arrange
     completion_task.generate()
     product.manifest_path.write_text(
-        textwrap.dedent(_MANIFEST).replace("      all: { task: suite }",
-                                           "      all: { task: suite }\n      smoke: { task: suite }"),
+        textwrap.dedent(_MANIFEST).replace("      all: { command: suite }",
+                                           "      all: { command: suite }\n      smoke: { command: suite }"),
         encoding="utf-8")
     capsys.readouterr()
 
@@ -155,7 +156,7 @@ def test_the_environments_reach_the_completion_from_the_manifest(product, capsys
     product.manifest_path.write_text(textwrap.dedent(_MANIFEST) + (
         "cd:\n  default: dev\n  environments:\n"
         "    dev: { backend: local }\n    prod: { backend: local }\n"
-        "  deploy:\n    commands:\n      up: { task: suite }\n"), encoding="utf-8")
+        "  deploy:\n    tasks:\n      up: { command: suite }\n"), encoding="utf-8")
 
     # act
     completion_task.generate()

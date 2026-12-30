@@ -129,8 +129,8 @@ ProductContext = StepFactoryContext
 
 
 #: si#1126: set on the step of a leaf that plans, to that leaf's command words (`release tag`), and read - and taken
-#: out - by the command the step runs. Such a leaf (`depends_on` beside its task) runs its whole plan when a person
-#: types it; as a STEP of a plan its dependencies have already run before it, in that plan, so it runs its task
+#: out - by the command the step runs. Such a leaf (`depends_on` beside its command) runs its whole plan when a person
+#: types it; as a STEP of a plan its dependencies have already run before it, in that plan, so it runs its command
 #: alone. This is the "child-side skip-deps env guard" the v1 lock named as its forward path. It counts only where
 #: it names the command reading it: a stray export (`DELIVERY_PLANNED=0`, a value left in a shell) or a mark meant
 #: for another command is ignored, so the worst a wrong value does is run the plan. Set per STEP, not for the whole
@@ -261,7 +261,7 @@ def run_command(name: str, manifest: Plan, ctx: StepFactoryContext, *, group: st
     steps = [ctx.step_factory(leaf.name, args=given[leaf.name]) if leaf.name in given
              else ctx.step_factory(leaf.name)
              for leaf in tree.leaves()]
-    # si#1126: a leaf that plans gets its mark on its own step, so it runs its task there and not its plan again.
+    # si#1126: a leaf that plans gets its mark on its own step, so it runs its command there and not its plan again.
     steps = [_marked(step, leaf.path.replace(".", " "))
              if getattr(leaf.spec, "is_leaf", False) and getattr(leaf.spec, "depends_on", ()) else step
              for step, leaf in zip(steps, tree.leaves())]

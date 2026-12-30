@@ -29,17 +29,18 @@ Step typeOf firn.core.Class extends firn.core.NamedResource {
     "templates/m.firnt": """template M {
   file "manifest.yaml" language yaml {
     |product: demo
-    |tasks:
+    |words: 2
+    |commands:
     |  probe: { impl: "probe:run" }
     |ci:
     |  test:
-    |    commands:
+    |    tasks:
     for s : `p.Step` {
       if s.needs {
         |      ${s.name}: { help: "every step", depends_on: [<<for n : s.needs sep ", ">>${n}<<end>>] }
       }
       if not s.needs {
-        |      ${s.name}: { task: probe, help: "a step" }
+        |      ${s.name}: { command: probe, help: "a step" }
       }
     }
   }
@@ -108,7 +109,7 @@ def test_show_prints_what_firn_made_and_help_works(product):
     shown, starts = call("support", "model", "show")
     assert shown.returncode == 0 and starts == 1, shown.stdout + shown.stderr
     assert "firn accepts" not in shown.stderr          # nothing wrong, so firn's tally is not shown either
-    assert list(yaml.safe_load(shown.stdout)["ci"]["test"]["commands"]) == sorted([*_STEPS, "all"], key=shown.stdout.index)
+    assert list(yaml.safe_load(shown.stdout)["ci"]["test"]["tasks"]) == sorted([*_STEPS, "all"], key=shown.stdout.index)
     assert call("support", "model", "show")[0].stdout == shown.stdout
     helped, _ = call("help")
     assert helped.returncode == 0 and "support" in helped.stdout and _left(root) == []

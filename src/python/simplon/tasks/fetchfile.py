@@ -6,7 +6,7 @@ ignores, and the image build takes it from there. A Dockerfile that downloads it
 scratch` + `ADD --checksum`) caches well - measured 4.5 s against 29 s - but cannot build offline, and
 fetches it again after every builder-cache prune. `simplon.adapters.fetch.download` and
 `simplon.adapters.checksum.sha256_of` already did both halves as library functions; what was missing is a
-coordinate a manifest can name without a task body of its own, which firn's adr/0008 rules out.
+coordinate a manifest can name without a command body of its own, which firn's adr/0008 rules out.
 
 WHAT A PRODUCT STATES, ONCE. A `kind: file` entry in `artifacts:` carries the `url`, its `sha256` and the
 `path` the file lives at. An image whose `contexts:` names the entry gets the file's directory as a
@@ -21,7 +21,7 @@ names both, rather than downloading something nobody checked.
 
 THE URL IS PART OF "ALREADY THERE" (si#493). The sha256 alone cannot see a moved version: the old archive
 still matches the old sha256 while the url now names another file, and this module answered "nothing to
-fetch" and built the old archive under the new version. So every file this task leaves - under `path` and
+fetch" and built the old archive under the new version. So every file this command leaves - under `path` and
 in the download cache - carries a record beside it, `<file>.url`, naming the url its bytes were verified
 against, and a file counts as there only when its sha256 AND its record match the declaration. Otherwise
 the url is fetched and the checksum rules on what it serves now: a moved version with an old sha256 fails
@@ -98,7 +98,7 @@ included.
     reported with why no token was sent, because GitHub answers 404 for a private asset that is there. So is a 404 for a
     github.com url that is not quite an asset's (`www.`, a query, `latest`), with the form that is.
 The step's token is derived by the loader for an entry with such a mirror (`artifactsection.mirrored_on_github`), not
-declared in the catalogue. REJECTED: `token: github` on the task, which would hand it to every fetch of a public file.
+declared in the catalogue. REJECTED: `token: github` on the command, which would hand it to every fetch of a public file.
 
 THE RELEASE OF ANOTHER REPOSITORY IS READ WITH A SECRET THE ENTRY NAMES (si#1057, asked for by netctl and firn).
 `token_from: TOOLS_TOKEN` is the name of an environment variable, never the token, and it is for `url:` alone.
@@ -138,10 +138,10 @@ from simplon.manifest.layout import validate_relative_dir
 from simplon.kernel import log, secrets
 from simplon.tasks import gitops
 
-#: The manifest section this task reads.
+#: The manifest section this command reads.
 SECTION = "artifacts"
 
-#: The kind this task reads; its keys, their shapes and what `build:fetch` needs are the generated schema's.
+#: The kind this command reads; its keys, their shapes and what `build:fetch` needs are the generated schema's.
 ENTRY = artifactschema.FileEntry
 
 #: What `url` writes where the version read through `version_from` goes.
@@ -440,7 +440,7 @@ def fetch(name: str = "") -> int:
 
 
 def without_token(name: str, reader: str) -> int:
-    """`fetch` for `reader`, a task that runs the product's own build in the same step: no token is read for it, not
+    """`fetch` for `reader`, a command that runs the product's own build in the same step: no token is read for it, not
     even one the host has (si#1309)."""
     why = (f"`{reader}` runs the product's build in the same step, so it reads no token. Run `build:fetch` for "
            f"'{name}' before it in the same job, or have the download cache hold the file")

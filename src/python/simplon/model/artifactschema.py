@@ -54,7 +54,7 @@ REFINES: dict[str, str] = {
 
 
 class Port(NamedTuple):
-    """One port of a catalogue task (si#344 C.1): its name, `input` or `output`, the kind it accepts (and
+    """One port of a catalogue command (si#344 C.1): its name, `input` or `output`, the kind it accepts (and
     every kind refining it), the body parameter that receives the bound artifact's name ("" for none) and
     the keys it needs on the entry it reads."""
 
@@ -65,7 +65,7 @@ class Port(NamedTuple):
     needs: tuple[str, ...]
 
 
-#: Each catalogue task that takes or gives an artifact -> its ports, inputs first.
+#: Each catalogue command that takes or gives an artifact -> its ports, inputs first.
 PORTS: dict[str, tuple[Port, ...]] = {
     "test:gate": (
         Port("binary", "input", "binary", "binary", ("path", "platform", )),
@@ -88,14 +88,14 @@ PORTS: dict[str, tuple[Port, ...]] = {
     "support:firn-regions-move": (
         Port("library", "input", "file", "library", ("path", )),
     ),
-    "docs:site": (
+    "build:site": (
         Port("pages", "input", "file", "", ()),
         Port("site", "output", "site", "", ()),
     ),
-    "docs:reference": (
+    "build:cli-reference": (
         Port("page", "output", "file", "", ("path", )),
     ),
-    "docs:acceptance": (
+    "build:acceptance-page": (
         Port("page", "output", "file", "", ("path", )),
     ),
     "test:image": (
@@ -295,13 +295,13 @@ PORTS: dict[str, tuple[Port, ...]] = {
     ),
 }
 
-#: si#789, rule 6: the (task, input port) pairs whose body holds the artifact the port reads against the evidence
+#: si#789, rule 6: the (command, input port) pairs whose body holds the artifact the port reads against the evidence
 #: the command consumes. Only there is a test about an artifact the same command produced beside it a test about it.
 VERIFIED_AGAINST_EVIDENCE: frozenset[tuple[str, str]] = frozenset({
     ("release:image", "archive"),
 })
 
-#: si#938, rule 6: the (task, evidence port) pairs whose body holds every reference it publishes against what the
+#: si#938, rule 6: the (command, evidence port) pairs whose body holds every reference it publishes against what the
 #: bound evidence ran (`results.untested`). Only these must be bound under `ci: release:` with nothing else consumed.
 COMPARES_EVIDENCE: frozenset[tuple[str, str]] = frozenset({
     ("release:open-vsx", "evidence"),
@@ -313,9 +313,9 @@ COMPARES_EVIDENCE: frozenset[tuple[str, str]] = frozenset({
     ("release:github-attach", "evidence"),
 })
 
-#: si#916: each catalogue task -> the token scopes its step needs beyond `contents: read`, as GitHub's
+#: si#916: each catalogue command -> the token scopes its step needs beyond `contents: read`, as GitHub's
 #: `permissions:` spells them. A derived promotion job (`releasepipeline`) carries them as its own, and the
-#: release job the union over the tasks it runs (si#984); a task with none is no entry.
+#: release job the union over the commands it runs (si#984); a command with none is no entry.
 PERMISSIONS: dict[str, dict[str, str]] = {
     "vcs:maven-pin": {"contents": "write", "pull-requests": "write", "actions": "write", "packages": "read"},
     "test:failures": {"checks": "write"},
@@ -341,14 +341,14 @@ PERMISSIONS: dict[str, dict[str, str]] = {
     "release:github-publish": {"contents": "write"},
 }
 
-#: si#1436: the catalogue tasks that read the history or the tags of the repository and not only the content of the
+#: si#1436: the catalogue commands that read the history or the tags of the repository and not only the content of the
 #: commit. A derived ci.yml runs them even where `ci: take_over:` took over another run (`cipipeline`).
 READS_HISTORY: frozenset[str] = frozenset({
     "test:release-notes",
     "test:stale-branch",
 })
 
-#: Every catalogue task -> the body the model names. Since si#400 4c the one place a body is named.
+#: Every catalogue command -> the body the model names. Since si#400 4c the one place a body is named.
 BODIES: dict[str, str] = {
     "vcs:commit": "simplon.tasks.vcs:commit",
     "vcs:push": "simplon.tasks.vcs:push",
@@ -399,11 +399,11 @@ BODIES: dict[str, str] = {
     "support:launchers": "simplon.tasks.launchers:generate",
     "support:workflows": "simplon.tasks.workflows:generate",
     "support:default-branch": "simplon.tasks.defaultbranch:rename",
-    "docs:render": "simplon.tasks.docs:render",
-    "docs:site": "simplon.tasks.site:build",
-    "docs:reference": "simplon.tasks.cliref:reference",
-    "docs:acceptance": "simplon.tasks.acceptance:document",
-    "docs:workflows-census": "simplon.tasks.workflowscensus:census",
+    "build:documents": "simplon.tasks.docs:render",
+    "build:site": "simplon.tasks.site:build",
+    "build:cli-reference": "simplon.tasks.cliref:reference",
+    "build:acceptance-page": "simplon.tasks.acceptance:document",
+    "support:workflows-census": "simplon.tasks.workflowscensus:census",
     "test:image": "simplon.tasks.image:smoke",
     "test:image-provenance": "simplon.tasks.imageprovenance:check",
     "build:image": "simplon.tasks.image:build",
@@ -857,4 +857,4 @@ def validate(kind: str, body: Mapping[str, object]) -> ArtifactEntry:
     if kind == "pushed":
         return PushedEntry.model_validate(body)
     raise KeyError(kind)
-# Generated by firn, do not edit outside protected regions. id=[ArtifactSchema:,7a5af46057c54f7a]
+# Generated by firn, do not edit outside protected regions. id=[ArtifactSchema:,8432f30d9311fc1d]

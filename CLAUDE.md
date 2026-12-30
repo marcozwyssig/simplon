@@ -20,12 +20,13 @@ data, the kernel supplies the mechanism.
 - **When a capability belongs to no single product, it belongs in the kernel.**
   A kernel change reaches simplon as a version bump of the pin, for every
   product at once.
-- **The catalogue gives the task, the product names the command.** Command
-  groups are the kernel's; a product contributes members to them. Adding a
-  command to an existing group is a manifest edit. Cite a task by its
-  coordinate, not by one product's command word.
+- **The catalogue gives the command, the product names the task.** A command is
+  what simplon offers, a task is its instance in a product. Groups are the
+  kernel's; a product contributes tasks to them. Adding a task to an existing
+  group is a manifest edit. Cite a command by its coordinate, not by the word
+  one product gave its task.
 - **The cost of moving a mechanism into the kernel is visible and accepted:**
-  the help text a kernel task renders is the kernel's wording. The product keeps
+  the help text a kernel command renders is the kernel's wording. The product keeps
   its own phrasing in the manifest's `help:`.
 
 ## The launcher is the one way in

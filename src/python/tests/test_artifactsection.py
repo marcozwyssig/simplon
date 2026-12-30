@@ -117,7 +117,7 @@ def test_the_catalogue_is_the_authority_at_load():
 def test_the_loader_checks_against_the_catalogues_kinds():
     # act / assert
     with pytest.raises(ValueError, match="declares `kind: widget`, which the catalogue does not declare"):
-        manifest.load("product: demo\nartifacts:\n  app: { kind: widget }\n", catalogue=catalogue.load(),
+        manifest.load("product: demo\nwords: 2\nartifacts:\n  app: { kind: widget }\n", catalogue=catalogue.load(),
                       manifest_path="demo.yaml")
 
 
@@ -136,7 +136,7 @@ def test_a_use_of_an_entry_of_another_kind_names_both_kinds():
 
     # assert
     assert str(caught.value) == (
-        "demo.yaml: 'artifacts.app' is of kind 'image', and this task reads a 'directory' or a kind that "
+        "demo.yaml: 'artifacts.app' is of kind 'image', and this command reads a 'directory' or a kind that "
         "refines it - name an entry of that kind, or change the entry's `kind:`")
 
 
@@ -232,7 +232,7 @@ def test_a_broken_schema_names_its_recovery(monkeypatch):
 def test_every_reader_module_names_exactly_the_coordinates_the_catalogue_routes_to_it():
     # arrange: a coordinate passed to `entry` is how a body learns its needs; a wrong one would apply
     # another reader's needs, so each module's literals are held to the catalogue
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
     routed: dict[str, set[str]] = {}
     for coordinate in artifactschema.READERS:
         # the body's module, as the model names it - since si#400 4c the catalogue's `impl` names the class

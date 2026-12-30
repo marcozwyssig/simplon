@@ -29,7 +29,7 @@ that the tree was touched.
 
 IT RULES ON WHAT REGENERATING CHANGED, NOT ON HOW THE TREE DIFFERS FROM HEAD (si#746, Marco's decision
 of 2026-11-18). Until then it ran `git diff` against HEAD after regenerating, which on a dirty tree said
-three false things: an uncommitted edit to a hand-written module beside the generated task classes was
+three false things: an uncommitted edit to a hand-written module beside the generated command classes was
 "not what `build model` produces" (no command could fix it); a file regenerated and not yet committed,
 byte for byte what its command writes, was "not what its command produces"; and a hand edit that
 regeneration overwrote back to HEAD's bytes was green. So the files under each entry are read before

@@ -174,8 +174,8 @@ def _gate_command() -> str:
     by the test named above, and pinning it a second time here would turn a rename into two failures
     saying the same thing - and would make this helper's own promise false.
     """
-    commands = _manifest()["ci"]["test"]["commands"]
-    placed = [name for name, spec in commands.items() if spec.get("task") == COORDINATE]
+    commands = _manifest()["ci"]["test"]["tasks"]
+    placed = [name for name, spec in commands.items() if spec.get("command") == COORDINATE]
     assert len(placed) == 1, (
         f"simplon's `test` group no longer instantiates {COORDINATE} exactly once - found {placed}; si#8 "
         f"is about this manifest being where the kernel's own gate is placed")
@@ -279,8 +279,8 @@ def test_theManifestPlacesTheKernelsOwnTypeGate() -> None:
     # assert: a command in the `test` group instantiates the coordinate. Reading the manifest rather than
     # the loaded model is deliberate - what si#8 is about is the DECLARATION being present in this file,
     # and a command that merely resolves would still be one somebody could delete here without noticing.
-    commands = data["ci"]["test"]["commands"]
-    assert commands["typecheck-python"]["task"] == COORDINATE
+    commands = data["ci"]["test"]["tasks"]
+    assert commands["typecheck-python"]["command"] == COORDINATE
 
 
 def test_everyWorkflowThatVerifiesThisTreeAlsoRunsTheGate() -> None:
@@ -312,7 +312,7 @@ def test_a_suite_cell_without_its_type_gate_cell_is_red() -> None:
     # its interpreter, and the main job's own gate does not stand in for a hosted 3.14.
     data = ownmanifest.document()
     edited = copy.deepcopy(data)
-    del edited["ci"]["test"]["commands"]["typecheck-python"]["ci"]
+    del edited["ci"]["test"]["tasks"]["typecheck-python"]["ci"]
     loaded = manifest_mod.load(yaml.safe_dump(edited), catalogue=catalogue_mod.load())
     ci = next(w for w in workflows.assemble(loaded, edited, product="simplon", root=ROOT,
                                                 start_image=ownmanifest.START_IMAGE)

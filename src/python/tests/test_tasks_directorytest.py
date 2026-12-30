@@ -12,6 +12,7 @@ from simplon.manifest.context import ProductContext, TaskRefused
 from simplon.tasks import directorytest
 
 MANIFEST = """product: demo
+words: 2
 artifacts:
   site: { kind: site, path: build/website/site, asset_name: "demo-{tag}-site.tar.gz" }
   tree: { kind: directory, path: build/tree }

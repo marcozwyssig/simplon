@@ -13,13 +13,14 @@ import textwrap
 
 import pytest
 
-from simplon.model import command
+from simplon.model import work
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest
 
 _OK = """
 product: demo
-tasks:
+words: 2
+commands:
   fmt: { impl: "demo.impls:fmt", help: "Format the sources." }
   lint: { impl: "demo.impls:lint", help: "Lint the sources." }
   build: { impl: "demo.impls:build", help: "Build the artefacts." }
@@ -28,17 +29,17 @@ tasks:
 
 ci:
   code:
-    commands:
-      fmt: { task: "fmt" }
-      lint: { task: "lint" }
+    tasks:
+      fmt: { command: "fmt" }
+      lint: { command: "lint" }
   build:
-    commands:
-      build: { task: "build" }
+    tasks:
+      build: { command: "build" }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
-      down: { task: "down" }
+    tasks:
+      up: { command: "up" }
+      down: { command: "down" }
 """
 
 
@@ -53,8 +54,8 @@ def test_load_reads_the_groups_tree_as_membership_and_specs():
     # ... and the field the deleted `env_groups:` key used to fill says the same, derived from that tree
     assert mf.env_groups == frozenset({"deploy"})
     # ... and `commands` is the nested spec tree, resolved via spec_for(group, name)
-    assert set(mf.commands) == {"code", "build", "deploy"}
-    assert set(mf.commands["code"]) == {"fmt", "lint"}
+    assert set(mf.tasks) == {"code", "build", "deploy"}
+    assert set(mf.tasks["code"]) == {"fmt", "lint"}
     assert mf.spec_for("code", "fmt").impl == "demo.impls:fmt"
     assert mf.spec_for("code", "fmt").help == "Format the sources."
 
@@ -88,13 +89,13 @@ def test_load_rejects_a_manifest_with_no_commands():
     # arrange / act / assert: a manifest placing no command under `ci:`, `cd:` or `support:` (unknown
     # top-level keys are ignored)
     with pytest.raises(ValueError, match="declares no commands under ci:, cd: or support:"):
-        manifest.load("product: demo\n")
+        manifest.load("product: demo\nwords: 2\n")
 
 
 def test_load_refuses_a_document_that_does_not_parse_by_naming_the_mark():
     # arrange: the si#222 shape - two stray characters in front of the opening `#`, so line 1 stops
     # being a comment and the mapping below it is a parse error rather than a section
-    text = "00# the header comment\n\nproduct: demo\n"
+    text = "00# the header comment\n\nproduct: demo\nwords: 2\n"
 
     # act / assert: a refusal carrying the parser's OWN mark and problem, not a `yaml.YAMLError`
     # eight frames deep (a YAMLError is not a ValueError, so this raises clause is the assertion)
@@ -111,7 +112,7 @@ def test_load_refuses_a_document_that_does_not_parse_by_naming_the_mark():
 def test_load_names_the_construct_the_parser_was_inside_when_it_gave_up():
     # arrange: a tab where the indentation should be - the slip a human makes in a file they are
     # editing, and the shape whose `problem` alone ("found character '\t'") says nothing about WHERE
-    text = "ci:\n\tcode: {}\n"
+    text = "words: 2\nci:\n\tcode: {}\n"
 
     # act / assert: yaml's own context clause is carried, not dropped
     with pytest.raises(ValueError) as caught:
@@ -124,7 +125,7 @@ def test_load_names_the_construct_the_parser_was_inside_when_it_gave_up():
 def test_load_refuses_a_document_with_a_control_character_without_printing_a_placeholder():
     # arrange: a stray control character (a bad paste, a half-written file) - the ONE parse failure
     # that carries no mark, and whose `str()` embeds yaml's "<unicode string>" stream name
-    text = "product: demo\n\x01ci: {}\n"
+    text = "product: demo\nwords: 2\n\x01ci: {}\n"
 
     # act
     with pytest.raises(ValueError) as caught:
@@ -136,13 +137,14 @@ def test_load_refuses_a_document_with_a_control_character_without_printing_a_pla
     assert "<unicode string>" not in message
     assert "/repo/swi.yaml" in message
     assert "special characters are not allowed" in message
-    assert "position 14" in message
+    assert "position 23" in message
 
 
 # A name owned by two groups, each nesting its OWN spec - the #519 shape (netctl: `test all` runs every test
 # stage, `deploy all` stays the full e2e bring-up). Nesting resolves the collision; no dotted keys.
 _DUPLICATE_OK = """
-tasks:
+words: 2
+commands:
   unit: { impl: "demo.impls:unit", help: "Unit gate." }
   all: { impl: "demo.impls:test_all", help: "Run every test stage." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
@@ -150,14 +152,14 @@ tasks:
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
-      all: { task: "all" }
+    tasks:
+      unit: { command: "unit" }
+      all: { command: "all" }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
-      all: { task: "deploy-all" }
+    tasks:
+      up: { command: "up" }
+      all: { command: "deploy-all" }
 """
 
 
@@ -194,32 +196,34 @@ def test_path_by_name_returns_the_dotted_path_for_a_unique_owner_only():
 def test_load_rejects_a_group_member_with_an_empty_spec():
     # arrange: `lint` is a member of code but carries no impl/help (an empty spec body)
     text = ("""
-tasks:
+words: 2
+commands:
   fmt: { impl: "m:f", help: "x" }
 
 ci:
   code:
-    commands:
-      fmt: { task: "fmt" }
+    tasks:
+      fmt: { command: "fmt" }
       lint: {}
 """)
 
     # act / assert: an empty spec fails loudly, naming the owning group + command. A command is an
     # instance of a task, so "empty" now means it names neither one nor a plan.
-    with pytest.raises(ValueError, match="command 'code lint' declares neither `task:` nor `depends_on:`"):
+    with pytest.raises(ValueError, match="task 'code lint' declares neither `command:` nor `depends_on:`"):
         manifest.load(text)
 
 
 def test_load_rejects_a_command_with_a_missing_help():
     # arrange: fmt has an impl but no help
     text = """
-tasks:
+words: 2
+commands:
   fmt: { impl: "m:f" }
 
 ci:
   code:
-    commands:
-      fmt: { task: "fmt" }
+    tasks:
+      fmt: { command: "fmt" }
 """
 
     # act / assert
@@ -230,7 +234,7 @@ ci:
 @pytest.mark.parametrize("bad_impl", ["nocolon", ":func", "module:", "a:b:c"])
 def test_load_rejects_a_malformed_impl_reference(bad_impl):
     # arrange: an impl that is not a clean "module:function"
-    text = f"tasks:\n  fmt: {{ impl: '{bad_impl}', help: 'x' }}\nci:\n  code:\n    commands:\n      fmt: {{ task: fmt }}\n"
+    text = f"words: 2\ncommands:\n  fmt: {{ impl: '{bad_impl}', help: 'x' }}\nci:\n  code:\n    tasks:\n      fmt: {{ command: fmt }}\n"
 
     # act / assert
     with pytest.raises(ValueError, match="module:function"):
@@ -239,7 +243,7 @@ def test_load_rejects_a_malformed_impl_reference(bad_impl):
 
 def test_resolve_impl_imports_the_module_and_returns_the_function():
     # arrange: an impl reference to a real importable function (stdlib, so the test needs no product code)
-    spec = command.TaskCommand(impl="json:dumps", help="x")
+    spec = work.Task(impl="json:dumps", help="x")
 
     # act
     fn = manifest.resolve_impl(spec)
@@ -251,7 +255,7 @@ def test_resolve_impl_imports_the_module_and_returns_the_function():
 
 def test_resolve_impl_raises_a_clear_error_on_a_missing_module():
     # arrange
-    spec = command.TaskCommand(impl="no_such_module_xyz:foo", help="x")
+    spec = work.Task(impl="no_such_module_xyz:foo", help="x")
 
     # act / assert
     with pytest.raises(ValueError, match="cannot import module"):
@@ -260,7 +264,7 @@ def test_resolve_impl_raises_a_clear_error_on_a_missing_module():
 
 def test_resolve_impl_raises_a_clear_error_on_a_missing_function():
     # arrange
-    spec = command.TaskCommand(impl="json:no_such_function_xyz", help="x")
+    spec = work.Task(impl="json:no_such_function_xyz", help="x")
 
     # act / assert
     with pytest.raises(ValueError, match="has no attribute"):
@@ -287,7 +291,7 @@ def test_load_ignores_other_unknown_top_level_keys():
     mf = manifest.load(text)
 
     # assert: only `composites` gets the targeted rejection; everything else stays ignored
-    assert set(mf.commands) == {"code", "build", "deploy"}
+    assert set(mf.tasks) == {"code", "build", "deploy"}
 
 
 # --- depends_on (#895): the command dependency model -------------------------------------------------
@@ -299,7 +303,8 @@ def test_load_ignores_other_unknown_top_level_keys():
 # the same stop_on_failure, which loader rule 6 (netctl#1319) requires of two aggregates in ONE plan.
 _DEPS = """
 product: demo
-tasks:
+words: 2
+commands:
   install: { impl: "demo.impls:install", help: "Install host prereqs." }
   build: { impl: "demo.impls:build", help: "Build the artefacts." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
@@ -307,15 +312,15 @@ tasks:
 
 ci:
   build:
-    commands:
-      install: { task: "install" }
-      build: { task: "build" }
+    tasks:
+      install: { command: "install" }
+      build: { command: "build" }
       prep: { help: "Install + build.", depends_on: ["install", "build"] }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
-      seed: { task: "seed" }
+    tasks:
+      up: { command: "up" }
+      seed: { command: "seed" }
       stage:
         help: "Prep + deploy up."
         depends_on: ["prep", "up"]
@@ -335,8 +340,8 @@ def test_load_reads_depends_on_and_stop_on_failure_defaulting_to_empty_and_false
     assert mf.spec_for("build", "prep").depends_on == ("install", "build")
     assert mf.spec_for("deploy", "bringup").depends_on == ("stage", "prep", "seed")
     assert mf.spec_for("deploy", "bringup").stop_on_failure is True
-    # since si#400 4d a leaf is a TaskCommand and has neither field; an aggregate's flag defaults to False
-    assert isinstance(mf.spec_for("build", "install"), command.TaskCommand)
+    # since si#400 4d a leaf is a Task and has neither field; an aggregate's flag defaults to False
+    assert isinstance(mf.spec_for("build", "install"), work.Task)
     assert mf.spec_for("build", "prep").stop_on_failure is False
 
 
@@ -381,19 +386,20 @@ def test_plan_for_rejects_an_unknown_command_name():
 def test_plan_for_disambiguates_an_ambiguous_root_via_the_group_keyword():
     # arrange: `all` is owned by test AND deploy (the #519 shape), so the bare name cannot resolve
     text = """
-tasks:
+words: 2
+commands:
   unit: { impl: "demo.impls:unit", help: "Unit gate." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
+    tasks:
+      unit: { command: "unit" }
       all: { help: "Every test stage.", depends_on: ["unit"] }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
       all: { help: "Full bring-up.", depends_on: ["up"] }
 """
     mf = manifest.load(text)
@@ -410,39 +416,41 @@ def test_load_rejects_a_dependency_naming_an_unknown_command():
     text = _DEPS.replace('depends_on: ["install", "build"]', 'depends_on: ["nope", "build"]')
 
     # act / assert: the error names the owning command and the bad dependency
-    with pytest.raises(ValueError, match="command 'build.prep': dependency 'nope' is not a command"):
+    with pytest.raises(ValueError, match="task 'build.prep': dependency 'nope' is not a task"):
         manifest.load(text)
 
 
 def test_load_rejects_a_dependency_naming_an_ambiguous_command():
     # arrange: `all` is owned by two groups, so no bare dependency can name it
     text = """
-tasks:
+words: 2
+commands:
   all: { impl: "demo.impls:test_all", help: "Every test stage." }
   deploy-all: { impl: "demo.impls:deploy_all", help: "Full bring-up." }
 
 ci:
   test:
-    commands:
-      all: { task: "all" }
+    tasks:
+      all: { command: "all" }
 cd:
   deploy:
-    commands:
-      all: { task: "deploy-all" }
+    tasks:
+      all: { command: "deploy-all" }
       combo: { help: "Aggregate over an ambiguous name.", depends_on: ["all"] }
 """
 
     # act / assert
-    with pytest.raises(ValueError, match="command 'deploy.combo': dependency 'all' is ambiguous"):
+    with pytest.raises(ValueError, match="task 'deploy.combo': dependency 'all' is ambiguous"):
         manifest.load(text)
 
 
 def test_load_rejects_a_dependency_cycle_naming_its_path():
     # arrange: a -> b -> a
     text = """
+words: 2
 ci:
   code:
-    commands:
+    tasks:
       a: { help: "A.", depends_on: ["b"] }
       b: { help: "B.", depends_on: ["a"] }
 """
@@ -458,16 +466,17 @@ ci:
 
 _FIRN_TOOLCHAIN = """
 product: p
-tasks:
+words: 2
+commands:
   t: { impl: "m:f" }
 ci:
   build:
-    commands:
-      toolchain: { task: t, help: "Build the toolchain image." }
-      compile: { task: t, help: "Compile." }
+    tasks:
+      toolchain: { command: t, help: "Build the toolchain image." }
+      compile: { command: t, help: "Compile." }
 cd:
   deploy:
-    commands:
+    tasks:
       dev: { depends_on: [%s], help: "Bring up a dev box." }
 """
 
@@ -529,12 +538,12 @@ def test_plan_for_and_plan_tree_for_agree_over_qualified_and_bare_spellings_of_o
 
 def test_a_qualified_dependency_naming_no_command_is_refused_with_what_the_group_holds():
     # act / assert: a member the group does not hold
-    with pytest.raises(ValueError, match=r"command 'deploy.dev': dependency 'build nope' names no command - "
+    with pytest.raises(ValueError, match=r"task 'deploy.dev': dependency 'build nope' names no task - "
                                          r"group 'build' holds: compile, toolchain"):
         _firn('"build nope"')
     # act / assert: a group the manifest does not declare
-    with pytest.raises(ValueError, match=r"command 'deploy.dev': dependency 'nogroup toolchain' names no "
-                                         r"command - the manifest has no group 'nogroup'"):
+    with pytest.raises(ValueError, match=r"task 'deploy.dev': dependency 'nogroup toolchain' names no "
+                                         r"task - the manifest has no group 'nogroup'"):
         _firn('"nogroup toolchain"')
 
 
@@ -543,20 +552,21 @@ def test_a_bare_ambiguous_dependency_is_still_refused_and_names_the_qualified_sp
     with pytest.raises(ValueError) as refused:
         _firn("toolchain")
     said = str(refused.value)
-    assert "command 'deploy.dev': dependency 'toolchain' is ambiguous (owned by groups ['build', 'support'])" in said
+    assert "task 'deploy.dev': dependency 'toolchain' is ambiguous (owned by groups ['build', 'support'])" in said
     assert "'build toolchain'" in said and "'support toolchain'" in said
 
 
 def test_a_cycle_through_qualified_dependencies_is_refused():
     # arrange: two `all`s, each depending on the other by its group path
     text = """
+words: 2
 ci:
   test:
-    commands:
+    tasks:
       all: { help: "A.", depends_on: ["deploy all"] }
 cd:
   deploy:
-    commands:
+    tasks:
       all: { help: "B.", depends_on: ["test all"] }
 """
 
@@ -569,18 +579,19 @@ cd:
 def test_a_qualified_dependency_into_a_nested_group_is_spelt_with_every_segment():
     # arrange: `generate` in `support.tasks` and in `build` - the path is two words, as the CLI types it
     text = """
-tasks:
+words: 2
+commands:
   g: { impl: "m:g", help: "G." }
 ci:
   build:
-    commands:
-      generate: { task: g }
+    tasks:
+      generate: { command: g }
       all: { help: "All.", depends_on: ["support tasks generate"] }
 support:
   groups:
     tasks:
-      commands:
-        generate: { task: g }
+      tasks:
+        generate: { command: g }
 """
 
     # act
@@ -594,36 +605,38 @@ support:
 def test_load_takes_a_command_that_both_instantiates_a_task_and_plans_others():
     # arrange: si#1126 lifted the v1 lock - a leaf may plan its dependencies before its own task
     text = ("""
-tasks:
+words: 2
+commands:
   fmt: { impl: "m:f", help: "x" }
   fix: { impl: "m:g", help: "y" }
 
 ci:
   code:
-    commands:
-      fmt: { task: "fmt" }
-      fix: { task: "fix", depends_on: ["fmt"] }
+    tasks:
+      fmt: { command: "fmt" }
+      fix: { command: "fix", depends_on: ["fmt"] }
 """)
 
     # act
-    spec = manifest.load(text).commands["code"]["fix"]
+    spec = manifest.load(text).tasks["code"]["fix"]
 
     # assert: the leaf it was, carrying the plan
-    assert isinstance(spec, command.TaskCommand)
-    assert (spec.task, spec.depends_on) == ("fix", ("fmt",))
+    assert isinstance(spec, work.Task)
+    assert (spec.command, spec.depends_on) == ("fix", ("fmt",))
 
 
 def test_load_still_rejects_a_command_with_neither_a_task_nor_depends_on():
     # arrange: a command that names no body and plans nothing is neither a leaf nor an aggregate
     text = """
+words: 2
 ci:
   code:
-    commands:
+    tasks:
       fmt: { help: "x" }
 """
 
     # act / assert: it is refused by name, and the message says which of the two it has to pick
-    with pytest.raises(ValueError, match="command 'code fmt' declares neither `task:` nor `depends_on:`"):
+    with pytest.raises(ValueError, match="task 'code fmt' declares neither `command:` nor `depends_on:`"):
         manifest.load(text)
 
 
@@ -631,18 +644,19 @@ def test_load_rejects_an_aggregate_declaring_passthrough_args():
     # arrange: a passthrough command forwards trailing args to ONE tool; an aggregate's plan runs each
     # leaf as its own subprocess, so there is no single forwarding target (#896)
     text = ("""
-tasks:
+words: 2
+commands:
   fmt: { impl: "m:f", help: "x" }
 
 ci:
   code:
-    commands:
-      fmt: { task: "fmt" }
+    tasks:
+      fmt: { command: "fmt" }
       fix: { help: "y", depends_on: ["fmt"], passthrough_args: true }
 """)
 
     # act / assert
-    with pytest.raises(ValueError, match="command 'code.fix': passthrough_args cannot combine with depends_on"):
+    with pytest.raises(ValueError, match="task 'code.fix': passthrough_args cannot combine with depends_on"):
         manifest.load(text)
 
 
@@ -650,13 +664,14 @@ def test_load_reads_keep_awake_defaulting_to_false():
     # arrange: an aggregate whose plan runs for many minutes declares that the host must not idle-sleep
     # while it runs (netctl#1238); everything else defaults to False
     text = ("""
-tasks:
+words: 2
+commands:
   jar: { impl: "m:f", help: "x" }
 
 ci:
   build:
-    commands:
-      jar: { task: "jar" }
+    tasks:
+      jar: { command: "jar" }
       images: { help: "y", depends_on: ["jar"], keep_awake: true }
 """)
 
@@ -665,24 +680,25 @@ ci:
 
     # assert
     assert mf.spec_for("build", "images").keep_awake is True
-    assert isinstance(mf.spec_for("build", "jar"), command.TaskCommand)   # a leaf has no `keep_awake` (si#400 4d)
+    assert isinstance(mf.spec_for("build", "jar"), work.Task)   # a leaf has no `keep_awake` (si#400 4d)
 
 
 def test_load_rejects_keep_awake_on_a_leaf():
     # arrange: `run_command` is the flag's only consumer and it only ever runs an AGGREGATE's plan - the
     # CLI binds a leaf straight to its impl - so on a leaf the flag would do nothing at all (netctl#1238)
     text = """
-tasks:
+words: 2
+commands:
   jar: { impl: "m:f", help: "x" }
 
 ci:
   build:
-    commands:
-      jar: { task: "jar", keep_awake: true }
+    tasks:
+      jar: { command: "jar", keep_awake: true }
 """
 
     # act / assert: a flag that does nothing where it is written fails loudly instead
-    with pytest.raises(ValueError, match="command 'build.jar': keep_awake applies to an aggregate's plan"):
+    with pytest.raises(ValueError, match="task 'build.jar': keep_awake applies to an aggregate's plan"):
         manifest.load(text)
 
 
@@ -691,32 +707,34 @@ def test_load_rejects_stop_on_failure_on_a_leaf():
     # subtree is the leaf - by the time it has failed there is nothing below it left to skip. Someone
     # writing it on a preflight guard expecting the bring-up to stop would get a clean load and no effect.
     text = """
-tasks:
+words: 2
+commands:
   jar: { impl: "m:f", help: "x" }
 
 ci:
   build:
-    commands:
-      jar: { task: "jar", stop_on_failure: true }
+    tasks:
+      jar: { command: "jar", stop_on_failure: true }
 """
 
     # act / assert: a flag that does nothing where it is written fails loudly instead, exactly as
     # keep_awake and hidden already do
     with pytest.raises(ValueError,
-                       match="command 'build.jar': stop_on_failure applies to an aggregate"):
+                       match="task 'build.jar': stop_on_failure applies to an aggregate"):
         manifest.load(text)
 
 
 def test_load_allows_stop_on_failure_on_an_aggregate():
     # arrange: the negative half - the rejection must not swallow the case the flag exists for
     text = ("""
-tasks:
+words: 2
+commands:
   jar: { impl: "m:f", help: "x" }
 
 ci:
   build:
-    commands:
-      jar: { task: "jar" }
+    tasks:
+      jar: { command: "jar" }
       images: { help: "y", depends_on: ["jar"], stop_on_failure: true }
 """)
 
@@ -732,17 +750,18 @@ def test_load_rejects_parallel_on_a_leaf():
     # has none - so the flag would be inert where it is written, the trap stop_on_failure and keep_awake
     # are already rejected for
     text = """
-tasks:
+words: 2
+commands:
   jar: { impl: "m:f", help: "x" }
 
 ci:
   build:
-    commands:
-      jar: { task: "jar", parallel: true }
+    tasks:
+      jar: { command: "jar", parallel: true }
 """
 
     # act / assert
-    with pytest.raises(ValueError, match="command 'build.jar': parallel applies to an aggregate"):
+    with pytest.raises(ValueError, match="task 'build.jar': parallel applies to an aggregate"):
         manifest.load(text)
 
 
@@ -751,15 +770,16 @@ def test_load_reads_parallel_on_an_aggregate_and_defaults_it_to_false():
     # pairs across the reachable manifests would break if run together (si#147), so a manifest that says
     # nothing has to keep meaning exactly what it meant.
     text = ("""
-tasks:
+words: 2
+commands:
   a: { impl: "m:a", help: "x" }
   b: { impl: "m:b", help: "x" }
 
 ci:
   build:
-    commands:
-      a: { task: "a" }
-      b: { task: "b" }
+    tasks:
+      a: { command: "a" }
+      b: { command: "b" }
       images: { help: "y", depends_on: ["a", "b"], parallel: true }
       chain:  { help: "z", depends_on: ["a", "b"] }
 """)
@@ -778,48 +798,50 @@ ci:
 # reaches first, so the other's stop_on_failure never fires for its OWN dependency. The two fixtures
 # differ only in the order that decides that race, because the verdict must not depend on it.
 _IN_PLAN_GUARD_SECOND = """
-tasks:
+words: 2
+commands:
   shared: { impl: "demo:shared", help: "The contested dependency." }
   other: { impl: "demo:other", help: "What the guard protects." }
   later: { impl: "demo:later", help: "A step after the guard." }
 
 ci:
   gate:
-    commands:
-      shared: { task: "shared" }
-      other: { task: "other" }
-      later: { task: "later" }
+    tasks:
+      shared: { command: "shared" }
+      other: { command: "other" }
+      later: { command: "later" }
       first: { help: "Reaches shared first.", depends_on: ["shared"] }
       guarded:
         help: "Wants to stop."
         depends_on: ["shared", "other"]
         stop_on_failure: true
   run:
-    commands:
+    tasks:
       root:
         help: "The plan that reaches both."
         depends_on: ["first", "guarded", "later"]
 """
 
 _IN_PLAN_GUARD_FIRST = """
-tasks:
+words: 2
+commands:
   shared: { impl: "demo:shared", help: "The contested dependency." }
   other: { impl: "demo:other", help: "What the guard protects." }
   later: { impl: "demo:later", help: "A step after the guard." }
 
 ci:
   gate:
-    commands:
-      shared: { task: "shared" }
-      other: { task: "other" }
-      later: { task: "later" }
+    tasks:
+      shared: { command: "shared" }
+      other: { command: "other" }
+      later: { command: "later" }
       guarded:
         help: "Wants to stop."
         depends_on: ["shared", "other"]
         stop_on_failure: true
       first: { help: "Reaches shared second.", depends_on: ["shared"] }
   run:
-    commands:
+    tasks:
       root:
         help: "The plan that reaches both."
         depends_on: ["guarded", "first", "later"]
@@ -844,24 +866,25 @@ def test_load_accepts_disagreeing_aggregates_that_live_in_different_plans():
     # never appear in one plan. A manifest-wide rule would reject five such commands in netctl today; that
     # their failure policy over the same command differs is exactly right and must keep loading.
     text = """
-tasks:
+words: 2
+commands:
   up: { impl: "demo:up", help: "Bring the lab up." }
   seed: { impl: "demo:seed", help: "Seed the lab." }
   unit: { impl: "demo:unit", help: "Unit tests." }
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
+    tasks:
+      unit: { command: "unit" }
       all:
         help: "The complete e2e."
         depends_on: ["up", "seed", "unit"]
         stop_on_failure: false
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
-      seed: { task: "seed" }
+    tasks:
+      up: { command: "up" }
+      seed: { command: "seed" }
       bringup:
         help: "Cold-host bring-up."
         depends_on: ["up", "seed"]
@@ -883,13 +906,14 @@ def test_load_accepts_in_plan_aggregates_agreeing_on_stop_on_failure():
     # `jar` from inside one plan, and both stop on failure. Whoever catches the failure catches it with the
     # same policy, so the relocation is harmless and the rule must not touch it.
     text = """
-tasks:
+words: 2
+commands:
   jar: { impl: "demo:jar", help: "The shared artefact." }
 
 ci:
   build:
-    commands:
-      jar: { task: "jar" }
+    tasks:
+      jar: { command: "jar" }
       aot: { help: "AOT image.", depends_on: ["jar"], stop_on_failure: true }
       web-image: { help: "Web image.", depends_on: ["jar"], stop_on_failure: true }
       images:
@@ -909,17 +933,18 @@ ci:
 # Two entry points reach both declarers, so the message has to CHOOSE which plan it names. `zulu` is
 # declared first, so insertion order cannot pass for the alphabetical tie-break.
 _TWO_PLANS_COLLIDE = """
-tasks:
+words: 2
+commands:
   shared: { impl: "demo:shared", help: "The contested dependency." }
 
 ci:
   gate:
-    commands:
-      shared: { task: "shared" }
+    tasks:
+      shared: { command: "shared" }
       first: { help: "Reaches shared first.", depends_on: ["shared"] }
       guarded: { help: "Wants to stop.", depends_on: ["shared"], stop_on_failure: true }
   run:
-    commands:
+    tasks:
       zulu: { help: "One plan over both.", depends_on: ["first", "guarded"] }
       alpha: { help: "Another plan over both.", depends_on: ["first", "guarded"] }
 """
@@ -967,15 +992,16 @@ def test_load_reads_hidden_defaulting_to_false():
     # arrange: a plan step named by a depends_on entry (loader rule 4) must be a real command, but need
     # not clutter --help (netctl#1277); everything else defaults to False
     text = ("""
-tasks:
+words: 2
+commands:
   jar: { impl: "m:f", help: "x" }
   step: { impl: "m:g", help: "y" }
 
 ci:
   build:
-    commands:
-      jar: { task: "jar" }
-      step: { task: "step", hidden: true }
+    tasks:
+      jar: { command: "jar" }
+      step: { command: "step", hidden: true }
 """)
 
     # act
@@ -1000,16 +1026,17 @@ def test_load_rejects_a_nested_group_default_namesake_because_the_cli_cannot_ass
     """
     # arrange: `support.git` is nested, has a `git` member and a sibling - the group-default shape
     text = ("""
-tasks:
+words: 2
+commands:
   git: { impl: "m:f", help: "x" }
   commit: { impl: "m:g", help: "y" }
 
 support:
   groups:
     git:
-      commands:
-        git: { task: "git" }
-        commit: { task: "commit" }
+      tasks:
+        git: { command: "git" }
+        commit: { command: "commit" }
 """)
 
     # act / assert: it names the group, the member, and both halves of the mismatch
@@ -1029,16 +1056,17 @@ def test_load_allows_a_nested_group_whose_members_do_not_repeat_its_leaf():
     """
     # arrange: same nested group, no member repeating the leaf
     text = ("""
-tasks:
+words: 2
+commands:
   commit: { impl: "m:f", help: "x" }
   push: { impl: "m:g", help: "y" }
 
 support:
   groups:
     git:
-      commands:
-        commit: { task: "commit" }
-        push: { task: "push" }
+      tasks:
+        commit: { command: "commit" }
+        push: { command: "push" }
 """)
 
     # act
@@ -1054,19 +1082,20 @@ def test_load_rejects_hidden_on_a_group_default_namesake():
     # bound as the sub-app's default callback, never a listed subcommand or a separate flat command, so
     # `hidden` there would do nothing (the same reasoning that rejects keep_awake on a leaf)
     text = ("""
-tasks:
+words: 2
+commands:
   build: { impl: "m:f", help: "x" }
   diff: { impl: "m:g", help: "y" }
 
 ci:
   build:
-    commands:
-      build: { task: "build", hidden: true }
-      diff: { task: "diff" }
+    tasks:
+      build: { command: "build", hidden: true }
+      diff: { command: "diff" }
 """)
 
     # act / assert: a flag that does nothing where it is written fails loudly instead
-    with pytest.raises(ValueError, match="command 'build.build': hidden has no effect on a group-default "
+    with pytest.raises(ValueError, match="task 'build.build': hidden has no effect on a group-default "
                                           "namesake member"):
         manifest.load(text)
 
@@ -1075,15 +1104,16 @@ def test_load_allows_hidden_on_a_group_default_sibling():
     # arrange: only the NAMESAKE is rejected; a sibling in the same group-default group is an ordinary
     # grouped command, so hidden is meaningful there
     text = ("""
-tasks:
+words: 2
+commands:
   build: { impl: "m:f", help: "x" }
   diff: { impl: "m:g", help: "y" }
 
 ci:
   build:
-    commands:
-      build: { task: "build" }
-      diff: { task: "diff", hidden: true }
+    tasks:
+      build: { command: "build" }
+      diff: { command: "diff", hidden: true }
 """)
 
     # act
@@ -1097,13 +1127,14 @@ def test_load_allows_hidden_on_a_single_member_flat_group():
     # arrange: `package` collapses to ONE visible flat top-level command (is_flat_command_group) - hidden
     # there is meaningful too, it hides that one and only registration
     text = """
-tasks:
+words: 2
+commands:
   package: { impl: "m:f", help: "x" }
 
 ci:
   package:
-    commands:
-      package: { task: "package", hidden: true }
+    tasks:
+      package: { command: "package", hidden: true }
 """
 
     # act
@@ -1116,18 +1147,19 @@ ci:
 def test_load_rejects_an_aggregate_with_a_missing_help():
     # arrange: an impl-less aggregate still owes its help line
     text = ("""
-tasks:
+words: 2
+commands:
   fmt: { impl: "m:f", help: "x" }
 
 ci:
   code:
-    commands:
-      fmt: { task: "fmt" }
+    tasks:
+      fmt: { command: "fmt" }
       fix: { depends_on: ["fmt"] }
 """)
 
     # act / assert
-    with pytest.raises(ValueError, match="command 'code.fix': missing help"):
+    with pytest.raises(ValueError, match="task 'code.fix': missing help"):
         manifest.load(text)
 
 
@@ -1138,13 +1170,14 @@ ci:
 # the TUI depend on: display and execution can never disagree if they come from one traversal.
 
 _SHARED = """
-tasks:
+words: 2
+commands:
   a: { impl: "demo.impls:a", help: "A leaf." }
 
 ci:
   build:
-    commands:
-      a: { task: "a" }
+    tasks:
+      a: { command: "a" }
       x: { help: "X.", depends_on: ["a"] }
       y: { help: "Y.", depends_on: ["a"] }
       top: { help: "Top.", depends_on: ["x", "y"] }
@@ -1246,19 +1279,20 @@ def test_plan_tree_for_carries_the_dotted_group_command_path_on_every_node():
 def test_plan_tree_for_disambiguates_an_ambiguous_root_via_the_group_keyword():
     # arrange: `all` is owned by test AND deploy (the #519 shape), so path_by_name cannot decide
     text = """
-tasks:
+words: 2
+commands:
   unit: { impl: "demo.impls:unit", help: "Unit gate." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
+    tasks:
+      unit: { command: "unit" }
       all: { help: "Every test stage.", depends_on: ["unit"] }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
       all: { help: "Full bring-up.", depends_on: ["up"] }
 """
     mf = manifest.load(text)
@@ -1292,18 +1326,19 @@ def test_plan_tree_for_rejects_an_unknown_command_name():
 def test_a_manifest_without_a_taxonomy_key_yields_the_flat_groups_as_a_depth_one_tree():
     # arrange: netctl's shape throughout netctl#1431 - no taxonomy block at all
     text = """
-tasks:
+words: 2
+commands:
   build: { impl: "m:f", help: "Build it." }
   up: { impl: "m:g", help: "Bring it up." }
 
 ci:
   build:
-    commands:
-      build: { task: "build" }
+    tasks:
+      build: { command: "build" }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
 """
 
     # act
@@ -1322,40 +1357,42 @@ def test_a_group_can_hold_both_its_own_members_and_a_nested_child():
     # used to raise "declared in BOTH the catalogue and the product manifest" - reported against a
     # catalogue that was not involved, with both halves coming from the same file.
     text = """
-tasks:
+words: 2
+commands:
   doctor: { impl: "simplon.test_impls:nullary", help: "Check the host." }
   commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
 
 support:
-  commands:
-    doctor: { task: "doctor" }
+  tasks:
+    doctor: { command: "doctor" }
   groups:
     git:
-      commands:
-        commit: { task: "commit" }
+      tasks:
+        commit: { command: "commit" }
 """
 
     # act
     m = manifest.load(text)
 
     # assert: the parent keeps its OWN members and gains the child - the skip must not lose either
-    assert m.tree["support"].commands == ("doctor",)
+    assert m.tree["support"].tasks == ("doctor",)
     assert sorted(m.tree["support"].groups) == ["git"]
-    assert m.tree["support"].groups["git"].commands == ("commit",)
+    assert m.tree["support"].groups["git"].tasks == ("commit",)
     assert m.taxonomy().resolve_path("support.git") is not None
 
 
 def test_a_nested_taxonomy_block_places_a_group_beneath_another():
     # arrange: what a catalogue will declare, exercised here through the product manifest
     text = """
-tasks:
+words: 2
+commands:
   commit: { impl: "m:f", help: "Commit." }
 
 support:
   groups:
     git:
-      commands:
-        commit: { task: "commit" }
+      tasks:
+        commit: { command: "commit" }
 """
 
     # act
@@ -1373,20 +1410,21 @@ def test_a_group_named_in_the_taxonomy_block_keeps_its_own_members_from_groups()
     # guarded, on merge_trees itself, where a catalogue tree really is one of the inputs
     # (test_clitaxonomy.py) - the loader merges no catalogue tree, so it could never produce that case.
     text = """
-tasks:
+words: 2
+commands:
   build: { impl: "simplon.test_impls:nullary", help: "Build it." }
 
 ci:
   build:
-    commands:
-      build: { task: "build" }
+    tasks:
+      build: { command: "build" }
 """
 
     # act
     m = manifest.load(text)
 
     # assert
-    assert m.tree["build"].commands == ("build",)
+    assert m.tree["build"].tasks == ("build",)
     assert m.tree["build"].groups == {}
 
 
@@ -1402,14 +1440,15 @@ def test_a_nested_group_is_declared_by_the_very_tree_that_places_its_commands():
     """
     # arrange
     text = """
-tasks:
+words: 2
+commands:
   commit: { impl: "m:f", help: "Commit." }
 
 support:
   groups:
     git:
-      commands:
-        commit: { task: "commit" }
+      tasks:
+        commit: { command: "commit" }
 """
 
     # act
@@ -1424,7 +1463,8 @@ def test_a_group_declared_env_first_on_its_node_gates_every_member_of_its_subtre
     # arrange: the SUPPORTED way to make a subtree env-first - `env_first:` on the node that roots it,
     # declared once and never restated on a child
     text = """
-tasks:
+words: 2
+commands:
   reset: { impl: "m:f", help: "Reset it." }
 
 cd:
@@ -1432,8 +1472,8 @@ cd:
     env_first: true
     groups:
       rescue:
-        commands:
-          reset: { task: "reset" }
+        tasks:
+          reset: { command: "reset" }
 """
 
     # act
@@ -1449,13 +1489,14 @@ cd:
 def test_a_command_can_bind_defaults_with_the_with_key():
     # arrange
     text = """
-tasks:
+words: 2
+commands:
   build: { impl: "simplon.test_impls:seed", help: "Build it." }
 
 ci:
   build:
-    commands:
-      build: { task: "build", with: { sites: "zh" } }
+    tasks:
+      build: { command: "build", with: { sites: "zh" } }
 """
 
     # act
@@ -1468,13 +1509,14 @@ ci:
 def test_a_command_without_a_with_key_binds_nothing():
     # arrange
     text = """
-tasks:
+words: 2
+commands:
   build: { impl: "simplon.test_impls:seed", help: "Build it." }
 
 ci:
   build:
-    commands:
-      build: { task: "build" }
+    tasks:
+      build: { command: "build" }
 """
 
     # act / assert: an absent block is an empty mapping, never None - callers must not branch
@@ -1484,13 +1526,14 @@ ci:
 def test_a_with_key_that_is_not_a_parameter_of_the_impl_is_rejected():
     # arrange: a typo must fail at LOAD, not become a silently ignored override
     text = """
-tasks:
+words: 2
+commands:
   build: { impl: "simplon.test_impls:seed", help: "Build it." }
 
 ci:
   build:
-    commands:
-      build: { task: "build", with: { site: "zh" } }
+    tasks:
+      build: { command: "build", with: { site: "zh" } }
 """
 
     # act / assert: the message names the bad key AND the parameters that exist
@@ -1501,13 +1544,14 @@ ci:
 def test_a_with_key_on_an_unimportable_impl_is_rejected():
     # arrange
     text = """
-tasks:
+words: 2
+commands:
   build: { impl: "simplon.nope:missing", help: "Build it." }
 
 ci:
   build:
-    commands:
-      build: { task: "build", with: { sites: "zh" } }
+    tasks:
+      build: { command: "build", with: { sites: "zh" } }
 """
 
     # act / assert
@@ -1518,7 +1562,8 @@ ci:
 # --- `params:` - presentation, never signature (netctl#1437) ------------------------------------------
 
 _PRUNER = """
-tasks:
+words: 2
+commands:
   prune-branches:
     impl: "simplon.test_impls:pruner"
     help: "Delete merged branches."
@@ -1527,8 +1572,8 @@ tasks:
 
 ci:
   git:
-    commands:
-      prune-branches: { task: "prune-branches" }
+    tasks:
+      prune-branches: { command: "prune-branches" }
 """
 
 
@@ -1581,13 +1626,14 @@ def test_a_params_block_carries_the_decl_order():
 def test_a_command_without_a_params_block_has_an_empty_one():
     # arrange: the generator asks every command, so absence must be an empty map rather than None
     text = """
-tasks:
+words: 2
+commands:
   push: { impl: "simplon.test_impls:nullary", help: "Push." }
 
 ci:
   git:
-    commands:
-      push: { task: "push" }
+    tasks:
+      push: { command: "push" }
 """
 
     # act / assert
@@ -1608,7 +1654,8 @@ def test_the_same_walk_of_the_signature_validates_with_and_params():
     # arrange: both maps wrong at once - one message must name both, or the second typo survives the
     # fix of the first and comes back as a new failure.
     text = """
-tasks:
+words: 2
+commands:
   prune-branches:
     impl: "simplon.test_impls:pruner"
     help: "Delete merged branches."
@@ -1616,8 +1663,8 @@ tasks:
 
 ci:
   git:
-    commands:
-      prune-branches: { task: "prune-branches", with: { drirun: true } }
+    tasks:
+      prune-branches: { command: "prune-branches", with: { drirun: true } }
 """
 
     # act / assert
@@ -1653,13 +1700,14 @@ def test_generate_names_every_unknown_group_rather_than_only_the_first():
     # arrange: every neighbouring check in the loader joins and reports all offenders; this one used to
     # name `sorted(unknown)[0]`, so fixing one typo revealed the next as a fresh failure
     text = """
-tasks:
+words: 2
+commands:
   unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
+    tasks:
+      unit: { command: "unit" }
 generate: [tset, biuld]
 """
 
@@ -1680,7 +1728,8 @@ def test_a_new_form_manifest_and_its_old_form_twin_load_identically():
     # group, `treeform.merge` lets the manifest state its own shape - so the two halves below also show
     # that a product-declared description and a platform-declared one build the same node.
     catalogue = catalogue_mod.loads(textwrap.dedent("""
-        tasks:
+        words: 2
+        commands:
           vcs:push: { impl: simplon.tasks.vcs:push, help: "push it." }
         groups:
           ci:
@@ -1692,36 +1741,38 @@ def test_a_new_form_manifest_and_its_old_form_twin_load_identically():
             groups:
               git:
                 help: "VCS helpers."
-                commands:
-                  push: { task: "vcs:push" }
+                tasks:
+                  push: { command: "vcs:push" }
     """))
     new_form = textwrap.dedent("""
         product: demo
-        tasks:
+        words: 2
+        commands:
           lab-image: { impl: "demo.tooling:lab_image", help: "Build an image." }
         ci:
           build:
-            commands:
-              frr-image: { task: lab-image, with: { key: frr }, help: "Build the FRR image." }
+            tasks:
+              frr-image: { command: lab-image, with: { key: frr }, help: "Build the FRR image." }
     """)
     old_form = textwrap.dedent("""
         product: demo
-        tasks:
+        words: 2
+        commands:
           frr-image: { impl: "demo.tooling:lab_image", help: "Build the FRR image." }
           push: { impl: "simplon.tasks.vcs:push", help: "push it." }
 
         ci:
           build:
             help: "Produce the artefacts."
-            commands:
-              frr-image: { task: "frr-image", with: { key: "frr" } }
+            tasks:
+              frr-image: { command: "frr-image", with: { key: "frr" } }
         support:
           help: "Host tooling."
           groups:
             git:
               help: "VCS helpers."
-              commands:
-                push: { task: "push" }
+              tasks:
+                push: { command: "push" }
     """)
 
     # act
@@ -1733,17 +1784,17 @@ def test_a_new_form_manifest_and_its_old_form_twin_load_identically():
     # `task` is the name the command was written against (`lab-image` here, `frr-image` in the twin) - a
     # spelling, not the surface (si#344 C.2 keeps it for the model and the port rules)
     def spelled_out(c):
-        return dataclasses.replace(c, task="") if isinstance(c, command.TaskCommand) else c
-    assert ({g: {n: spelled_out(s) for n, s in m.items()} for g, m in new.commands.items()}
-            == {g: {n: spelled_out(s) for n, s in m.items()} for g, m in old.commands.items()})
+        return dataclasses.replace(c, command="") if isinstance(c, work.Task) else c
+    assert ({g: {n: spelled_out(s) for n, s in m.items()} for g, m in new.tasks.items()}
+            == {g: {n: spelled_out(s) for n, s in m.items()} for g, m in old.tasks.items()})
     assert new.tree == old.tree
 
 
 def test_a_new_form_manifest_cannot_invent_a_group():
     # arrange
-    catalogue = catalogue_mod.loads('tasks: {}\ngroups:\n  ci:\n    transparent: true\n'
+    catalogue = catalogue_mod.loads('words: 2\ncommands: {}\ngroups:\n  ci:\n    transparent: true\n'
                                     '    groups:\n      build: { help: "Produce." }\n')
-    text = 'product: demo\ntasks: {}\nci:\n  wildwest:\n    commands: {}\n'
+    text = 'product: demo\nwords: 2\ncommands: {}\nci:\n  wildwest:\n    tasks: {}\n'
 
     # act / assert
     with pytest.raises(ValueError) as caught:
@@ -1756,19 +1807,20 @@ def test_a_new_form_manifest_cannot_invent_a_group():
 
 def test_a_coordinate_keyed_entry_under_a_new_form_tasks_block_is_rejected():
     # arrange: the shape a migration leaves behind - the tree was written but a coordinate placement was
-    # never moved out of `tasks:`. Filtering it out used to make it vanish: not resolved, not rejected,
+    # never moved out of `commands:`. Filtering it out used to make it vanish: not resolved, not rejected,
     # and invisible to the orphan check because that check only ever saw the filtered map.
-    catalogue = catalogue_mod.loads('tasks: {}\ngroups:\n  ci:\n    transparent: true\n'
+    catalogue = catalogue_mod.loads('words: 2\ncommands: {}\ngroups:\n  ci:\n    transparent: true\n'
                                     '    groups:\n      build: { help: "Produce." }\n')
     text = textwrap.dedent("""
         product: demo
-        tasks:
+        words: 2
+        commands:
           vcs:push: { impl: "demo.tooling:push", help: "push it." }
           noop: { impl: "demo.tooling:noop", help: "does nothing." }
         ci:
           build:
-            commands:
-              noop: { task: noop }
+            tasks:
+              noop: { command: noop }
     """)
 
     # act / assert
@@ -1777,14 +1829,14 @@ def test_a_coordinate_keyed_entry_under_a_new_form_tasks_block_is_rejected():
 
 
 def test_a_new_form_tasks_block_that_is_not_a_mapping_is_rejected():
-    # arrange: `tasks:` given as a list - a raw AttributeError from `.items()` would name no path. `build`
+    # arrange: `commands:` given as a list - a raw AttributeError from `.items()` would name no path. `build`
     # carries a real command so the (unrelated) empty-group check does not pre-empt the one under test.
-    catalogue = catalogue_mod.loads('tasks: {}\ngroups:\n  ci:\n    transparent: true\n'
+    catalogue = catalogue_mod.loads('words: 2\ncommands: {}\ngroups:\n  ci:\n    transparent: true\n'
                                     '    groups:\n      build: { help: "Produce." }\n')
-    text = 'product: demo\ntasks: [lab-image]\nci:\n  build:\n    commands:\n      noop: { task: lab-image }\n'
+    text = 'product: demo\nwords: 2\ncommands: [lab-image]\nci:\n  build:\n    tasks:\n      noop: { command: lab-image }\n'
 
     # act / assert
-    with pytest.raises(ValueError, match="`tasks:` is not a mapping"):
+    with pytest.raises(ValueError, match="`commands:` is not a mapping"):
         manifest.load(text, catalogue=catalogue)
 
 
@@ -1792,30 +1844,32 @@ def test_load_rejects_passes_on_a_leaf():
     # arrange: `passes:` hands an aggregate's own option to the leaves it plans (si#433). A leaf plans
     # nothing, so the key would be inert where it is written - the trap parallel is rejected for
     text = """
-tasks:
+words: 2
+commands:
   jar: { impl: "m:f", help: "x" }
 
 ci:
   build:
-    commands:
-      jar: { task: "jar", passes: [tag] }
+    tasks:
+      jar: { command: "jar", passes: [tag] }
 """
 
     # act / assert
-    with pytest.raises(ValueError, match="command 'build.jar': passes applies to an aggregate"):
+    with pytest.raises(ValueError, match="task 'build.jar': passes applies to an aggregate"):
         manifest.load(text)
 
 
 def test_load_keeps_what_an_aggregate_passes():
     # arrange
     text = """
-tasks:
+words: 2
+commands:
   jar: { impl: "m:f", help: "x" }
 
 ci:
   build:
-    commands:
-      jar: { task: "jar" }
+    tasks:
+      jar: { command: "jar" }
       all: { help: "y", depends_on: ["jar"], passes: [tag] }
 """
 
@@ -1824,20 +1878,21 @@ ci:
 
     # assert
     assert mf.spec_for("build", "all").passes == ("tag",)
-    assert isinstance(mf.spec_for("build", "jar"), command.TaskCommand)   # a leaf passes nothing (si#400 4d)
+    assert isinstance(mf.spec_for("build", "jar"), work.Task)   # a leaf passes nothing (si#400 4d)
 
 
 @pytest.mark.parametrize("value, said", [("true", "a bool"), ("7", "an int")])
 def test_a_with_value_whose_type_contradicts_the_body_is_rejected(value, said):
     # arrange: si#578 - `pinned_rc(rc: int = 0, tag: str = "", ...)`; an unquoted YAML scalar for `tag`
     text = f"""
-tasks:
+words: 2
+commands:
   toolchain: {{ impl: "simplon.test_impls:pinned_rc", help: "Run." }}
 
 ci:
   build:
-    commands:
-      unit: {{ task: "toolchain", with: {{ tag: {value} }} }}
+    tasks:
+      unit: {{ command: "toolchain", with: {{ tag: {value} }} }}
 """
 
     # act / assert
@@ -1849,13 +1904,14 @@ ci:
 def test_a_with_value_of_the_type_the_body_takes_loads(pins):
     # arrange: the refusal must not catch the forms that work
     text = f"""
-tasks:
+words: 2
+commands:
   toolchain: {{ impl: "simplon.test_impls:pinned_rc", help: "Run." }}
 
 ci:
   build:
-    commands:
-      unit: {{ task: "toolchain", with: {{ {pins} }} }}
+    tasks:
+      unit: {{ command: "toolchain", with: {{ {pins} }} }}
 """
 
     # act / assert

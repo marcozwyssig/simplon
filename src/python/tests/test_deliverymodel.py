@@ -19,7 +19,7 @@ from simplon.tasks.migrate import migrate_text
 from test_manifestmodel_e2e import NAMES
 
 SHAPES = (Path(__file__).parent / "fixtures" / "delivery" / "shapes.yaml").read_text(encoding="utf-8")
-HEAD = "product: demo\n"
+HEAD = "product: demo\nwords: 2\n"
 
 
 def _export(text: str) -> deliverymodel.Exported:
@@ -40,7 +40,7 @@ def test_every_manifest_in_the_repository_is_exported_with_every_comment(name):
     if name in NAMES:
         text = realmanifests.answer_release_rule(name, migrate_text(realmanifests.text(name)).text)
     else:
-        text = SHAPES if name == "shapes" else ownmanifest.FROZEN.read_text(encoding="utf-8")
+        text = SHAPES if name == "shapes" else ownmanifest.FROZEN
 
     # act
     exported = _export(text)
@@ -120,7 +120,7 @@ def test_a_section_may_be_a_scalar():
 
 def test_two_things_of_one_name_under_the_product_are_two_resources_with_one_key():
     # arrange
-    text = HEAD + "ci:\n  release:\n    commands:\n      out: { help: x, task: go }\nrelease: { url: u }\n"
+    text = HEAD + "ci:\n  release:\n    tasks:\n      out: { help: x, command: go }\nrelease: { url: u }\n"
 
     # act
     body = "\n".join(line.strip() for line in _export(text).text.splitlines())
@@ -138,13 +138,13 @@ def test_a_name_firn_cannot_spell_keeps_its_original_in_key():
 
 PLAN = """ci:
   build:
-    commands:
-      pack: {{ task: a, help: x }}
-      note: {{ task: b, help: x }}
+    tasks:
+      pack: {{ command: a, help: x }}
+      note: {{ command: b, help: x }}
       all: {{ help: x, depends_on: {plan} }}
   test:
-    commands:
-      pack: {{ task: c, help: x }}
+    tasks:
+      pack: {{ command: c, help: x }}
 """
 
 
@@ -163,7 +163,7 @@ def test_a_plan_spelled_otherwise_stays_texts_as_a_whole(plan):
 
 def _ports(produces: str) -> str:
     return _body(f"artifacts: {{ dist: {{ kind: file }}, log: {{ kind: file }} }}\n"
-                 f"ci: {{ build: {{ commands: {{ go: {{ help: x, task: a, produces: {produces} }} }} }} }}\n")
+                 f"ci: {{ build: {{ tasks: {{ go: {{ help: x, command: a, produces: {produces} }} }} }} }}\n")
 
 
 @pytest.mark.parametrize("produces", ["{ file: dist }", "{ file: [dist, log] }", "{ evidence: [dist] }"])
@@ -367,5 +367,5 @@ def test_no_further_name_stands_in_two_packages_a_model_imports():
             for name in re.findall(r"^(?:enum )?([A-Za-z_][\w-]*)[^\n=]*\{", content.decode(), re.MULTILINE):
                 declared.setdefault(name, set()).add(package)
 
-    assert len(declared) > 100 and {"Product", "TaskCommand", "Image", "build_image"} <= set(declared)
+    assert len(declared) > 100 and {"Product", "Task", "Image", "build_image"} <= set(declared)
     assert {name for name, packages in declared.items() if len(packages) > 1} == {"Deploy"}

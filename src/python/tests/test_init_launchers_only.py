@@ -23,7 +23,7 @@ def _scaffold(tmp_path, *extra):
 def test_only_the_launchers_are_rewritten_and_the_product_files_keep_their_edits(tmp_path, capsys):
     # arrange: the product has made the scaffold its own, and a launcher is stale
     target = _scaffold(tmp_path)
-    (target / "fooctl.yaml").write_text("layout:\n  template: 1\n# mine\n", encoding="utf-8")
+    (target / "fooctl.yaml").write_text("words: 2\nlayout:\n  template: 1\n# mine\n", encoding="utf-8")
     requirements = target / bootstrap.TEMPLATE_ORCH_DIR / "requirements.txt"
     requirements.write_text("mine==1\n", encoding="utf-8")
     (target / "fooctl.sh").write_text((target / "fooctl.sh").read_text() + "# stale\n", encoding="utf-8")
@@ -34,7 +34,7 @@ def test_only_the_launchers_are_rewritten_and_the_product_files_keep_their_edits
 
     # assert
     assert rc == 0
-    assert (target / "fooctl.yaml").read_text() == "layout:\n  template: 1\n# mine\n"
+    assert (target / "fooctl.yaml").read_text() == "words: 2\nlayout:\n  template: 1\n# mine\n"
     assert requirements.read_text() == "mine==1\n"
     assert "# stale" not in (target / "fooctl.sh").read_text()
     out = capsys.readouterr().out
@@ -257,7 +257,7 @@ def test_a_templated_manifest_over_the_old_on_disk_shape_keeps_src_python(tmp_pa
     # arrange: manifest says templated, the block still holds `src/python/orchestrator`
     target = tmp_path / "fooctl"
     scaffolds.own_package(target, "fooctl", bootstrap.TEMPLATE_ORCH_DIR, templated=False)
-    (target / "fooctl.yaml").write_text("layout:\n  template: 1\n", encoding="utf-8")
+    (target / "fooctl.yaml").write_text("words: 2\nlayout:\n  template: 1\n", encoding="utf-8")
     (target / "fooctl.sh").write_text(f'LAUNCH_ORCH_DIR="$ROOT/{bootstrap.TEMPLATE_ORCH_DIR}"\n', encoding="utf-8")
 
     # act
@@ -276,7 +276,7 @@ def test_an_untemplated_manifest_over_the_new_on_disk_shape_gets_the_templated_r
     # arrange: no `template: 1`, but the block already holds `orchestrator/` at its root
     target = tmp_path / "fooctl"
     scaffolds.own_package(target, "fooctl", bootstrap.TEMPLATE_ORCH_DIR)
-    (target / "fooctl.yaml").write_text("name: fooctl\n", encoding="utf-8")
+    (target / "fooctl.yaml").write_text("name: fooctl\nwords: 2\n", encoding="utf-8")
     (target / "fooctl.sh").write_text(f'LAUNCH_ORCH_DIR="$ROOT/{bootstrap.TEMPLATE_ORCH_DIR}"\n', encoding="utf-8")
 
     # act
@@ -291,7 +291,7 @@ def test_with_neither_shape_on_disk_the_manifest_decides(tmp_path):
     # arrange: a templated manifest, an empty block
     target = tmp_path / "fooctl"
     (target / bootstrap.TEMPLATE_ORCH_DIR).mkdir(parents=True)
-    (target / "fooctl.yaml").write_text("layout:\n  template: 1\n", encoding="utf-8")
+    (target / "fooctl.yaml").write_text("words: 2\nlayout:\n  template: 1\n", encoding="utf-8")
     (target / "fooctl.sh").write_text(f'LAUNCH_ORCH_DIR="$ROOT/{bootstrap.TEMPLATE_ORCH_DIR}"\n', encoding="utf-8")
 
     # act

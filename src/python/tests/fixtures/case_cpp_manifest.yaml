@@ -6,16 +6,17 @@
 #
 # This is the manifest the C++ chapter's transcripts were produced with, on 2026-09-09.
 product: cppdemo
+words: 2
 
 ci:
   build:
-    commands:
+    tasks:
       # THE FOUR THE C++ PROFILE CARRIES (si#95), in the order they run. `body:`/`where:`/`extra:` are
       # the parameter names `simplon.tasks.toolchain:run_toolchain` takes, and pinning them is the ONLY
       # shape that assembles today - the flat `image:`/`workdir:`/`argv:` block the design writes and the
       # scaffolder produces is refused at assembly (si#105).
       configure:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Generate the build system into build/ (cmake -S . -B build)."
         with:
           body:
@@ -25,7 +26,7 @@ ci:
           where: "build configure"
           extra: []
       compile:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Compile the product in the containerised toolchain."
         with:
           body:
@@ -35,7 +36,7 @@ ci:
           where: "build compile"
           extra: []
       unit:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Run the ctest suite in the same image the compile ran in."
         with:
           body:
@@ -45,7 +46,7 @@ ci:
           where: "build unit"
           extra: []
       analyse:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Run clang-tidy over every file in the compile database the configure step wrote."
         with:
           body:
@@ -55,18 +56,18 @@ ci:
           where: "build analyse"
           extra: []
   release:
-    commands:
-      tag: { task: "release:tag" }
+    tasks:
+      tag: { command: "release:tag" }
 cd:
   default: dev
   environments:
     dev: { backend: local, description: "Local development environment (the default)." }
   deploy:
-    commands:
+    tasks:
       # The same coordinate again, filed under a different group - which is what makes `toolchain:run`
       # a FAMILY rather than a placement (si#34).
       up:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Run the compiled binary on this host (si#5: there is no further target)."
         with:
           body:
@@ -76,9 +77,9 @@ cd:
           where: "deploy up"
           extra: []
 support:
-  commands:
-    install: { task: "support:install" }
-    toolchain: { task: "support:toolchain" }
+  tasks:
+    install: { command: "support:install" }
+    toolchain: { command: "support:toolchain" }
 
 # Read by `toolchain:run` alone, and it is read even for a command that declares no caches at all
 # (si#105). `simplon init` writes no such section, so every product that adopts the uniform build has to

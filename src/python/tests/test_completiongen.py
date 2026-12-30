@@ -32,7 +32,8 @@ BASH = shutil.which("bash")
 
 _MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   one:   { impl: "simplon.test_impls:nullary", help: "One." }
   two:   { impl: "simplon.test_impls:nullary", help: "Two." }
   three: { impl: "simplon.test_impls:nullary", help: "Three." }
@@ -44,18 +45,18 @@ tasks:
 ci:
   # a collapsed single-member flat group: its member is a VISIBLE top-level command, no group token
   package:
-    commands:
-      package: { task: one }
+    tasks:
+      package: { command: one }
   # a multi-member group whose name is also a member: the bare token runs the namesake
   build:
-    commands:
-      build: { task: two }
-      diff:  { task: three }
+    tasks:
+      build: { command: two }
+      diff:  { command: three }
   # an ordinary group, one of whose members is hidden from --help
   test:
-    commands:
-      unit:  { task: four }
-      inner: { task: five, hidden: true }
+    tasks:
+      unit:  { command: four }
+      inner: { command: five, hidden: true }
 cd:
   default: dev
   environments:
@@ -63,14 +64,14 @@ cd:
     prod: { backend: local }
   # an env-first group
   deploy:
-    commands:
-      up: { task: seven }
+    tasks:
+      up: { command: seven }
 # a NESTED group
 support:
   groups:
     git:
-      commands:
-        commit: { task: six }
+      tasks:
+        commit: { command: six }
 """
 
 
@@ -164,7 +165,7 @@ def test_an_environment_is_offered_only_where_an_env_first_group_exists():
     group must not have environments completed at all - every such completion would be a line the
     dispatcher then rejects."""
     # arrange: the same manifest without its one env-first group - `cd:` keeps only its environments
-    agnostic = _MANIFEST.replace("  # an env-first group\n  deploy:\n    commands:\n      up: { task: seven }\n", "")
+    agnostic = _MANIFEST.replace("  # an env-first group\n  deploy:\n    tasks:\n      up: { command: seven }\n", "")
     assert agnostic != _MANIFEST
 
     # act
@@ -205,10 +206,10 @@ def test_a_name_the_shell_cannot_say_is_refused_where_it_was_declared():
     turning into a `case` arm that is a glob or an unbalanced quote in somebody's interactive shell,
     where the failure arrives with no connection to the manifest that caused it."""
     # arrange
-    text = _MANIFEST.replace("      unit:  { task: four }", "      \"uni t\":  { task: four }")
+    text = _MANIFEST.replace("      unit:  { command: four }", "      \"uni t\":  { command: four }")
 
     # act / assert
-    with pytest.raises(ValueError, match=r"command 'test uni t'"):
+    with pytest.raises(ValueError, match=r"task 'test uni t'"):
         _tree(text)
 
 
@@ -404,8 +405,8 @@ def test_a_grown_manifest_makes_check_report_the_new_command(tmp_path):
     """
     # arrange: a written file, then a manifest that has grown a command
     completiongen.write(_tree(), tmp_path, product="demo", source="demo.yaml")
-    grown = _MANIFEST.replace("      unit:  { task: four }",
-                              "      unit:  { task: four }\n      smoke: { task: four }")
+    grown = _MANIFEST.replace("      unit:  { command: four }",
+                              "      unit:  { command: four }\n      smoke: { command: four }")
 
     # act
     drift = completiongen.check(_tree(grown), tmp_path, product="demo", source="demo.yaml")

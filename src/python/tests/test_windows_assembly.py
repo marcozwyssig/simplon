@@ -77,22 +77,22 @@ def test_the_kernels_own_cli_assembles_without_the_unix_only_modules():
 #: native Windows build and its check on the host (`build:compile`, `test:host-file`), and the CI-host
 #: preparation (`runner:privileges`, the other module-level `import pwd`).
 _BUILD = """\
-build: { task: build }
+build: { command: build }
 binary-amd64:
-  task: "build:image-file"
+  command: "build:image-file"
   consumes: { image: demo }
   produces: { file: demo-linux-amd64 }
   with: { inside: /demo, source: local }
 native-windows:
-  task: "build:compile"
+  command: "build:compile"
   produces: { binary: demo-windows-amd64 }
   with: { tool: gradle, target: ":cli:nativeCompile", timeout: 3600 }
   ci: { cadence: manual, platforms: [windows-x64] }
 """
 _TEST = """\
-check: { task: check }
+check: { command: check }
 native-windows-version:
-  task: "test:host-file"
+  command: "test:host-file"
   consumes: { file: demo-windows-amd64 }
   produces: { test-result: demo-windows-amd64-version }
   with: { argv: "--version", expect: "demo", timeout: 60 }
@@ -100,8 +100,8 @@ native-windows-version:
 _SUPPORT = """\
   groups:
     runner:
-      commands:
-        privileges: { task: "runner:privileges" }
+      tasks:
+        privileges: { command: "runner:privileges" }
 """
 _ARTIFACTS = """\
 artifacts:
@@ -129,10 +129,10 @@ def _product(target: Path) -> Path:
     bootstrap.write("demo", target)
     manifest = target / "demo.yaml"
     text = manifest.read_text()
-    for anchor, replacement in (("      build: { task: build }\n", textwrap.indent(_BUILD, "      ")),
-                                ("      check: { task: check }\n", textwrap.indent(_TEST, "      ")),
-                                ('    install: { task: "support:install" }\n',
-                                 '    install: { task: "support:install" }\n' + _SUPPORT)):
+    for anchor, replacement in (("      build: { command: build }\n", textwrap.indent(_BUILD, "      ")),
+                                ("      check: { command: check }\n", textwrap.indent(_TEST, "      ")),
+                                ('    install: { command: "support:install" }\n',
+                                 '    install: { command: "support:install" }\n' + _SUPPORT)):
         assert text.count(anchor) == 1, f"the scaffold no longer carries {anchor.strip()!r} once"
         text = text.replace(anchor, replacement)
     manifest.write_text(text + "\n" + _ARTIFACTS)

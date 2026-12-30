@@ -472,14 +472,14 @@ BINARY_REL = "build/tools/bin/firn-v0.19.0-linux-amd64"
 
 
 def _manifest(*cwds):
-    """The real shape: {phase: {group: {commands: {name: {task, with: {image, cwd}}}}}}."""
+    """The real shape: {phase: {group: {tasks: {name: {task, with: {image, cwd}}}}}}."""
     commands = {}
     for i, cwd in enumerate(cwds):
         w = {"image": f"ghcr.io/marcozwyssig/firn:{TAG}"}
         if cwd is not None:
             w["cwd"] = cwd
-        commands[f"model{i}"] = {"task": "x", "with": w}
-    return {"ci": {"build": {"commands": commands}}}
+        commands[f"model{i}"] = {"command": "x", "with": w}
+    return {"ci": {"build": {"tasks": commands}}}
 
 
 def _git_init(root):
@@ -564,10 +564,10 @@ BUILDER = "ghcr.io/marcozwyssig/firn-builder:v0.27.1"
 
 
 def _aggregate_data(firn=AGGREGATE_PIN, builder=BUILDER):
-    commands = {"model": {"task": "build:model", "with": {"image": f"ghcr.io/marcozwyssig/firn:{firn}"}}}
+    commands = {"model": {"command": "build:model", "with": {"image": f"ghcr.io/marcozwyssig/firn:{firn}"}}}
     if builder is not None:
-        commands["editor"] = {"task": "build:editor-binary", "with": {"image": builder}}
-    return {"ci": {"build": {"commands": commands}}}
+        commands["editor"] = {"command": "build:editor-binary", "with": {"image": builder}}
+    return {"ci": {"build": {"tasks": commands}}}
 
 
 def _java_project(root, rel, name, script=True):
@@ -668,7 +668,7 @@ def test_a_workspace_that_does_not_list_the_aggregate_names_the_line(tmp_path):
 def test_java_functions_without_firn_workspace_toml_are_failed_naming_it(tmp_path):
     _java_project(tmp_path, ".", "root")
     _git_init(tmp_path)
-    data = {"ci": {"build": {"commands": {"model": {"task": "x", "with": {"image": f"ghcr.io/marcozwyssig/firn:{AGGREGATE_PIN}"}}}}}}
+    data = {"ci": {"build": {"tasks": {"model": {"command": "x", "with": {"image": f"ghcr.io/marcozwyssig/firn:{AGGREGATE_PIN}"}}}}}}
     out = _aggregate(tmp_path, data)
     assert out.state is State.FAILED and "there is no firn-workspace.toml" in out.detail, out.detail
 
@@ -873,7 +873,7 @@ def test_docker_runs_the_manifests_image_digest_included(tmp_path, bin_dir, dock
 
 def test_pinned_hands_on_the_image_of_the_pinned_commands(tmp_path):
     image = f"{firnrelease.FIRN_IMAGE_REPOSITORY}:{TAG}@sha256:{'b' * 64}"
-    data = {"ci": {"build": {"commands": {"model": {"task": "x", "with": {"image": image}}}}}}
+    data = {"ci": {"build": {"tasks": {"model": {"command": "x", "with": {"image": image}}}}}}
     assert firneditor._pinned(data, "x.yaml") == (data, TAG, image)
 
 
@@ -892,7 +892,7 @@ def test_local_without_the_hosts_asset_names_the_docker_runtime(tmp_path, bin_di
 
 def test_a_null_cwd_is_the_product_root(tmp_path):
     data = _manifest(None)
-    data["ci"]["build"]["commands"]["model0"]["with"]["cwd"] = None
+    data["ci"]["build"]["tasks"]["model0"]["with"]["cwd"] = None
     assert firneditor.projects(tmp_path, data) == ["."]
 
 

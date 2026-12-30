@@ -8,14 +8,15 @@ from simplon.manifest import context, environments
 from simplon.manifest.environments import Provider
 
 _MANIFEST = """product: sample
-tasks:
+words: 2
+commands:
   test: { impl: "sample.cli:test", help: "Run the suite." }
   up: { impl: "sample.cli:up", help: "Bring it up." }
 
 ci:
   test:
-    commands:
-      test: { task: "test" }
+    tasks:
+      test: { command: "test" }
 cd:
   default: prod
   environments:
@@ -23,18 +24,19 @@ cd:
     test: { backend: local, description: "Trial." }
     prod: { backend: local, description: "Live." }
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
 """
 
 _NO_ENVIRONMENTS = """product: sample
-tasks:
+words: 2
+commands:
   lint: { impl: "sample.cli:lint", help: "Lint it." }
 
 ci:
   code:
-    commands:
-      lint: { task: "lint" }
+    tasks:
+      lint: { command: "lint" }
 """
 
 
@@ -147,13 +149,14 @@ def test_the_provider_exposes_what_the_cli_seam_reads_off_it(provider):
 
 
 _TWO_BACKENDS = """product: sample
-tasks:
+words: 2
+commands:
   up: { impl: "sample.cli:up", help: "Bring it up." }
 
 ci:
   code:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
 cd:
   default: dev
   environments:

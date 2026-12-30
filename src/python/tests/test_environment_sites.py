@@ -249,4 +249,4 @@ def test_the_listing_says_which_keys_a_site_states_itself(product, capsys):
 
 def test_the_reserved_cd_site_names_sites():
     with pytest.raises(ValueError, match=r"`cd: site:`, which is gone .*`sites:`"):
-        load.load("product: d\ncd:\n  site: { a: 1 }\n  deploy:\n    commands:\n      up: { task: \"deploy:up\" }\n")
+        load.load("product: d\nwords: 2\ncd:\n  site: { a: 1 }\n  deploy:\n    tasks:\n      up: { command: \"deploy:up\" }\n")

@@ -292,7 +292,7 @@ def estate(monkeypatch, tmp_path):
         "dns_provider": "cloudflare", "dns_variables": ["CF_DNS_API_TOKEN"]}}, "nexus": {
         "host": NEXUS.host, "port": 8081, "keep_days": 30, "password_from": "PACKAGES"}}},
         "cd": {"default": "network", "environments": {"network": {"backend": "local", "carrier": "packages"}}}}
-    (tmp_path / "estate.yaml").write_text(json.dumps(document), encoding="utf-8")
+    (tmp_path / "estate.yaml").write_text(json.dumps({"words": 2, **document}), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext("estate", tmp_path, tmp_path / "estate.yaml"))
     for name in ("URL", "TOKEN", "PASSWORD"):
         monkeypatch.setenv(f"PACKAGES_{name}", f"http://{name.lower()}")

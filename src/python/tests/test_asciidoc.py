@@ -19,7 +19,7 @@ class _Ctx:
 
 @pytest.fixture
 def product(tmp_path: Path, monkeypatch) -> Path:
-    (tmp_path / "sample.yaml").write_text("product: sample\n")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\n")
     monkeypatch.setattr(context_mod, "_current", ProductContext("sample", tmp_path, tmp_path / "sample.yaml"))
     for name in ("docs/a.adoc", "docs/part.adoc", ".hidden/h.adoc", "build/out.adoc"):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)

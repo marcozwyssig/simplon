@@ -7,21 +7,23 @@ are the scaffold's own words. `simplon.cli.bootstrap` fills in the placeholders 
 MANIFEST = """\
 # @@PRODUCT@@ delivery manifest - the single declarative source Simplon
 # (simplon.manifest.load) assembles @@PRODUCT@@'s CLI from. Scaffolded by
-# `simplon init`. Fill it in: replace the placeholder tasks with your real bodies and
-# add the commands that instantiate them.
+# `simplon init`. Fill it in: replace the placeholder commands with your real bodies and
+# add the tasks that instantiate them.
 #
 # Sections:
 #   product       the product label (shim/manifest name + diagnostics).
-#   tasks         the BODIES, each declared once: a bare name -> { impl: "module:function", help }.
-#   ci            the COMMAND TREE's integration half (build, test, release), hung off the one the
-#                 kernel's catalogue owns: group -> `commands:` -> command -> { task: <name>, ... }.
-#                 A command is an INSTANCE of a task, so it never writes `impl:` itself.
+#   words         which words the keys are written in; `support manifest migrate` turns older ones into these.
+#   commands      the BODIES, each declared once: a bare name -> { impl: "module:function", help }.
+#   ci            the TASK TREE's integration half (build, test, release), hung off the one the
+#                 kernel's catalogue owns: group -> `tasks:` -> task -> { command: <name>, ... }.
+#                 A task is an INSTANCE of a command, so it never writes `impl:` itself.
 #   cd            the delivery half: the deployment env matrix (a backend per env) + the default env,
 #                 and the env-first groups (deploy, monitor) that run against one of them.
 #   support       host preflight and tooling - beside the loop, not a stage of it.
 #   layout        where YOUR tree sits: `template: 1` (the directory template) is on, and two optional
 #                 keys say where a build runs and where tests live.
 product: @@PRODUCT@@
+words: 2
 
 # --- the toolchains this product uses (si#525) ---
 #   claude  Claude Code: `support install` installs simplon's plugin set (and the launcher does, after it
@@ -58,61 +60,61 @@ layout:
 #   tests: tests
 
 # --- artifacts: what this product builds and hands over (si#344) ---
-# Every entry names its `kind:` (image, directory, nuget, maven, conan, ...); the kernel's tasks read one by
+# Every entry names its `kind:` (image, directory, nuget, maven, conan, ...); the kernel's commands read one by
 # name (`with: { name: app }`). An image only a script of yours builds is `local:`.
 # artifacts:
 #   app: { kind: image, local: @@PRODUCT@@:local }
 
 # --- product build data (read RAW by your own bodies, IGNORED by the CLI engine) ---
-# The CLI engine reads only tasks/ci/cd/support and ignores any other top-level section, so your product's
+# The CLI engine reads only commands/ci/cd/support and ignores any other top-level section, so your product's
 # own build data lives here. Uncomment + extend as the pipeline grows.
 # volumes:
 #   build_cache: @@PRODUCT@@-build-cache
 
-# THE BODIES. A task is a TEMPLATE: it names a "module:function" the run can import, and it is
-# declared exactly once no matter how many commands run it. Two commands that differ only in the data
-# they run with (`test unit` and `test system`) are two commands over ONE task, each pinning its own
+# THE BODIES. A command is a TEMPLATE: it names a "module:function" the run can import, and it is
+# declared exactly once no matter how many tasks run it. Two tasks that differ only in the data
+# they run with (`test unit` and `test system`) are two tasks over ONE command, each pinning its own
 # values with `with:` - which is why the body is here and the placement is below.
 #
 # These five are placeholders, one per phase, so a fresh product has a CLI that runs before it has anything
 # to run. Each fails and says so. Replace them, in one of two ways:
 #
-#   - a body the KERNEL has: drop the task here and let the command below name a catalogue coordinate
-#     (`task: "test:gate"`). `./@@PRODUCT@@.sh support tasks catalogue` lists them.
+#   - a body the KERNEL has: drop the command here and let the task below name a catalogue coordinate
+#     (`command: "test:gate"`). `./@@PRODUCT@@.sh support tasks catalogue` lists them.
 #   - a body of YOUR OWN: write a function that returns an exit code into a module under
 #     @@PKG_DIR@@/, e.g. `build` in tasks.py there, and name it: `impl: "orchestrator.tasks:build"`.
 #     That module is also where a deployment backend of your own is registered (`simplon.adapters.backend`).
-tasks:
+commands:
   build:   { impl: "simplon.cli.placeholder:build",   help: "Build the product artefacts (placeholder)" }
   check:   { impl: "simplon.cli.placeholder:check",   help: "Verify the artefacts (placeholder)" }
   up:      { impl: "simplon.cli.placeholder:up",      help: "Deploy the product to the target environment (placeholder)" }
   down:    { impl: "simplon.cli.placeholder:down",    help: "Tear the deployment down (placeholder)" }
   status:  { impl: "simplon.cli.placeholder:status",  help: "Report what is running in the target environment (placeholder)" }
 
-# THE COMMAND TREE, and it is not this file's invention: the kernel's catalogue declares the CI/CD loop
-# - build -> test -> release -> deploy -> monitor, plus support - and every product hangs its commands
+# THE TASK TREE, and it is not this file's invention: the kernel's catalogue declares the CI/CD loop
+# - build -> test -> release -> deploy -> monitor, plus support - and every product hangs its tasks
 # off those same six slots. That is the whole point: a person moving between two Simplon products finds
-# the same groups holding the same general commands. The first three sit under `ci:`, the two env-first
+# the same groups holding the same general tasks. The first three sit under `ci:`, the two env-first
 # ones under `cd:` beside the environments they run against, and `support` stands on its own. A group
 # name the catalogue does not declare is refused at load; add it to the platform's catalogue once, for
 # everybody, or find the slot it belongs in.
 #
-# All six are shown here, each with at least one command, because a group is only useful once something
+# All six are shown here, each with at least one task, because a group is only useful once something
 # is in it - and because the loop is easiest to learn on the day the product is empty. A group you
-# declare and leave without a single command anywhere under it is a load error naming the group: it is a
-# promise nobody kept. So grow a phase by ADDING to the list under its `commands:`, and if you truly
+# declare and leave without a single task anywhere under it is a load error naming the group: it is a
+# promise nobody kept. So grow a phase by ADDING to the list under its `tasks:`, and if you truly
 # have nothing for one yet, delete the group and let the catalogue's default (nothing rendered) stand.
 ci:
   build:
-    commands:
+    tasks:
       # WHAT YOU PRODUCE: the wheel, the image, the bundle - whatever a later phase hands over.
-      build: { task: build }
+      build: { command: build }
   test:
-    commands:
-      # WHAT YOU CHECK, and one command per level rather than one that runs everything: `test unit`,
+    tasks:
+      # WHAT YOU CHECK, and one task per level rather than one that runs everything: `test unit`,
       # `test system`, `test typecheck-python`. The kernel's `test:gate` runs a declared pytest suite,
-      # `test:typecheck-python` runs mypy - declare a command for either the day you have its config.
-      check: { task: check }
+      # `test:typecheck-python` runs mypy - declare a task for either the day you have its config.
+      check: { command: check }
       # THREE WORKFLOWS, DERIVED (si#1167): `ci` runs on every check-in, `release` cuts a version, tests it
       # and publishes it, and a NIGHTLY runs the complete test once a night. Unit and integration levels
       # are plain leaves here, so ci.yml runs them per push; the system and acceptance levels go into one
@@ -123,47 +125,47 @@ ci:
       #     depends_on: [system, acceptance]
       #     ci: { cadence: nightly, timeout_minutes: 90 }
   release:
-    commands:
+    tasks:
       # WHAT YOU HAND OVER. `tag` is the catalogue's own `release:tag`: the BODY lives in the kernel,
-      # this line only confirms the placement in your tree. A command with a colon in its `task:` names
-      # a catalogue coordinate; one without names a task from the `tasks:` block above. Its neighbours
+      # this line only confirms the placement in your tree. A task with a colon in its `command:` names
+      # a catalogue coordinate; one without names one from the `commands:` block above. Its neighbours
       # `release:artifact` and `release:image` need an `artifacts:` entry of the kind they read, so declare those
       # the day you have one.
-      tag: { task: "release:tag" }
+      tag: { command: "release:tag" }
 cd:
   # The deployment environment matrix (#15, folded into the one manifest per #651 strand 1): one env per
   # row, `backend` decides HOW it is realised (`local` today, a cloud backend
-  # later). An env-first command runs against ONE env, selected as the
+  # later). An env-first task runs against ONE env, selected as the
   # outer token; `default` is the implicit one.
   default: dev
   environments:
     dev: { backend: local, description: "Local development environment (the default)." }
   deploy:
-    commands:
+    tasks:
       # WHERE IT RUNS. `deploy` and `monitor` are ENV-FIRST in the catalogue, so the environment is the
       # outer token: `@@PRODUCT@@ <env> deploy up` (`dev` below is the default). Every other group takes
       # no env and refuses one.
-      up:   { task: up }
-      down: { task: down }
+      up:   { command: up }
+      down: { command: down }
       # An AGGREGATE: no body at all, only a plan. The kernel binds it at assembly time and runs its dependency plan build->up as
-      # live-streamed `./@@PRODUCT@@.sh <cmd>` steps - a live example, not a dead placeholder. A command
-      # is either an instance of a task or a plan over other commands, never both. `stop_on_failure:
+      # live-streamed `./@@PRODUCT@@.sh <cmd>` steps - a live example, not a dead placeholder. A task
+      # is either an instance of a command or a plan over other tasks, never both. `stop_on_failure:
       # false` (the default) runs every planned step and takes the worst rc.
       all:
         help: "Run build then deploy up end to end (the build->up dependency plan)."
         depends_on: [build, up]
         stop_on_failure: false
   monitor:
-    commands:
+    tasks:
       # WHAT IT LOOKS LIKE ONCE IT RUNS: health, logs, the version actually deployed. Env-first, like
       # `deploy` - you watch ONE environment.
-      status: { task: status }
+      status: { command: status }
 support:
-  commands:
+  tasks:
     # HOST PREFLIGHT AND TOOLING - not a stage of the loop, which is why it sits beside the five
     # rather than among them. `install` is the catalogue's `support:install`, placed the same way
     # `release tag` is above. The catalogue also brings `support git` (commit/push/...) and
     # `support tasks` with no line from you at all - run `@@PRODUCT@@ support tasks catalogue` to see
     # every coordinate it offers.
-    install: { task: "support:install" }
+    install: { command: "support:install" }
 """

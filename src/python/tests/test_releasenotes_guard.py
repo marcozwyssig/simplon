@@ -59,6 +59,7 @@ def _merge(root: Path, branch: str, subjects: list[str], merge_subject: str) -> 
 
 MANIFEST = """
 product: sample
+words: 2
 releases:
   page: "notes.md"
   from: "0.4.0"
@@ -675,7 +676,7 @@ def test_a_manifest_without_the_section_stops_the_gate_before_it_touches_git(tmp
     """A product that placed the command and declared nothing is told which three values it owes."""
     # arrange
     root = _complete_release(tmp_path)
-    _product(monkeypatch, root, COMPLETE_PAGE, manifest="product: sample\n")
+    _product(monkeypatch, root, COMPLETE_PAGE, manifest="product: sample\nwords: 2\n")
 
     # act
     rc = releasenotes.check()

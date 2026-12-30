@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from simplon.manifest import manifestmodel
-from simplon.model.task import mangle
+from simplon.model.work import mangle
 from test_refusal_census import sections_read
 import nestedreads
 
@@ -24,7 +24,7 @@ M2 = Path(__file__).resolve().parents[2] / "firn" / "model" / "simplon" / "manif
 #: the census's "a check returns no value" does not mark it. Each is a retired form; modelling it would claim a
 #: key no loadable manifest carries. `test_every_key_read_only_to_refuse_is_still_read` keeps the list exact.
 READ_TO_REFUSE = {
-    ("tasks", "*", "group"): "si#344's flat form: `treeform.old_form_tasks` finds a task carrying `group:` so the "
+    ("commands", "*", "group"): "si#344's flat form: `treeform.old_form_commands` finds a task carrying `group:` so the "
                              "loader can refuse it",
     ("<command>", "ci", "gate", "env"): "si#861's gate literals, retired by si#1018: `load._ci_gate` refuses them "
                                         "naming `ci: env:`, beside `gate:`",

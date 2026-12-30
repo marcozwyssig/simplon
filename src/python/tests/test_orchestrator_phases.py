@@ -298,14 +298,15 @@ from simplon.kernel.product import StepFactoryContext, run_command
 from simplon.kernel.steps import argv_step
 from simplon.manifest.load import load
 plan = load('''
-tasks:
+words: 2
+commands:
   up: { impl: "demo:up", help: "Up." }
   check: { impl: "demo:check", help: "Check." }
 cd:
   deploy:
-    commands:
-      up: { task: up }
-      check: { task: check }
+    tasks:
+      up: { command: up }
+      check: { command: check }
       bringup: { help: "Both.", depends_on: [up, check] }
 ''')
 def factory(name):

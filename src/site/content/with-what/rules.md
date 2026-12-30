@@ -71,11 +71,21 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 747 | nothing - the declaration had no working meaning |
-| expression rule | 108 | something it could otherwise have said |
-| **all load-time refusals** | **855** | |
+| diagnosis | 757 | nothing - the declaration had no working meaning |
+| expression rule | 110 | something it could otherwise have said |
+| **all load-time refusals** | **867** | |
 
-si#1418 added one diagnosis and one expression rule around the page `docs:reference` and `docs:acceptance` write: an artifact bound to it that names
+si#1451 added four diagnoses and one expression rule for `token_reads:`, what the run's token reads for a task. The
+expression rule: **a write is refused there**. GitHub would grant it, but a job that may write is derived from a command of
+the catalogue, and one of a product's own that has to write stands in a job the product writes itself.
+
+si#1422 added six diagnoses and one expression rule around `words: 2`, the line that says which words a manifest is written in. The expression rule: a
+manifest without it, whose old words could still be told by their places, and would then stay beside the new ones for ever. The diagnoses: a number this
+simplon does not know, one that is a text (`words: "2"`), and beside the line each of the three old words, which nothing reads. The last is a coordinate that got another name, `docs:site` for one: nothing
+is behind the old one, and the message says the new one. The names moved into `build:` and `support:`, so the rule about a coordinate's group now
+holds them too, with no rule added.
+
+si#1418 added one diagnosis and one expression rule around the page `build:cli-reference` and `build:acceptance-page` write: an artifact bound to it that names
 no `path:`, and that artifact beside `with: output:`, which says the page's place twice. No reachable manifest writes the second: the port is new.
 
 si#1436 added five diagnoses around `ci: take_over:`. The switch is a boolean, since a quoted `"false"` would switch it on; a command's
@@ -180,7 +190,7 @@ and its fix is two manifest lines.
 
 si#1315 added no refusal and widened one: `release:nuget` compares what it pushes with the test record now, so a
 release command on it that binds no test result is refused when the manifest loads, as for `release:maven`. Of the ten
-reachable manifests one places the task, firn's, and it binds the record.
+reachable manifests one places the command, firn's, and it binds the record.
 
 si#1239 added one diagnosis: a snapshot version handed to `test:maven` or `release:maven`, which Gradle stages
 under timestamped names, so no test of it could be green and no release could publish it.
@@ -205,14 +215,14 @@ whose `draft:` is neither true nor false; the refusal
 `draft: true` exists for (no draft for the tag, or a published one) is decided on GitHub's answer, at run time.
 
 si#1164 added one diagnosis: a release promotion leaf, which runs in a job of its own from a fresh checkout, whose
-task declares an input port the command leaves unbound - what the task reads there would never reach the job. A
-product task that declares no input port says nothing the kernel can read, and still derives green: that limit is
+command declares an input port the task leaves unbound - what the command reads there would never reach the job. A
+product command that declares no input port says nothing the kernel can read, and still derives green: that limit is
 stated, not refused.
 
 si#1216 added one expression rule: a `--tag` handed to `build:maven-pack` or `release:maven` is a release tag
 `vX.Y.Z` and publishes `X.Y.Z`, or it is refused, because a published Maven version cannot be taken back.
 
-si#1194 added one expression rule: a `runner:` task (what a CI host needs) is placed under `support runner` and
+si#1194 added one expression rule: a `runner:` command (what a CI host needs) is placed under `support runner` and
 nowhere else. It widens si#34's placement rule by one namespace, which names a nested group rather than a top-level
 one; measured over the ten reachable manifests first, with no violation.
 
@@ -227,7 +237,7 @@ si#1181 and si#1182 added two diagnoses and widened one. A leaf that plans (si#1
 bundle, and the load now says so with the two-word form as the way out, before the port refusal that named none.
 The tag after `release:github-publish` was refused for a release aggregate only; it is refused for every command
 that plans, because the publish refuses the missing tag whatever planned it, and a fold of `release:tag` runs its
-own task last. And a `build:image-file` handed the release tag before the `release:image` it reads is refused: with
+own command last. And a `build:image-file` handed the release tag before the `release:image` it reads is refused: with
 a tag it reads only the published image, so it was red on every real release.
 
 si#1180 removed ten diagnoses and added one, nine fewer: the kernel derives no publish.yml any more, so the
@@ -277,7 +287,7 @@ The empty `exception:` is refused as the empty `handwritten:` was, and one that 
 as no sentence. A declining `exception:` (no `jobs:`) beside any key but `path:` is a diagnosis: nothing would
 read that key. The expression rules bind the kernel's own manifest, whose
 hand-off canary carried the first Exception until si#1119 retired it. How many Exceptions the products of one owner
-hold, `docs:workflows-census` measures for that owner.
+hold, `support:workflows-census` measures for that owner.
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`
@@ -396,21 +406,21 @@ reads (the list is derived from `parse_data`'s reads), and the shape of the `con
 si#881 added two diagnoses with `backend: dev-servers`: an environment with that backend and no
 `servers:` has nothing to start, and `servers:` on another backend the kernel ships is read by nothing.
 
-si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
+si#928 brought the fronts of the command bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
 invisible to the census; each now hands the document to a named reader, and the walk reaches it. No message
 changed and no rule was written: the count grew by refusals that were always there. Most are diagnoses (an
-entry that is not declared, a key a task needs, a version that is no version). The expression rules among
+entry that is not declared, a key a command needs, a version that is no version). The expression rules among
 them, each weighed in the census: a NuGet or Maven `registry:` that is not GitHub Packages (a foreign feed would
 have taken the package, and a GitHub token with it), a NuGet `path:` outside the output root (a pack empties
 its path first), `deploy:dev-servers` with a non-local environment selected (the servers would have started
 anyway, mislabelled), and a `releases: page:` outside the product root. None of the reachable manifests
-violates any of them. A refusal decided on a `with:` or `params:` value handed into a task body is outside
+violates any of them. A refusal decided on a `with:` or `params:` value handed into a command body is outside
 the count by rule; the census computes that set and prints it rather than leaving it uncounted quietly.
 One refusal on a `with:` value is an expression rule and is weighed in the census by name (si#1262):
 `build:editor-binary` refuses an `image:` that is not `firn-builder:vX.Y.Z` as "cannot tell whether it carries
 `--only`", although such an image might have built. No reachable manifest violates it; it reopens when a
-product places the task with a digest-only or non-firn-builder image.
+product places the command with a digest-only or non-firn-builder image.
 
 si#888 made the census follow a function imported with `from ... import` and called bare, as it already
 followed `module.function(...)`. The count grew without a rule being written: the path refusals of
@@ -422,7 +432,7 @@ si#789 added two diagnoses. A job declared under `workflows: release: jobs:` nam
 the derived job that runs the release's producers on the tag: beside the derived one under the same key, one
 of the pair would be silently replaced. It is refused whether or not anything is selected for that job. None
 of the reachable manifests declares a release job by that name (measured 2026-11-27). And a producer selected
-for that job whose task cannot run without a parameter that only its `ci: params:` binds: the job does not
+for that job whose command cannot run without a parameter that only its `ci: params:` binds: the job does not
 apply them, so its step would be red on every release (si#903's check, on the tag).
 
 si#858 added a command's `ci: { skip: "<reason>" }`, the opt-out from the derived CI. **Expression rules:**
@@ -441,7 +451,7 @@ beside it as beside a gate. What stays refused is `timeout_minutes:`, `env:` or 
 a diagnosis: no job of the aggregate's own exists for them to shape. It added one **expression rule** (Marco's
 second clarification, 2026-12-13: the nightly publishes nothing, only the release does): a member of a scheduled
 aggregate that could still write is refused. The file's token has no write scope by construction, but a member, or
-a `ci: prepare:` command, which runs as a step of the same job, could still write: a task that `publishes:`, a task
+a `ci: prepare:` command, which runs as a step of the same job, could still write: a command that `publishes:`, a command
 the catalogue gives a write scope, or `token: app` bound to one repository (which mints `contents: write`). An
 owner-wide App token is read-only and stays allowed. Not enforced: `env: pass:` secrets a member is handed, whose
 reach the kernel cannot know. Measured 2026-12-13 over the ten reachable manifests, one member of an aggregate with
@@ -527,12 +537,12 @@ Since si#1286 a release per platform is derived too, and brings two expression r
 names a release, or beside a second aggregate with `platforms:`, the cells are refused, because each would derive the
 same release.yml. Measured over every reachable manifest: none declares `ci: platforms:` under `ci release`. The
 diagnoses: `ci: cells:` with no cells to take files from, or naming one the release does not build; a member that is
-not `unattended: true`, or whose task needs a version, which such a release never has; a declared job under a derived
+not `unattended: true`, or whose command needs a version, which such a release never has; a declared job under a derived
 job's name; a command of the product's own that is handed a token or a secret and does not say whether it publishes; a
-published entry with no tag; a kernel task that takes one artifact from several cells; `platforms:` or `cells:` where the file is the product's own exception, or beside a `ci:` key nothing would
-read. The others are `tag_from:`'s: it stands beside a `tag:`, or is not a file and a key; and, when the task reads the
+published entry with no tag; a kernel command that takes one artifact from several cells; `platforms:` or `cells:` where the file is the product's own exception, or beside a `ci:` key nothing would
+read. The others are `tag_from:`'s: it stands beside a `tag:`, or is not a file and a key; and, when the command reads the
 file, it is absent, unreadable, without the key, with it twice, with it empty, or with quotes or a comment.
-Since si#887 a leaf whose catalogue task cannot run without a parameter that neither `with:` nor
+Since si#887 a leaf whose catalogue command cannot run without a parameter that neither `with:` nor
 `ci: { params: }` binds is a diagnosis too, in the main, cadence and gate files alike.
 Since si#862 the release job is derived by the same verb, through the workflow model, so its refusals are
 reached and counted too; none is new, they were raised at rendering before, where no seam reaches. All are
@@ -635,23 +645,23 @@ without it would run, unchecked, so a product loses a way to say something that 
 reached only simplon's own manifest, the one reachable manifest that then declared the dispatch flow, and
 simplon adopted the check in the same change. It binds the kernel's release as it binds a product's. It used to
 hold only the aggregate a `workflows: <key>: release:` named; since si#862 that key is retired and every
-ReleaseCommand derives release.yml by itself, so the rule holds every one. Re-measured over the reachable
+ReleaseTask derives release.yml by itself, so the rule holds every one. Re-measured over the reachable
 manifests before the change: simplon's and firn's declare one, and both start with the check.
 
-si#862 derives release.yml from the ReleaseCommand, and added one expression rule: **two release aggregates are
+si#862 derives release.yml from the ReleaseTask, and added one expression rule: **two release aggregates are
 refused**, because each would derive release.yml. Both used to load and run from a terminal. Measured first,
 no reachable manifest declares two; it reopens when a product needs two dispatch releases. It binds the
 kernel's own `ci release all` with the product's. The two si#490 expression rules beside the release, a second
-`on:` and its own `concurrency:`, moved with the release to the ReleaseCommand and are unchanged. **Diagnoses:**
+`on:` and its own `concurrency:`, moved with the release to the ReleaseTask and are unchanged. **Diagnoses:**
 the retired `workflows:` keys `release:`, `emulates:` and `timeout_minutes:`, and a workflow-level machine
-beside the release, each named with its new place on the ReleaseCommand's `ci:`, since nothing reads them any
-more; a ReleaseCommand `ci:` key where `workflows: release:` declines the file (then `handwritten:`, since si#864 an
+beside the release, each named with its new place on the ReleaseTask's `ci:`, since nothing reads them any
+more; a ReleaseTask `ci:` key where `workflows: release:` declines the file (then `handwritten:`, since si#864 an
 `exception:` without jobs), which would shape nothing; a
-`workflows: release:` with no `jobs:` and no ReleaseCommand, a workflow with no job.
+`workflows: release:` with no `jobs:` and no ReleaseTask, a workflow with no job.
 Its `website: { pages: release, by: }` switch, which derives the `docs` and `pages` jobs, added diagnoses only:
 a `pages:` value other than `release` (cleon's per-push deploy is the trigger that would add a second), `pages:`
 without `by:` or `by:` without `pages:`, a `by:` that is not `<group> <name>`, the switch where no release.yml is
-derived, a `by:` command with a leaf that may not run with nobody watching or with no `docs:site` leaf in its
+derived, a `by:` command with a leaf that may not run with nobody watching or with no `build:site` leaf in its
 plan, a declared release job named `docs` or `pages`, an `after:` that is no list of job keys or names a job
 not declared beside the release, and a `website:` that is no mapping.
 si#862 had the derived ci.yml keep each `path:` artifact release.yml consumes for a later release to promote,
@@ -686,7 +696,7 @@ context with no `path:`: the build is handed the directory the file lies in, so 
 
 si#435 added one expression rule: a `consumes:` on a `deploy:up` command. Its port is bound by `deploy:
 source:`, which already names what is deployed, so `consumes:` would say it twice. Nothing it refuses was
-accepted before, because until si#435 the task had no port to bind, and none of the eight manifests writes
+accepted before, because until si#435 the command had no port to bind, and none of the eight manifests writes
 it. It moved one diagnosis earlier without adding one: a `deploy: source:` naming an entry `artifacts:` does
 not declare is refused at load by the port's rule, not first when `deploy up` runs.
 
@@ -708,7 +718,7 @@ si#433 added one diagnosis: `passes:` on a leaf. A leaf plans no other command, 
 pass a value to. Whether a leaf takes what its aggregate passes is a question about the leaf's body, so it
 is asked when the CLI is assembled and is not counted here.
 
-si#420 added one diagnosis: two ports of a product task that hand one `param:` two different artifacts.
+si#420 added one diagnosis: two ports of a product command that hand one `param:` two different artifacts.
 The body receives one name, so one of the bindings was dropped without a word.
 
 si#396 added two diagnoses: `claude.requires:` must be a list of executable names. Whether a named
@@ -726,7 +736,7 @@ lower workflow default takes nothing from it, and the rule had nothing left to g
 diagnoses for `timeout_minutes:` beside `release:`; si#862 retired that key, and they went with it.
 
 A **load-time refusal** is one raised on the way from the manifest to a decision, with no tool consulted
-in between. Refusals that happen later - a task whose tool is missing, a build the daemon rejected - are a
+in between. Refusals that happen later - a command whose tool is missing, a build the daemon rejected - are a
 different population with a different cost, and are not counted here.
 
 {{< callout type="info" >}}
@@ -741,7 +751,7 @@ proved that twice.
 
 **The total nearly doubled without a single new rule being written, and that is the most useful thing on
 this page.** The census began as a list of modules, and a list is right only for as long as somebody
-remembers it. It was first found short by one module - the `suites:` section is refused in the task module
+remembers it. It was first found short by one module - the `suites:` section is refused in the command module
 that reads it, sixteen refusals outside a census whose entire purpose is that the sum cannot grow quietly.
 The repair at the time was to add that module to the list. The list was then found short by six more.
 
@@ -764,22 +774,22 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 94 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
-| a statement about the platform/product seam | 14 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
+| the kernel is held to it too | 95 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| a statement about the platform/product seam | 15 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
 **That last row used to say one, and how it got to zero is the point of measuring it.** The rule was
-`check_every_task_is_used`: a product could not declare a task no command instantiated, while the kernel's
-own catalogue does exactly that - its `tasks:` is an **offer**, because a task needing product data must
-not become a baseline command that dies on its first line. It was the only one of the expression rules with
+`check_every_task_is_used`: a product could not declare a command no task instantiated, while the kernel's
+own catalogue does exactly that - its `commands:` is an **offer**, because a command needing product data must
+not become a baseline task that dies on its first line. It was the only one of the expression rules with
 no measured cause in ticket, commit or docstring, and across every reachable manifest - this kernel's own
 and the five products that install it - it had refused nothing, ever. So it was struck.
 
 **A number that used to stand here has been withdrawn, and withdrawing it is worth more than it was.** The
 exemption was also published with a *size* - the rule would have refused *14 of the kernel's own 22*
-catalogue tasks - and that number was quoted here, in the working agreements, and in the commit that struck
+catalogue commands - and that number was quoted here, in the working agreements, and in the commit that struck
 the rule. It does not survive reading the rule's signature: `check_every_task_is_used(flat, product_tasks)`
-was called with the merged tree and the **product's** `tasks:` block, and the catalogue's coordinates were
+was called with the merged tree and the **product's** `commands:` block, and the catalogue's coordinates were
 never handed to it at all. The count was right and the set was wrong. That has now happened four times in
 this repository, every time to a number that was correctly computed, so the lesson is worth stating as a
 rule of its own: **a number about a set is two questions, not one.** Is the count right, and is it the set
@@ -801,12 +811,12 @@ self-exemption is not automatically wrong; an unexamined one is - and neither is
 measurement was taken over a set the rule never saw.
 
 **Striking it cost something, and the price was paid rather than argued away.** A product that moves a
-command onto a catalogue coordinate and leaves its own `tasks:` entry standing beside the new placement
+task onto a catalogue coordinate and leaves its own `commands:` entry standing beside the new placement
 loses that body *silently*: the manifest loads, the catalogue's body runs under the name, and the half
 still being maintained is reachable from nowhere. That was pinned as a characterisation - a test that
 records the silence - and it is now a **diagnosis** instead, one that names only the case the old rule
-was actually catching: a declared task whose name a command has already taken for a different body. A
-declared task nobody names at all is still an offer and still loads, which is the difference between the
+was actually catching: a declared command whose name a task has already taken for a different body. A
+declared command nobody names at all is still an offer and still loads, which is the difference between the
 two rules and the reason the second one is not the first one under a new name. Measured over all six
 reachable manifests before it was built: **zero** would be refused by either.
 
@@ -880,10 +890,10 @@ The rule keeps the original promise and adds the distinction it was missing:
   apart. An exception was considered and rejected: it would reach direct callers as an unhandled
   traceback, which is loud in the wrong way and in a place the caller cannot decide about.
 
-The rule now shapes every kernel task that shells out. `docs:site` is the clearest case: no Docker on the
+The rule now shapes every kernel command that shells out. `build:site` is the clearest case: no Docker on the
 host is a hint and exit 0, because the machine that runs the loop is not always the one that publishes
 the website; Docker present and no site produced is red. And note what that second case has to include -
-a site generator exits 0 on an empty content tree, or on a `contentDir` pointing at nothing, so the task
+a site generator exits 0 on an empty content tree, or on a `contentDir` pointing at nothing, so the command
 wipes the destination before building and then checks that a home page exists afterwards. **A build that
 produces nothing is not a green build, whatever the tool's exit code says.**
 
@@ -931,7 +941,7 @@ unlinking an entry needs write permission on the **directory** that holds it, an
 those directories.
 
 The rule lives in exactly one place, `docker.user_args()`, with both measurements in its docstring. It
-started as a private helper beside one caller and moved the moment a second task needed the same argument
+started as a private helper beside one caller and moved the moment a second command needed the same argument
 for the same reason - because a convention restated in two modules is a convention that will drift in one
 of them. On a host with no uid concept it returns an empty list: there is no ownership on the mount to
 get wrong.
@@ -946,7 +956,7 @@ direction one and will fail to write at all. Both are fixed by the same flag.
 
 ## The catalogue travels inside the package
 
-The task catalogue ships **inside** the kernel's Python package, as package data, rather than sitting in
+The command catalogue ships **inside** the kernel's Python package, as package data, rather than sitting in
 the repository and being found by walking up the tree.
 
 A package that resolves a data file of its own by counting directory levels to a repository root has
@@ -1041,7 +1051,7 @@ That is the failure mode worth naming: not an error, not a warning, not even a w
 The rejection names both bodies by their real `module:function` rather than only the coordinate they
 share:
 
-> command 'support install' redeclares `task:` from 'support:install' to 'install' - two different bodies
+> task 'support install' redeclares `command:` from 'support:install' to 'install' - two different bodies
 > placed under one name: the platform's is `simplon.tasks.hosttools:install`, the product's is
 > `orchestrator.cli:install`. Which one runs is exactly the silent choice this loader refuses to make [...]
 
@@ -1049,10 +1059,10 @@ share:
 do not. A human cannot act on the first pair and can act on the second, which is the entire job of the
 message.
 
-Refinement stays silent, because it is not a collision: pointing at the *same* task and changing the
+Refinement stays silent, because it is not a collision: pointing at the *same* command and changing the
 help, the parameters or the pinned values is a product adjusting the platform's command, which is the
 mechanism working. Deliberate replacement is available and has to be *said* - `override: true`, next to
-the `task:` line - and an overriding node then stands alone rather than merging with the base's `help:`
+the `command:` line - and an overriding node then stands alone rather than merging with the base's `help:`
 and `params:`, because those describe the body that no longer runs.
 
 This rule also decided where the command reference on this site comes from. The catalogue states the
@@ -1130,7 +1140,7 @@ None of them threw. All of them looked fine.
 So the working rule the kernel keeps applying is: **a mechanism that accepts something and does nothing
 is a defect, even when nothing is on fire.** A section with no meaning left, like `import:`. An empty
 group in a menu. A `with:`
-that names a parameter the body does not take. A task key that is read by nobody. A gate whose hook
+that names a parameter the body does not take. A command key that is read by nobody. A gate whose hook
 returns nothing. Each of those is now a load error or a warning, because a declaration that renders
 nowhere is worse than one that fails.
 

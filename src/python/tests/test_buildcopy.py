@@ -23,15 +23,16 @@ from simplon.tasks import buildcopy, firnaggregate, maven, nuget, toolchain, vsi
 IMAGE = "busybox:1.36"
 TEXT = """
 product: demo
+words: 2
 artifacts:
   out: { kind: directory, path: build/out }
   img: { kind: image, registry: ghcr.io/o, repository: app, dockerfile: Dockerfile, context: . }
 ci:
   build:
-    commands:
-      made: { task: "toolchain:run", produces: { out: out }, with: { image: "busybox:1.36", argv: [make] } }
-      bare: { task: "toolchain:run", with: { image: "busybox:1.36", argv: [make] } }
-      pathless: { task: "toolchain:run", produces: { out: img }, with: { image: "busybox:1.36", argv: [make] } }
+    tasks:
+      made: { command: "toolchain:run", produces: { out: out }, with: { image: "busybox:1.36", argv: [make] } }
+      bare: { command: "toolchain:run", with: { image: "busybox:1.36", argv: [make] } }
+      pathless: { command: "toolchain:run", produces: { out: img }, with: { image: "busybox:1.36", argv: [make] } }
 """
 
 
@@ -451,7 +452,7 @@ def test_a_mistyped_switch_is_refused_and_not_read_as_off(product, monkeypatch, 
 
 
 def _packs(product, entry):
-    data = {"product": "demo", "artifacts": {"it": entry}}
+    data = {"product": "demo", "words": 2, "artifacts": {"it": entry}}
     (product / "demo.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
 
 

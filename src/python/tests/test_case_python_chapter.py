@@ -317,7 +317,7 @@ def test_every_catalogue_coordinate_the_chapter_names_exists():
     stands behind a product's command. A coordinate that has been renamed or removed makes the sentence
     around it false without changing a word of it."""
     # arrange
-    known = set(catalogue_mod.load().tasks)
+    known = set(catalogue_mod.load().commands)
     named = set(re.findall(r"`([a-z][a-z0-9-]*:[a-z][a-z0-9-]*)`", _prose()))
 
     # act / assert
@@ -376,6 +376,10 @@ def test_the_outcome_table_says_which_outcomes_are_evidence_about_the_product():
         f"the chapter does not say that {non_verdicts} outcomes are not statements about the product")
 
 
+#: The tasks the examples' documentation table lists: a namespace of their own until si#1422.
+DOCUMENTATION = {"build:site", "build:cli-reference", "build:acceptance-page", "build:documents"}
+
+
 def test_the_two_counts_the_chapter_takes_from_the_catalogue_are_the_catalogues_own():
     """Two more numbers typed into prose, and both are readable off `catalogue.yaml`: how many
     documentation commands there are to choose between, and how many groups the catalogue draws empty.
@@ -386,15 +390,15 @@ def test_the_two_counts_the_chapter_takes_from_the_catalogue_are_the_catalogues_
     """
     # arrange
     cat = catalogue_mod.load()
-    docs = {coordinate for coordinate in cat.tasks if coordinate.startswith("docs:")}
+    docs = {coordinate for coordinate in cat.commands if coordinate in DOCUMENTATION}
     empty = {group for group in cat.groups
-             if not any(coordinate.startswith(f"{group}:") for coordinate in cat.tasks)}
+             if not any(coordinate.startswith(f"{group}:") for coordinate in cat.commands)}
     body = _text()
 
     # act / assert
-    assert docs and empty, "the catalogue offers no docs tasks or has no empty group, so this is vacuous"
+    assert docs == DOCUMENTATION and empty, "a documentation task moved, or the catalogue has no empty group, so this is vacuous"
     assert f"the {_WORDS[len(docs)]} documentation commands" in body, (
-        f"the catalogue carries {len(docs)} docs coordinates: {sorted(docs)}")
+        f"the catalogue carries {len(docs)} of them: {sorted(docs)}")
     # si#235 gave `deploy` two tasks, so the chapter no longer names it as one of a pair of empty ribs -
     # it says ALL BUT empty, and the assertion moved with the sentence rather than the sentence being
     # bent to keep an assertion alive.

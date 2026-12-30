@@ -11,16 +11,17 @@ from simplon.tasks import cipipeline, workflowgen
 from simplon.tasks import workflows as workflows_task
 
 _HEAD = """
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
 runner: { kind: self-hosted-debian, labels: ghr-8 }
 support:
   groups:
     runner:
-      commands:
-        docker-preflight: { task: "runner:docker-preflight" }
-        disk-preflight: { task: "runner:disk-preflight" }
-        disk-cleanup: { task: "runner:disk-cleanup" }
+      tasks:
+        docker-preflight: { command: "runner:docker-preflight" }
+        disk-preflight: { command: "runner:disk-preflight" }
+        disk-cleanup: { command: "runner:disk-cleanup" }
 """
 
 _SOURCES = """
@@ -31,12 +32,12 @@ sources:
 _THREE = """
 ci:
   build:
-    commands:
-      one: { task: ship, unattended: true }
+    tasks:
+      one: { command: ship, unattended: true }
   test:
-    commands:
-      two: { task: ship, unattended: true }
-      three: { task: ship, unattended: true }
+    tasks:
+      two: { command: ship, unattended: true }
+      three: { command: ship, unattended: true }
 """
 
 _DECLARED = """
@@ -129,10 +130,10 @@ def test_cell_job_gets_sources(tmp_path, monkeypatch):
     cells = """
     ci:
       test:
-        commands:
-          one: { task: ship, unattended: true }
-          py: { task: ship, unattended: true, ci: { python: ["3.12", "3.13"] } }
-          plat: { task: ship, unattended: true, ci: { platforms: [linux-x64, windows-x64] } }
+        tasks:
+          one: { command: ship, unattended: true }
+          py: { command: ship, unattended: true, ci: { python: ["3.12", "3.13"] } }
+          plat: { command: ship, unattended: true, ci: { platforms: [linux-x64, windows-x64] } }
     """
     files = _generated(tmp_path, monkeypatch, cells, _SOURCES)
     doc, _ = files["ci.yml"]
@@ -153,10 +154,10 @@ def test_no_checkout_no_sources(tmp_path, monkeypatch):
     gated = """
     ci:
       test:
-        commands:
-          two: { task: ship, unattended: true }
-          three: { task: ship, unattended: true }
-          lab: { task: ship, unattended: true }
+        tasks:
+          two: { command: ship, unattended: true }
+          three: { command: ship, unattended: true }
+          lab: { command: ship, unattended: true }
           all: { depends_on: [lab], help: "All.", ci: { gate: { label: needs-lab } } }
     """
     files = _generated(tmp_path, monkeypatch, gated, _SOURCES, _DECLARED)
@@ -188,12 +189,12 @@ def test_sources_without_placement_is_said(tmp_path, monkeypatch):
     support:
       groups:
         runner:
-          commands:
-            docker-preflight: { task: "runner:docker-preflight" }
-            disk-preflight: { task: "runner:disk-preflight" }
-            disk-cleanup: { task: "runner:disk-cleanup" }
-      commands:
-        sources: { task: ship, override: true }
+          tasks:
+            docker-preflight: { command: "runner:docker-preflight" }
+            disk-preflight: { command: "runner:disk-preflight" }
+            disk-cleanup: { command: "runner:disk-cleanup" }
+      tasks:
+        sources: { command: ship, override: true }
     """
     head = _HEAD.split("support:")[0]
     manifest_path = tmp_path / "demo.yaml"
@@ -207,7 +208,7 @@ def test_sources_without_placement_is_said(tmp_path, monkeypatch):
         doc = yaml.safe_load(text)
         assert not any(_is_sources(step) for job in doc["jobs"].values() for step in job["steps"])
         assert "secrets.PLATFORM_REPO_TOKEN" not in text
-        assert 'checkout-sources: { task: "support:sources" }' in text
+        assert 'checkout-sources: { command: "support:sources" }' in text
 
 
 def test_the_release_job_gets_the_sources_step_after_its_checkout():
@@ -238,15 +239,15 @@ def test_the_unplaced_advice_places_the_step_beside_the_override(tmp_path, monke
     support:
       groups:
         runner:
-          commands:
-            docker-preflight: {{ task: "runner:docker-preflight" }}
-            disk-preflight: {{ task: "runner:disk-preflight" }}
-            disk-cleanup: {{ task: "runner:disk-cleanup" }}
-      commands:
-        sources: {{ task: ship, override: true }}
+          tasks:
+            docker-preflight: {{ command: "runner:docker-preflight" }}
+            disk-preflight: {{ command: "runner:disk-preflight" }}
+            disk-cleanup: {{ command: "runner:disk-cleanup" }}
+      tasks:
+        sources: {{ command: ship, override: true }}
         {advice}
     """
-    assert advice.endswith('{ task: "support:sources" }')
+    assert advice.endswith('{ command: "support:sources" }')
     head = _HEAD.split("support:")[0]
     manifest_path = tmp_path / "demo.yaml"
     manifest_path.write_text(head + "".join(textwrap.dedent(p) for p in (unplaced, _THREE, _SOURCES, _DECLARED)),

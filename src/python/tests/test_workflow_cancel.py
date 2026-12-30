@@ -27,12 +27,13 @@ from simplon.manifest import load as manifest_mod
 from simplon.tasks import workflowgen
 
 _MANIFEST = """
-tasks:
+words: 2
+commands:
   suite: { impl: "simplon.test_impls:nullary", help: "Run every test." }
 ci:
   test:
-    commands:
-      all: { task: suite }
+    tasks:
+      all: { command: suite }
 """
 
 _WORKFLOWS = """

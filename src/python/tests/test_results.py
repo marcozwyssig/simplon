@@ -10,12 +10,13 @@ import time
 
 import pytest
 
-from simplon.model import command
+from simplon.model import work
 from simplon.manifest import context, results
 from simplon.manifest.context import ProductContext
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/o, repository: app, dockerfile: Dockerfile, context: . }
   checked: { kind: test-result, path: build/test/app.json }
@@ -180,7 +181,7 @@ def _release_spec():
     from simplon.manifest import load as manifest
     from simplon.model.artifactschema import PORTS
 
-    return command.TaskCommand(impl="m:f", help="Publish.", task="release:image",
+    return work.Task(impl="m:f", help="Publish.", command="release:image",
                                consumes={"image": ("app",), "evidence": ("checked",)},
                                ports=PORTS["release:image"])
 

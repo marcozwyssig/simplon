@@ -113,4 +113,4 @@ def test_gen_writes_both_targets_and_the_fresh_catalogue_is_the_committed_one(tr
     # ...and since si#561 that is the whole catalogue, groups and tasks too: it loads, and it is the committed one
     committed = catalogue.load()
     fresh = catalogue.load(catalogue_file)
-    assert fresh.tasks and fresh.tasks == committed.tasks and fresh.groups == committed.groups
+    assert fresh.commands and fresh.commands == committed.commands and fresh.groups == committed.groups

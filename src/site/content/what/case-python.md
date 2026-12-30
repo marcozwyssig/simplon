@@ -60,7 +60,7 @@ below carries one of exactly three labels, and the evidence column says where to
 {{< callout type="info" >}}
 **run** - somebody executed it. The evidence names who, where and when.
 
-**derived** - read out of a manifest, a task body or a workflow file, and not executed for this page.
+**derived** - read out of a manifest, a command body or a workflow file, and not executed for this page.
 It is a statement about what is declared, not about what was observed.
 
 **does not exist yet** - the step is named because leaving it out would make the loop look complete.
@@ -79,10 +79,10 @@ Every such row carries the ticket where the decision is still open.
 | 8 | Refuse a tag on a commit `main` does not carry | `./simplon.sh release tag v9.9.9` | run | this checkout, on a throwaway commit, 2026-09-07; refused before `create_tag`, `git tag -l 'v9*'` empty afterwards |
 | 9 | Tag, then workflow, then PyPI | `./simplon.sh release tag v0.4.0` | run | simplon's release workflow, 2026-09-06 19:21 UTC; PyPI carries 0.4.0 |
 | 10 | Push the image and read it back off the registry | `./agile-cockpit.sh release image` (`release:image`) | run | agile-cockpit CI on master, 2026-09-06 |
-| 11 | Deploy to the local host | `./agile-cockpit.sh dev deploy up` | derived | read from the product's own task body: `docker run -d` against the image `build:image` tagged |
+| 11 | Deploy to the local host | `./agile-cockpit.sh dev deploy up` | derived | read from the product's own command body: `docker run -d` against the image `build:image` tagged |
 | 12 | Deploy past the local host - Proxmox, Portainer, a cloud | - | does not exist yet | [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) |
 | 13 | Build the documentation website | `./simplon.sh build docs` | run | this checkout, 2026-09-07; transcript below |
-| 14 | Render the architecture documentation to HTML and PDF | `docs:render` | derived | the coordinate is in the catalogue; simplon places no command for it, so nothing here has run it |
+| 14 | Render the architecture documentation to HTML and PDF | `build:documents` | derived | the coordinate is in the catalogue; simplon places no command for it, so nothing here has run it |
 
 Of the 14 steps above, 11 are **run**, 2 are **derived** and 1 **does not exist yet**. That ratio is
 the point of the chapter rather than a happy accident: a Python product is the case where almost
@@ -265,12 +265,12 @@ What exists is local. agile-cockpit's `deploy up` is a `docker run -d` against t
 entire deploy story today, and it is honest work - but it is one host, and the host is yours.
 
 Row 11 says *derived* rather than *run*, and the distinction is the reason the column exists: that
-sentence was read out of the product's task body, not observed. Starting a container in somebody
+sentence was read out of the product's command body, not observed. Starting a container in somebody
 else's checkout to be able to write *run* here would have been a run staged for the documentation, and
 a staged run is the thing the label is supposed to rule out.
 
 What does not exist is everything past that host. `deploy` is the rib the catalogue draws all but
-empty on purpose: it carries the group name, the env-first gate and **no tasks at all**. Proxmox,
+empty on purpose: it carries the group name, the env-first gate and **no commands at all**. Proxmox,
 Portainer and a cloud account are not implemented, not stubbed and not planned in code -
 [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) is where the decision is open, and
 [the empty rib](../../with-what/phases/#the-empty-rib) is why leaving the rest of it empty is the
@@ -295,7 +295,7 @@ $ ./simplon.sh build docs
 ```
 
 One aggregate, three steps, and the order between them is a `depends_on` edge rather than a convention -
-the first two write the pages the third publishes. Which of the five documentation commands
+the first two write the pages the third publishes. Which of the four documentation commands
 produces what is [a table in the examples](../examples/#8-publish-the-documentation).
 
 {{< callout type="info" >}}
@@ -316,7 +316,7 @@ the one that decided it: skipping the fetch alone does *not* make the build offl
 resolves the module itself.
 {{< /callout >}}
 
-The AsciiDoc side - `docs:render`, the one that produces a PDF - is in the catalogue and simplon places
+The AsciiDoc side - `build:documents`, the one that produces a PDF - is in the catalogue and simplon places
 no command for it, which is why row 14 above says *derived* and not *run*. This page has not seen it
 work.
 

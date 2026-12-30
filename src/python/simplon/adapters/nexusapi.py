@@ -7,7 +7,7 @@ TWO ADDRESSES ARE A PERSON'S. The licence and the telemetry notice are read here
 anything but a GET there. Whoever runs the server agrees to them in its web page.
 
 ONLY THE PUBLIC API, because the licence rules the other one out. That is also why packages are removed by the "delete
-unused components" task and not by a cleanup policy: the public API of 3.99.2 has no way to write a policy.
+unused components" command and not by a cleanup policy: the public API of 3.99.2 has no way to write a policy.
 
 HOW a request gets there is the caller's: `Ask` is one request, and `carriernexus` and `nexusproxy` bring their own.
 """
@@ -242,7 +242,7 @@ def _tasks(ask: Ask) -> list[dict]:
 
 
 def cleanup(ask: Ask, repositories: Iterable[str], stores: Iterable[str], keep_days: int) -> list[Item]:
-    """The nightly tasks: one per repository that removes what nobody asked for in `keep_days`, and one per blob store that
+    """The nightly commands: one per repository that removes what nobody asked for in `keep_days`, and one per blob store that
     gives the disk back. WITHOUT THE SECOND NOTHING GETS SMALLER: the first only marks, and a new server has none."""
     wanted = [(f"simplon: unused {name}", PURGE_TASK, PURGE_AT, {"repositoryName": name, "lastUsed": str(keep_days)})
               for name in repositories]

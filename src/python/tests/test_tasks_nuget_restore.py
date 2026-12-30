@@ -16,6 +16,7 @@ from conftest import lifecycle_name
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   corelib:
     kind: nuget

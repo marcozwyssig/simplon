@@ -36,6 +36,7 @@ SHA = hashlib.sha256(ARCHIVE).hexdigest()
 
 _MANIFEST = f"""
 product: demo
+words: 2
 artifacts:
   gradle-dist:
     kind: file
@@ -943,7 +944,7 @@ def test_over_real_http_a_missing_asset_and_an_unseen_repository_are_two_answers
 ])
 def test_a_token_from_that_could_reach_nothing_is_refused_at_load(body, fragment):
     entry = {"kind": "file", "path": "build/f.zip", "url": OTHER, "sha256": SHA, "token_from": NAMED, **body}
-    text = yaml.safe_dump({"product": "demo", "artifacts": {"f": {k: v for k, v in entry.items() if v is not None}}})
+    text = yaml.safe_dump({"product": "demo", "words": 2, "artifacts": {"f": {k: v for k, v in entry.items() if v is not None}}})
 
     with pytest.raises(ValueError, match=re.escape(fragment)) as refused:
         manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
@@ -1013,7 +1014,7 @@ def test_a_file_not_declared_executable_keeps_its_mode(product, served, written)
 ])
 def test_an_executable_that_says_nothing_is_refused_at_load(body, fragment):
     entry = {"kind": "file", "path": "build/f", "url": "https://example.org/f", "sha256": SHA, **body}
-    text = yaml.safe_dump({"product": "demo", "artifacts": {"f": {k: v for k, v in entry.items() if v is not None}}})
+    text = yaml.safe_dump({"product": "demo", "words": 2, "artifacts": {"f": {k: v for k, v in entry.items() if v is not None}}})
 
     with pytest.raises(ValueError, match=re.escape(fragment)) as refused:
         manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
@@ -1025,24 +1026,25 @@ def test_an_executable_that_says_nothing_is_refused_at_load(body, fragment):
 
 _TWO = f"""\
 product: demo
+words: 2
 artifacts:
   tool: {{ kind: file, path: build/t, url: "{OTHER}", sha256: {SHA}, token_from: {NAMED} }}
   more: {{ kind: file, path: build/m, url: "{OTHER}2", sha256: {SHA}, token_from: DEMO_TOKEN }}
   open: {{ kind: file, path: build/o, url: "https://e.org/o", sha256: {SHA} }}
 ci:
   build:
-    commands:
-      tool: {{ task: "build:fetch", with: {{ name: tool }} }}
-      more: {{ task: "build:fetch", produces: {{ file: more }} }}
-      open: {{ task: "build:fetch", with: {{ name: open }} }}
-      any: {{ task: "build:fetch", ci: {{ skip: by hand }} }}
+    tasks:
+      tool: {{ command: "build:fetch", with: {{ name: tool }} }}
+      more: {{ command: "build:fetch", produces: {{ file: more }} }}
+      open: {{ command: "build:fetch", with: {{ name: open }} }}
+      any: {{ command: "build:fetch", ci: {{ skip: by hand }} }}
 """
 
 
 def test_a_fetch_command_is_handed_the_secret_its_own_entry_names():
-    commands = manifest_mod.load(_TWO, catalogue=catalogue.load(), manifest_path="demo.yaml").commands["build"]
+    commands = manifest_mod.load(_TWO, catalogue=catalogue.load(), manifest_path="demo.yaml").tasks["build"]
 
-    assert {name: spec.env_pass for name, spec in commands.items() if spec.task == "build:fetch"} == {
+    assert {name: spec.env_pass for name, spec in commands.items() if spec.command == "build:fetch"} == {
         "tool": (NAMED,), "more": ("DEMO_TOKEN",), "open": (),
         # which file is said when it is typed, so any of them may be the one
         "any": (NAMED, "DEMO_TOKEN")}
@@ -1371,14 +1373,14 @@ artifacts:
   gradle-dist: {{ kind: file, path: build/dist/gradle.zip, url: "https://e.org/g.zip", sha256: {SHA} }}
 """
 
-FETCH = '      fetch: { task: "build:fetch", produces: { file: gradle-dist } }\n'
+FETCH = '      fetch: { command: "build:fetch", produces: { file: gradle-dist } }\n'
 # The command is `toolchain-image`, not `toolchain`: since si#550 the kernel places `support toolchain`, and a
 # bare `depends_on: [toolchain]` would be ambiguous between the two groups.
-IMAGE = '      toolchain-image: { task: "build:image", produces: { image: toolchain } }\n'
+IMAGE = '      toolchain-image: { command: "build:image", produces: { image: toolchain } }\n'
 
 
 def _load(commands: str) -> manifest_mod.Manifest:
-    return manifest_mod.load(f"product: demo\nci:\n  build:\n    commands:\n{commands}{ARTIFACTS}",
+    return manifest_mod.load(f"product: demo\nwords: 2\nci:\n  build:\n    tasks:\n{commands}{ARTIFACTS}",
                              catalogue=catalogue.load(), manifest_path="demo.yaml")
 
 
@@ -1393,7 +1395,7 @@ def test_an_image_consumes_the_files_its_contexts_name_without_saying_so_twice()
 
 def test_consumes_on_the_derived_port_is_refused_as_a_second_statement():
     # arrange
-    image = ('      toolchain-image: { task: "build:image", produces: { image: toolchain }, '
+    image = ('      toolchain-image: { command: "build:image", produces: { image: toolchain }, '
              'consumes: { file: gradle-dist } }\n')
 
     # act / assert
@@ -1420,5 +1422,5 @@ def test_a_plan_that_fetches_first_loads():
 
 def test_a_file_context_nobody_fetches_is_refused_at_load():
     # act / assert: the build would fail on a missing file; the loader says so first
-    with pytest.raises(ValueError, match="consumes 'gradle-dist', and no command produces it"):
+    with pytest.raises(ValueError, match="consumes 'gradle-dist', and no task produces it"):
         _load(IMAGE)

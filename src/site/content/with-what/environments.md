@@ -35,11 +35,11 @@ An environment that stands in several places has `sites:`, and each site is an e
 ```yaml
 cd:
   deploy:
-    commands:
-      up: { task: up }
+    tasks:
+      up: { command: up }
   monitor:
-    commands:
-      status: { task: status }
+    tasks:
+      status: { command: status }
 ```
 
 What stands under `cd:` is env-first, and nothing else is. Only `deploy` and `monitor` stand there - the
@@ -87,7 +87,7 @@ Four steps, in order:
 1. **Consume a leading environment token, if there is one.** Whether one was given *explicitly* is
    remembered, because an agnostic group has to be able to reject one.
 2. **Export the active environment** into the process environment variable the product's provider names,
-   so a task body reads it from one place.
+   so a command body reads it from one place.
 3. **Ask the manifest taxonomy for a verdict** on the command's group: `reject-env` for an agnostic
    group that was handed an explicit environment, `gate-backend` for an env-first group, `ok` otherwise.
 4. **Apply it.** A rejection is an error with the command you meant. A `gate-backend` verdict against a
@@ -112,8 +112,8 @@ shadowed.
 
 ```yaml
 support:
-  commands:
-    environments: { task: "support:environments" }
+  tasks:
+    environments: { command: "support:environments" }
 ```
 
 ```text
@@ -122,5 +122,5 @@ $ ./myctl.sh support environments
 
 Note that this is a command the product declares, and the catalogue does not place it for everybody.
 `support:environments` reads an `environments:` section; placed by default, it would be a command that
-dies on its first line in every product that has none. That is the same rule as `docs:site` and
+dies on its first line in every product that has none. That is the same rule as `build:site` and
 `test:gate` - see [the manifest chapter](../../how/manifest/#product-data-sections).

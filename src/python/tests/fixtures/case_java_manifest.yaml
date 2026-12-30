@@ -4,6 +4,7 @@
 # does through `impl:`: a task body of this product's own that shells out to Gradle in Docker and
 # returns its exit code.
 product: javademo
+words: 2
 
 # The docToolchain image tag, held to the same pin gate as every other image the kernel runs.
 doctoolchain_version: "v3.5.0"
@@ -11,7 +12,7 @@ doctoolchain_version: "v3.5.0"
 # THE BODIES, each declared once. Two of them are this product's own (gradle, and the jar on a host);
 # `down` and `status` are still the scaffold's placeholders. The rest of the loop is the kernel's,
 # named by catalogue coordinate under `groups:`.
-tasks:
+commands:
   build:   { impl: "orchestrator.gradle:build", help: "Compile and jar the product (gradle, in Docker)." }
   up:      { impl: "orchestrator.deploy:up",    help: "Run the jar on the local host (si#5: there is no further target)." }
   down:    { impl: "orchestrator.cli:down",     help: "Tear the deployment down (placeholder)." }
@@ -19,31 +20,31 @@ tasks:
 
 ci:
   build:
-    commands:
-      jar:  { task: build }
-      docs: { task: "docs:render", help: "Render the architecture documentation to HTML and PDF." }
+    tasks:
+      jar:  { command: build }
+      docs: { command: "build:documents", help: "Render the architecture documentation to HTML and PDF." }
   test:
-    commands:
-      unit:   { task: "test:gate", with: { name: "unit" }, help: "Run the Java unit suite (gradle)." }
-      accept: { task: "test:accept", help: "Every level in order, then the report." }
-      report: { task: "test:report", help: "Merge and render the allure archive." }
+    tasks:
+      unit:   { command: "test:gate", with: { name: "unit" }, help: "Run the Java unit suite (gradle)." }
+      accept: { command: "test:accept", help: "Every level in order, then the report." }
+      report: { command: "test:report", help: "Merge and render the allure archive." }
   release:
-    commands:
-      tag: { task: "release:tag" }
+    tasks:
+      tag: { command: "release:tag" }
 cd:
   default: dev
   environments:
     dev: { backend: local, description: "Local development environment (the default)." }
   deploy:
-    commands:
-      up:   { task: up }
-      down: { task: down }
+    tasks:
+      up:   { command: up }
+      down: { command: down }
   monitor:
-    commands:
-      status: { task: status }
+    tasks:
+      status: { command: status }
 support:
-  commands:
-    install: { task: "support:install" }
+  tasks:
+    install: { command: "support:install" }
 
 # THE TEST TAXONOMY, and it is the whole point of the case: one gate, no `suite:` anywhere, and the
 # gate that opens the run is the product's own runner.

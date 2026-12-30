@@ -18,7 +18,7 @@ from click.testing import CliRunner
 from typer.main import get_command
 from typer.testing import CliRunner as TyperRunner
 
-from simplon.model import command
+from simplon.model import work
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.tasks import taskgen
 from simplon.manifest import load as manifest
@@ -26,13 +26,14 @@ from simplon.manifest import load as manifest
 import ownmanifest
 
 _MANIFEST = """
-tasks:
+words: 2
+commands:
   seed: { impl: "simplon.test_impls:seed", help: "Seed the lab." }
 
 ci:
   lab:
-    commands:
-      seed: { task: "seed", with: { sites: "zh" } }
+    tasks:
+      seed: { command: "seed", with: { sites: "zh" } }
 """
 
 
@@ -136,12 +137,13 @@ def test_the_rendered_module_imports_and_assembles_a_real_click_tree(tmp_path):
 def test_a_command_name_with_a_dash_becomes_a_legal_identifier(tmp_path):
     # arrange: `disk-guard` is not a Python name, but the TASK must keep the dashed name
     m = _load("""
-tasks:
+words: 2
+commands:
   disk-guard: { impl: "simplon.test_impls:seed", help: "Guard the disk." }
 
 support:
-  commands:
-    disk-guard: { task: "disk-guard" }
+  tasks:
+    disk-guard: { command: "disk-guard" }
 """)
 
     # act
@@ -156,13 +158,14 @@ def test_a_variadic_body_renders_a_command_with_no_declared_parameters():
     # arrange: neither Click nor Typer binds *args to a parameter. Such a command is `passthrough_args`
     # and its raw tail reaches the body through `ctx.args`, which the per-command context settings allow.
     m = _load("""
-tasks:
+words: 2
+commands:
   gradle: { impl: "simplon.test_impls:gradle", help: "Run gradle.", passthrough_args: true }
 
 ci:
   build:
-    commands:
-      gradle: { task: "gradle" }
+    tasks:
+      gradle: { command: "gradle" }
 """)
 
     # act
@@ -176,13 +179,14 @@ ci:
 def test_a_command_whose_impl_cannot_be_imported_fails_at_render():
     # arrange: a typo must fail HERE, not forty minutes into a deploy
     m = _load("""
-tasks:
+words: 2
+commands:
   seed: { impl: "simplon.nope:missing", help: "Seed the lab." }
 
 ci:
   lab:
-    commands:
-      seed: { task: "seed" }
+    tasks:
+      seed: { command: "seed" }
 """)
 
     # act / assert
@@ -196,14 +200,15 @@ def test_an_impl_less_aggregate_is_rendered_and_dispatches_through_the_product()
     # through its dependency plan, which only the product can dispatch, so the wrapper calls the hook
     # `register(aggregate=...)` binds.
     m = _load("""
-tasks:
+words: 2
+commands:
   seed: { impl: "simplon.test_impls:seed", help: "Seed the lab." }
 
 ci:
   build:
-    commands:
+    tasks:
       build: { depends_on: ["seed"], help: "Build it." }
-      seed: { task: "seed" }
+      seed: { command: "seed" }
 """)
 
     # act
@@ -220,14 +225,15 @@ def test_an_aggregate_that_passes_a_value_no_leaf_takes_is_refused_naming_it():
     # arrange: si#1155 renders `passes:`, and a name no planned leaf takes would be handed to nobody - the
     # diagnosis `simplon.cli.assemble` gives, now reached when the module is generated too
     m = _load("""
-tasks:
+words: 2
+commands:
   seed: { impl: "simplon.test_impls:seed", help: "Seed the lab." }
 
 ci:
   build:
-    commands:
+    tasks:
       build: { depends_on: ["seed"], help: "Build it.", passes: [tag] }
-      seed: { task: "seed" }
+      seed: { command: "seed" }
 """)
 
     # act / assert
@@ -239,21 +245,22 @@ ci:
 
 _PASSING = """
 product: demo
-tasks:
+words: 2
+commands:
   notes: { impl: "si1155_impls:notes", help: "Write the notes." }
   push: { impl: "si1155_impls:push", help: "Push the image." }
   other: { impl: "si1155_impls:other", help: "Takes no tag." }
   cut: { impl: "si1155_impls:cut", help: "Cut the tag." }
 ci:
   test:
-    commands:
-      unit: { task: "other" }
+    tasks:
+      unit: { command: "other" }
   release:
-    commands:
-      notes: { task: "notes", with: { name: "kernel-notes" }, params: { tag: { help: "the version to write" } } }
-      push: { task: "push", params: { tag: { help: "the image version", short: "-t" } } }
-      other: { task: "other" }
-      cut: { task: "cut", depends_on: [push, other], passes: [tag], stop_on_failure: true }
+    tasks:
+      notes: { command: "notes", with: { name: "kernel-notes" }, params: { tag: { help: "the version to write" } } }
+      push: { command: "push", params: { tag: { help: "the image version", short: "-t" } } }
+      other: { command: "other" }
+      cut: { command: "cut", depends_on: [push, other], passes: [tag], stop_on_failure: true }
       all: { help: "Release.", depends_on: [notes, push, other, cut], passes: [tag], stop_on_failure: true }
 """
 
@@ -414,30 +421,31 @@ def test_a_module_without_passing_commands_renders_as_before():
 
 _REHEARSING = """
 product: demo
-tasks:
+words: 2
+commands:
   make: { impl: "si1124_impls:make", help: "Build." }
   scrub: { impl: "si1124_impls:scrub", help: "Takes a dry_run, publishes nothing." }
   push: { impl: "si1124_impls:push", help: "Push.", publishes: true }
   cut: { impl: "si1124_impls:cut", help: "Cut the tag.", publishes: true }
 ci:
   release:
-    commands:
-      make: { task: "make" }
-      scrub: { task: "scrub" }
-      push: { task: "push" }
-      cut: { task: "cut" }
-      push-dry: { task: "push", with: { dry_run: true } }
-      push-wet: { task: "push", with: { dry_run: false } }
+    tasks:
+      make: { command: "make" }
+      scrub: { command: "scrub" }
+      push: { command: "push" }
+      cut: { command: "cut" }
+      push-dry: { command: "push", with: { dry_run: true } }
+      push-wet: { command: "push", with: { dry_run: false } }
       chain: { help: "Rehearsable.", depends_on: [make, scrub, push], passes: [tag], stop_on_failure: true }
       plain: { help: "Passes nothing.", depends_on: [make, push] }
       checks: { help: "Publishes nothing.", depends_on: [make, scrub] }
       tagged: { help: "Cuts a tag.", depends_on: [make, push, cut], passes: [tag], stop_on_failure: true }
       pinned-dry: { help: "Pinned true.", depends_on: [make, push-dry] }
       pinned-wet: { help: "Pinned false.", depends_on: [make, push-wet] }
-      ship: { task: "push", depends_on: [make, scrub] }
-      ship-cut: { task: "push", depends_on: [make, cut] }
-      ship-push: { task: "push", depends_on: [make, push] }
-      cut-chain: { task: "cut", depends_on: [make, push] }
+      ship: { command: "push", depends_on: [make, scrub] }
+      ship-cut: { command: "push", depends_on: [make, cut] }
+      ship-push: { command: "push", depends_on: [make, push] }
+      cut-chain: { command: "cut", depends_on: [make, push] }
 """
 
 
@@ -772,15 +780,16 @@ def test_a_help_text_containing_triple_quotes_cannot_escape_the_docstring(tmp_pa
     # arrange: interpolating help into \"\"\"...\"\"\" let a manifest close the docstring and have the rest
     # of its text EXECUTED on import - arbitrary code execution from manifest content alone
     m = _load('''
-tasks:
+words: 2
+commands:
   seed:
     impl: "simplon.test_impls:seed"
     help: "Seed it.\\"\\"\\"\\nimport os\\nBREACH = os.getcwd()\\nx = \\"\\"\\""
 
 ci:
   lab:
-    commands:
-      seed: { task: "seed" }
+    tasks:
+      seed: { command: "seed" }
 ''')
 
     # act
@@ -797,13 +806,14 @@ ci:
 def test_a_command_name_containing_a_quote_cannot_escape_the_task_decorator():
     # arrange
     m = _load('''
-tasks:
+words: 2
+commands:
   seed: { impl: "simplon.test_impls:seed", help: "Seed it." }
 
 ci:
   lab:
-    commands:
-      'se"ed': { task: "seed" }
+    tasks:
+      'se"ed': { command: "seed" }
 ''')
 
     # act / assert: rejected as an illegal identifier rather than rendered into broken source
@@ -814,13 +824,14 @@ ci:
 def test_a_command_named_after_a_python_keyword_is_rejected():
     # arrange: `def import(c):` does not parse
     m = _load('''
-tasks:
+words: 2
+commands:
   import: { impl: "simplon.test_impls:seed", help: "Import it." }
 
 ci:
   lab:
-    commands:
-      import: { task: "import" }
+    tasks:
+      import: { command: "import" }
 ''')
 
     # act / assert
@@ -833,13 +844,14 @@ def test_a_with_value_yaml_typed_into_a_datetime_is_rejected():
     # import the generated module does not have, so the file failed only when imported - while the drift
     # gate stayed green, because the broken text rendered identically every time.
     m = _load('''
-tasks:
+words: 2
+commands:
   seed: { impl: "simplon.test_impls:seed", help: "Seed it." }
 
 ci:
   lab:
-    commands:
-      seed: { task: "seed", with: { sites: 2026-01-01 } }
+    tasks:
+      seed: { command: "seed", with: { sites: 2026-01-01 } }
 ''')
 
     # act / assert
@@ -851,13 +863,14 @@ def test_a_required_parameter_stays_required(tmp_path):
     # arrange: rendering it as =None turned a mandatory argument optional and moved the failure out of
     # the CLI parser into whatever the body does with None
     m = _load('''
-tasks:
+words: 2
+commands:
   pin: { impl: "simplon.test_impls:needs_site", help: "Pin a site." }
 
 ci:
   lab:
-    commands:
-      pin: { task: "pin" }
+    tasks:
+      pin: { command: "pin" }
 ''')
 
     # act
@@ -872,13 +885,14 @@ def test_a_body_without_a_context_parameter_is_not_handed_one(tmp_path):
     # arrange: simplon.tasks.vcs:commit takes its payload FIRST and no Context at all. Dropping
     # parameter 0 by position discarded the payload and passed a Context object in its place.
     m = _load('''
-tasks:
+words: 2
+commands:
   commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
 
 ci:
   git:
-    commands:
-      commit: { task: "commit" }
+    tasks:
+      commit: { command: "commit" }
 ''')
 
     # act
@@ -892,13 +906,14 @@ ci:
 def test_a_body_with_no_parameters_at_all_is_called_with_none(tmp_path):
     # arrange: simplon.tasks.vcs:push takes nothing; `push(c)` raised TypeError at call time
     m = _load('''
-tasks:
+words: 2
+commands:
   push: { impl: "simplon.test_impls:nullary", help: "Push." }
 
 ci:
   git:
-    commands:
-      push: { task: "push" }
+    tasks:
+      push: { command: "push" }
 ''')
 
     # act
@@ -914,13 +929,14 @@ def test_binding_the_context_parameter_by_name_is_rejected():
     # accepted it - and the generator then discarded it silently. Binding it is the likeliest real typo
     # of all, so the fixture names the body's ACTUAL context parameter rather than a name it lacks.
     text = '''
-tasks:
+words: 2
+commands:
   seed: { impl: "simplon.test_impls:seed", help: "Seed it." }
 
 ci:
   lab:
-    commands:
-      seed: { task: "seed", with: { ctx: "nonsense" } }
+    tasks:
+      seed: { command: "seed", with: { ctx: "nonsense" } }
 '''
 
     # act / assert
@@ -933,7 +949,8 @@ ci:
 def test_a_param_declaring_a_short_flag_renders_an_explicit_typer_option():
     # arrange
     m = _load("""
-tasks:
+words: 2
+commands:
   prune-branches:
     impl: "simplon.test_impls:pruner"
     help: "Delete merged branches."
@@ -941,8 +958,8 @@ tasks:
 
 ci:
   git:
-    commands:
-      prune-branches: { task: "prune-branches" }
+    tasks:
+      prune-branches: { command: "prune-branches" }
 """)
 
     # act
@@ -956,14 +973,15 @@ def test_a_nested_group_is_named_by_its_own_segment_and_addressed_by_its_path():
     # arrange: `support.git` is not a string anyone can type. The blurb names the node ("git commands.")
     # and any usage hint spells the PATH with spaces (netctl#1444, plan 5).
     m = _load("""
-tasks:
+words: 2
+commands:
   push: { impl: "simplon.test_impls:nullary", help: "Push." }
 
 support:
   groups:
     git:
-      commands:
-        push: { task: "push" }
+      tasks:
+        push: { command: "push" }
 """)
 
     # act
@@ -978,15 +996,16 @@ def test_a_nested_env_first_group_spells_its_usage_hint_with_spaces():
     # arrange: the hint is a command line, so a dotted path there would be unusable. A NESTED group takes
     # its env-first flag from the tree - here from `cd:`, which is env-first as a whole (si#344).
     m = _load("""
-tasks:
+words: 2
+commands:
   up: { impl: "simplon.test_impls:nullary", help: "Bring it up." }
 
 cd:
   cloud:
     groups:
       stack:
-        commands:
-          up: { task: "up" }
+        tasks:
+          up: { command: "up" }
 """)
 
     # act
@@ -1001,7 +1020,8 @@ def test_a_param_declaring_short_first_puts_the_short_decl_before_the_long_one()
     # netctl's surface uses both orders - `--watch -w` on one command, `-f --follow` on the next - so the
     # order is not a house style the generator may pick (netctl#1444).
     m = _load("""
-tasks:
+words: 2
+commands:
   logs:
     impl: "simplon.test_impls:pruner"
     help: "Show logs."
@@ -1009,8 +1029,8 @@ tasks:
 
 cd:
   monitor:
-    commands:
-      logs: { task: "logs" }
+    tasks:
+      logs: { command: "logs" }
 """)
 
     # act
@@ -1023,7 +1043,8 @@ cd:
 def test_a_param_without_short_first_keeps_the_long_decl_in_front():
     # arrange: the default, and the shape every other declared parameter in netctl's surface has
     m = _load("""
-tasks:
+words: 2
+commands:
   logs:
     impl: "simplon.test_impls:pruner"
     help: "Show logs."
@@ -1031,8 +1052,8 @@ tasks:
 
 cd:
   monitor:
-    commands:
-      logs: { task: "logs" }
+    tasks:
+      logs: { command: "logs" }
 """)
 
     # act
@@ -1048,7 +1069,8 @@ def test_a_param_declaring_only_help_still_names_its_long_decl():
     # stays out of `params:` entirely - which is consistent, since `params:` is where a command departs
     # from the derivation.
     m = _load("""
-tasks:
+words: 2
+commands:
   prune-branches:
     impl: "simplon.test_impls:pruner"
     help: "Delete merged branches."
@@ -1056,8 +1078,8 @@ tasks:
 
 ci:
   git:
-    commands:
-      prune-branches: { task: "prune-branches" }
+    tasks:
+      prune-branches: { command: "prune-branches" }
 """)
 
     # act
@@ -1071,7 +1093,8 @@ def test_an_undeclared_param_is_left_to_typers_own_derivation():
     # arrange: emitting an explicit decl for EVERY parameter would suppress the `--no-remote` secondary
     # Typer derives for a bare bool, which is a working flag disappearing from the surface.
     m = _load("""
-tasks:
+words: 2
+commands:
   prune-branches:
     impl: "simplon.test_impls:pruner"
     help: "Delete merged branches."
@@ -1079,8 +1102,8 @@ tasks:
 
 ci:
   git:
-    commands:
-      prune-branches: { task: "prune-branches" }
+    tasks:
+      prune-branches: { command: "prune-branches" }
 """)
 
     # act
@@ -1097,15 +1120,16 @@ def test_a_param_declaring_a_metavar_carries_it_into_the_rendered_argument():
     # bare `[MEMBER]`. netctl's CLI-surface golden does not capture it, so nothing else would notice a
     # body losing it on the way into generated source (netctl#1444).
     m = _load("""
-tasks:
+words: 2
+commands:
   nexus:
     impl: "simplon.test_impls:member_dispatch"
     help: "Drive the proxy."
     params: { member: { help: "the group member to run; omit to list them", argument: true, metavar: "[up|down|status|repos|cleanup]" } }
 
 support:
-  commands:
-    nexus: { task: "nexus" }
+  tasks:
+    nexus: { command: "nexus" }
 """)
 
     # act
@@ -1123,15 +1147,16 @@ def test_a_param_declaring_only_a_metavar_is_declared_enough_to_leave_typers_der
     # `member: str | None = None` and drop the metavar without a word - the exact silent loss this key
     # exists to prevent.
     m = _load("""
-tasks:
+words: 2
+commands:
   nexus:
     impl: "simplon.test_impls:member_dispatch"
     help: "Drive the proxy."
     params: { member: { argument: true, metavar: "[up|down]" } }
 
 support:
-  commands:
-    nexus: { task: "nexus" }
+  tasks:
+    nexus: { command: "nexus" }
 """)
 
     # act
@@ -1145,7 +1170,8 @@ def test_a_declared_required_parameter_renders_a_typer_argument():
     # arrange: a required parameter has no default to carry, and `typer.Option(...)` with an Ellipsis
     # default would render it as a required OPTION - a different command line.
     m = _load("""
-tasks:
+words: 2
+commands:
   pin:
     impl: "simplon.test_impls:needs_site"
     help: "Pin a site."
@@ -1153,8 +1179,8 @@ tasks:
 
 ci:
   lab:
-    commands:
-      pin: { task: "pin" }
+    tasks:
+      pin: { command: "pin" }
 """)
 
     # act
@@ -1169,15 +1195,16 @@ def test_every_parameter_is_annotated_from_the_body(tmp_path):
     # unannotated `dry_run=False` becomes a text option - `--dry-run TEXT` instead of a boolean flag -
     # while every string assertion about decls and help still passes.
     m = _load("""
-tasks:
+words: 2
+commands:
   prune-branches: { impl: "simplon.test_impls:pruner", help: "Delete merged branches." }
   other: { impl: "simplon.test_impls:nullary", help: "Other." }
 
 ci:
   git:
-    commands:
-      prune-branches: { task: "prune-branches" }
-      other: { task: "other" }
+    tasks:
+      prune-branches: { command: "prune-branches" }
+      other: { command: "other" }
 """)
 
     # act
@@ -1193,7 +1220,8 @@ ci:
 # --- the registration shapes simplon.cli.assemble performs (netctl#1437) -----------------------------
 
 _SHAPES = """
-tasks:
+words: 2
+commands:
   diff: { impl: "simplon.test_impls:nullary", help: "Diff it." }
   all: { impl: "simplon.test_impls:nullary", help: "Every gate." }
   unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
@@ -1204,22 +1232,22 @@ tasks:
 
 ci:
   build:
-    commands:
+    tasks:
       build: { depends_on: ["diff"], help: "Build it." }
-      diff: { task: "diff" }
+      diff: { command: "diff" }
   test:
-    commands:
-      all: { task: "all" }
-      unit: { task: "unit" }
-      internal: { task: "internal", hidden: true }
+    tasks:
+      all: { command: "all" }
+      unit: { command: "unit" }
+      internal: { command: "internal", hidden: true }
   package:
-    commands:
-      package: { task: "package" }
+    tasks:
+      package: { command: "package" }
 cd:
   deploy:
-    commands:
-      all: { task: "deploy-all" }
-      gradle: { task: "gradle" }
+    tasks:
+      all: { command: "deploy-all" }
+      gradle: { command: "gradle" }
 """
 
 
@@ -1335,14 +1363,15 @@ def test_a_nested_group_registers_beneath_its_parent(tmp_path):
     # arrange: `support git commit` is the first intended use of nesting (Plan 5); the capability ships
     # here and is exercised there, so shipping and exercising stay separable in the golden diff.
     m = _load("""
-tasks:
+words: 2
+commands:
   commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
 
 support:
   groups:
     git:
-      commands:
-        commit: { task: "commit" }
+      tasks:
+        commit: { command: "commit" }
 """)
 
     # act
@@ -1358,18 +1387,19 @@ support:
 def test_render_warns_when_two_commands_spell_one_shortcut_and_neither_gets_it(capsys):
     # arrange: `lab git-commit` and `support git commit` both spell `git-commit`
     m = _load("""
-tasks:
+words: 2
+commands:
   commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
 
 ci:
   lab:
-    commands:
-      git-commit: { task: "commit" }
+    tasks:
+      git-commit: { command: "commit" }
 support:
   groups:
     git:
-      commands:
-        commit: { task: "commit" }
+      tasks:
+        commit: { command: "commit" }
 """)
 
     # act
@@ -1385,19 +1415,20 @@ def test_a_flat_alias_that_would_shadow_a_top_level_group_is_refused_at_render()
     # arrange: `support git commit`'s shortcut is `git-commit`, which a top-level group already is - the
     # generated module would register one root word twice and Click would keep only one of them
     m = _load("""
-tasks:
+words: 2
+commands:
   commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
 
 ci:
   git-commit:
-    commands:
-      run: { task: "commit" }
-      again: { task: "commit" }
+    tasks:
+      run: { command: "commit" }
+      again: { command: "commit" }
 support:
   groups:
     git:
-      commands:
-        commit: { task: "commit" }
+      tasks:
+        commit: { command: "commit" }
 """)
 
     # act / assert
@@ -1413,15 +1444,16 @@ def test_a_commands_own_help_wins_over_its_bodys_docstring_even_when_the_impl_is
     # the body's docstring beat the manifest. The new chain puts the command's own `help:` first,
     # regardless of how many commands share the body.
     m = _load("""
-tasks:
+words: 2
+commands:
   seed: { impl: "simplon.test_impls:seed", help: "A DIFFERENT summary." }
   other: { impl: "simplon.test_impls:nullary", help: "Other." }
 
 ci:
   lab:
-    commands:
-      seed: { task: "seed" }
-      other: { task: "other" }
+    tasks:
+      seed: { command: "seed" }
+      other: { command: "other" }
 """)
 
     # act
@@ -1437,6 +1469,7 @@ def test_a_task_help_wins_over_the_body_docstring_when_the_command_declares_none
     # (netctl#1469 spec 3.7's second link in the chain) - a distinction the old rule, which only ever
     # compared the manifest against the docstring, could not express at all.
     cat = catalogue_mod.loads(textwrap.dedent("""
+        words: 2
         groups:
           ci:
             transparent: true
@@ -1445,12 +1478,13 @@ def test_a_task_help_wins_over_the_body_docstring_when_the_command_declares_none
     """))
     m = manifest.load(textwrap.dedent("""
         product: demo
-        tasks:
+        words: 2
+        commands:
           seed: { impl: "simplon.test_impls:seed", help: "Seed every declared site." }
         ci:
           lab:
-            commands:
-              seed: { task: seed }
+            tasks:
+              seed: { command: seed }
     """), catalogue=cat)
 
     # act
@@ -1464,7 +1498,7 @@ def test_the_body_docstring_is_the_last_resort_when_neither_command_nor_task_dec
     # arrange: `load()` itself never produces a command with empty help (rule 3 requires one somewhere in
     # the chain), so this exercises `_docstring` directly - the shape a task nobody described would take
     # (netctl#1469 spec 3.7's third link) and the negative the two tests above cannot cover.
-    spec = command.TaskCommand(impl="simplon.test_impls:seed", help="")
+    spec = work.Task(impl="simplon.test_impls:seed", help="")
 
     def body():
         """A body's own docstring, used only when nothing else describes it."""
@@ -1480,15 +1514,16 @@ def test_an_impl_shared_by_several_commands_takes_each_summary_from_the_manifest
     # arrange: one body has ONE docstring, so all of them would render the same blurb (netctl#1406,
     # where one kernel suite-runner backs every declared test level)
     m = _load("""
-tasks:
+words: 2
+commands:
   system: { impl: "simplon.test_impls:nullary", help: "The SYSTEM gate." }
   acceptance: { impl: "simplon.test_impls:nullary", help: "The ACCEPTANCE gate." }
 
 ci:
   test:
-    commands:
-      system: { task: "system" }
-      acceptance: { task: "acceptance" }
+    tasks:
+      system: { command: "system" }
+      acceptance: { command: "acceptance" }
 """)
 
     # act
@@ -1502,14 +1537,15 @@ ci:
 def test_an_aggregate_takes_its_summary_from_the_manifest_because_it_has_no_body(tmp_path):
     # arrange
     m = _load("""
-tasks:
+words: 2
+commands:
   diff: { impl: "simplon.test_impls:nullary", help: "Diff it." }
 
 ci:
   build:
-    commands:
+    tasks:
       build: { depends_on: ["diff"], help: "Build the images." }
-      diff: { task: "diff" }
+      diff: { command: "diff" }
 """)
 
     # act
@@ -1527,22 +1563,23 @@ def test_a_qualified_name_colliding_with_a_literal_command_name_is_rejected():
     # bare name and therefore NOT qualified. Two `def test_all` in one module: Python binds the second
     # over the first and `test all` dispatches the wrong body.
     m = _load("""
-tasks:
+words: 2
+commands:
   all: { impl: "simplon.test_impls:nullary", help: "Every test." }
   deploy-all: { impl: "simplon.test_impls:no_context", help: "Every deploy step." }
   test_all: { impl: "simplon.test_impls:seed", help: "Something else entirely." }
 
 ci:
   test:
-    commands:
-      all: { task: "all" }
+    tasks:
+      all: { command: "all" }
   misc:
-    commands:
-      test_all: { task: "test_all" }
+    tasks:
+      test_all: { command: "test_all" }
 cd:
   deploy:
-    commands:
-      all: { task: "deploy-all" }
+    tasks:
+      all: { command: "deploy-all" }
 """)
 
     # act / assert: named, both culprits, rather than silently shadowed
@@ -1554,14 +1591,15 @@ cd:
 def test_two_dashed_names_rendering_one_identifier_are_rejected():
     # arrange: `disk-guard` and `disk_guard` are different COMMANDS and one Python name
     m = _load("""
-tasks:
+words: 2
+commands:
   disk-guard: { impl: "simplon.test_impls:nullary", help: "Guard the disk." }
   disk_guard: { impl: "simplon.test_impls:no_context", help: "Guard it differently." }
 
 support:
-  commands:
-    disk-guard: { task: "disk-guard" }
-    disk_guard: { task: "disk_guard" }
+  tasks:
+    disk-guard: { command: "disk-guard" }
+    disk_guard: { command: "disk_guard" }
 """)
 
     # act / assert
@@ -1620,15 +1658,16 @@ def test_a_with_override_on_a_required_parameter_does_not_give_it_a_default(tmp_
     # nobody passed - the exact failure the required-parameter branch exists to prevent, reached through
     # the branch above it.
     m = _load("""
-tasks:
+words: 2
+commands:
   pin: { impl: "simplon.test_impls:needs_site", help: "Pin a site." }
   other: { impl: "simplon.test_impls:nullary", help: "Other." }
 
 ci:
   lab:
-    commands:
-      pin: { task: "pin", with: { site: "be" } }
-      other: { task: "other" }
+    tasks:
+      pin: { command: "pin", with: { site: "be" } }
+      other: { command: "other" }
 """)
 
     # act
@@ -1646,15 +1685,16 @@ def test_a_pinned_parameter_cannot_be_set_from_the_command_line(tmp_path):
     # arrange: this is what "pins" has to mean to be worth the name - the suite runner's gate name is the
     # motivating case, and a user redirecting it would run one suite under another's identity
     m = _load("""
-tasks:
+words: 2
+commands:
   pin: { impl: "simplon.test_impls:needs_site", help: "Pin a site." }
   other: { impl: "simplon.test_impls:nullary", help: "Other." }
 
 ci:
   lab:
-    commands:
-      pin: { task: "pin", with: { site: "be" } }
-      other: { task: "other" }
+    tasks:
+      pin: { command: "pin", with: { site: "be" } }
+      other: { command: "other" }
 """)
     root = _assembled(m, tmp_path)
 
@@ -1669,15 +1709,16 @@ def test_an_optional_parameter_is_pinned_by_with_too_rather_than_merely_redefaul
     # arrange: one rule for one key. "sets the default" for an optional parameter and "pins" for a
     # required one is a distinction a reader has to open the body to predict.
     m = _load("""
-tasks:
+words: 2
+commands:
   seed: { impl: "simplon.test_impls:seed", help: "Seed." }
   other: { impl: "simplon.test_impls:nullary", help: "Other." }
 
 ci:
   lab:
-    commands:
-      seed: { task: "seed", with: { sites: "zh" } }
-      other: { task: "other" }
+    tasks:
+      seed: { command: "seed", with: { sites: "zh" } }
+      other: { command: "other" }
 """)
 
     # act
@@ -1693,16 +1734,17 @@ def test_describing_a_pinned_parameter_in_params_is_rejected():
     # parameter the TASK documents and this instance pins is the design's canonical shape (one template
     # documents it once, every instance may pin it), so that half is dropped rather than refused.
     text = """
-tasks:
+words: 2
+commands:
   pin:
     impl: "simplon.test_impls:needs_site"
     help: "Pin a site."
 
 ci:
   lab:
-    commands:
+    tasks:
       pin:
-        task: "pin"
+        command: "pin"
         with: { site: "be" }
         params: { site: { help: "which site" } }
 """
@@ -1760,19 +1802,20 @@ def test_a_nested_group_pulls_its_ancestor_into_the_render(tmp_path):
     # arrange: `support.git` cannot be registered without a `support` sub-app to hang from, and asking a
     # product to list both would be bookkeeping the generator can do
     m = _load("""
-tasks:
+words: 2
+commands:
   commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
   unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
+    tasks:
+      unit: { command: "unit" }
 support:
   groups:
     git:
-      commands:
-        commit: { task: "commit" }
+      tasks:
+        commit: { command: "commit" }
 """)
 
     # act
@@ -1788,7 +1831,8 @@ support:
 # The bump netctl#2240 measured: the kernel moved two commands into a NEW subgroup `support.claude`, the
 # product's hand-kept `generate:` list did not name it, and both commands vanished with the drift gate green.
 _BUMPED = """
-tasks:
+words: 2
+commands:
   commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
   md: { impl: "simplon.test_impls:nullary", help: "Write CLAUDE.md." }
   plugins: { impl: "simplon.test_impls:nullary", help: "Install the plugins." }
@@ -1796,17 +1840,17 @@ tasks:
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
+    tasks:
+      unit: { command: "unit" }
 support:
   groups:
     git:
-      commands:
-        commit: { task: "commit" }
+      tasks:
+        commit: { command: "commit" }
     claude:
-      commands:
-        md: { task: "md" }
-        plugins: { task: "plugins" }
+      tasks:
+        md: { command: "md" }
+        plugins: { command: "plugins" }
 """
 
 
@@ -1839,22 +1883,23 @@ def test_a_held_back_parent_holds_its_subtree_back_and_the_rest_still_writes(tmp
     # guard refused this; derived, the module writes `test`, and `support` takes `support.git` with it, because
     # the module cannot hang `support git` from a `support` sub-app it does not register.
     m = _load("""
-tasks:
+words: 2
+commands:
   old: { impl: "simplon.test_impls:legacy", help: "Old." }
   commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
   unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
+    tasks:
+      unit: { command: "unit" }
 support:
-  commands:
-    old: { task: "old" }
+  tasks:
+    old: { command: "old" }
   groups:
     git:
-      commands:
-        commit: { task: "commit" }
+      tasks:
+        commit: { command: "commit" }
 """)
     target = tmp_path / "_generated_cli.py"
 
@@ -1876,22 +1921,23 @@ def test_a_blocked_child_holds_back_its_whole_top_level_tree_and_the_assembly_ta
     # separate tree and stays generated.
     from simplon import cli as simplon_cli
     m = _load("""
-tasks:
+words: 2
+commands:
   doctor: { impl: "simplon.test_impls:nullary", help: "Doctor." }
   old: { impl: "simplon.test_impls:legacy", help: "Old." }
   unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
+    tasks:
+      unit: { command: "unit" }
 support:
-  commands:
-    doctor: { task: "doctor" }
+  tasks:
+    doctor: { command: "doctor" }
   groups:
     git:
-      commands:
-        old: { task: "old" }
+      tasks:
+        old: { command: "old" }
 """)
 
     # act
@@ -1953,8 +1999,8 @@ def test_a_with_value_with_no_literal_is_refused_rather_than_held_back():
     # arrange: a manifest defect, not a body still migrating
     import datetime
     m = _load(_MANIFEST)
-    spec = m.commands["lab"]["seed"]
-    m.commands["lab"]["seed"] = dataclasses.replace(spec, with_={"sites": datetime.date(2026, 1, 1)})
+    spec = m.tasks["lab"]["seed"]
+    m.tasks["lab"]["seed"] = dataclasses.replace(spec, with_={"sites": datetime.date(2026, 1, 1)})
 
     # act / assert
     with pytest.raises(ValueError, match=r"`lab seed`: .* cannot be written into generated source"):
@@ -1974,15 +2020,16 @@ def test_unrenderable_names_the_commands_whose_bodies_cannot_be_written():
     impls.legacy = legacy
     try:
         m = _load("""
-tasks:
+words: 2
+commands:
   legacy: { impl: "simplon.test_impls:legacy", help: "Legacy." }
   push: { impl: "simplon.test_impls:nullary", help: "Push." }
 
 ci:
   git:
-    commands:
-      legacy: { task: "legacy" }
-      push: { task: "push" }
+    tasks:
+      legacy: { command: "legacy" }
+      push: { command: "push" }
 """)
 
         # act
@@ -2025,22 +2072,23 @@ def test_rendering_no_groups_at_all_still_runs_the_manifest_wide_clash_check():
     # it. This is how a product asserts none is hiding behind an empty report - render nothing, and the
     # check that belongs to no single command still runs.
     m = _load("""
-tasks:
+words: 2
+commands:
   all: { impl: "simplon.test_impls:nullary", help: "Every test." }
   deploy-all: { impl: "simplon.test_impls:no_context", help: "Every deploy step." }
   test_all: { impl: "simplon.test_impls:seed", help: "Something else." }
 
 ci:
   test:
-    commands:
-      all: { task: "all" }
+    tasks:
+      all: { command: "all" }
   misc:
-    commands:
-      test_all: { task: "test_all" }
+    tasks:
+      test_all: { command: "test_all" }
 cd:
   deploy:
-    commands:
-      all: { task: "deploy-all" }
+    tasks:
+      all: { command: "deploy-all" }
 """)
 
     # act / assert: nothing is rendered and the clash is still found
@@ -2063,28 +2111,29 @@ cd:
 # and the census over there runs on the locked arrangement every real product is in.
 
 _DECLARED_HELP_MANIFEST = """
-tasks:
+words: 2
+commands:
   fmt: { impl: "simplon.test_impls:nullary", help: "Format the sources." }
   up: { impl: "simplon.test_impls:nullary", help: "Bring it up." }
   push: { impl: "simplon.test_impls:nullary", help: "Push." }
 
 ci:
   code:
-    commands:
-      fmt: { task: "fmt" }
+    tasks:
+      fmt: { command: "fmt" }
 cd:
   deploy:
     help: "Put them into an environment."
     env_first: true
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
 support:
   help: "Host preflight, environment introspection and host tooling."
   groups:
     git:
       help: "Version-control helpers."
-      commands:
-        push: { task: "push" }
+      tasks:
+        push: { command: "push" }
 """
 
 
@@ -2138,8 +2187,8 @@ def test_both_mechanisms_render_the_same_group_blurb(tmp_path):
 def _render_with_produces(produces):
     """The default manifest's one leaf, bound to produce `produces`, rendered."""
     m = _load()
-    spec = dataclasses.replace(m.commands["lab"]["seed"], produces=produces)
-    return taskgen.render(m._replace(commands={"lab": {"seed": spec}}), source="m.yaml", product="demo")
+    spec = dataclasses.replace(m.tasks["lab"]["seed"], produces=produces)
+    return taskgen.render(m._replace(tasks={"lab": {"seed": spec}}), source="m.yaml", product="demo")
 
 
 def test_a_command_that_produces_wraps_its_call_in_the_result_check():
@@ -2164,11 +2213,11 @@ def test_a_command_bound_to_evidence_reads_it_before_its_body_runs():
     from simplon.model.artifactschema import PORTS
 
     m = _load()
-    spec = dataclasses.replace(m.commands["lab"]["seed"], consumes={"evidence": ("checked",)},
+    spec = dataclasses.replace(m.tasks["lab"]["seed"], consumes={"evidence": ("checked",)},
                                ports=PORTS["release:image"])
 
     # act
-    text = taskgen.render(m._replace(commands={"lab": {"seed": spec}}), source="m.yaml", product="demo")
+    text = taskgen.render(m._replace(tasks={"lab": {"seed": spec}}), source="m.yaml", product="demo")
 
     # assert
     assert "_results.guarded(('checked',), lambda: _rc(" in text
@@ -2180,11 +2229,11 @@ def test_a_command_with_a_bound_list_port_runs_its_call_within_the_bound_names()
     from simplon.model.artifactschema import Port
 
     m = _load()
-    spec = dataclasses.replace(m.commands["lab"]["seed"], consumes={"files": ("a", "b")},
+    spec = dataclasses.replace(m.tasks["lab"]["seed"], consumes={"files": ("a", "b")},
                                ports=(Port("files", "input", "file", "", ()),))
 
     # act
-    text = taskgen.render(m._replace(commands={"lab": {"seed": spec}}), source="m.yaml", product="demo")
+    text = taskgen.render(m._replace(tasks={"lab": {"seed": spec}}), source="m.yaml", product="demo")
 
     # assert
     assert "_bound.within({'files': ('a', 'b')}, lambda: _rc(" in text
@@ -2201,7 +2250,7 @@ def test_a_generated_cli_runs_a_catalogue_coordinates_class_not_just_builds_it()
     # run nothing, with rc 0, so the generated call must go through `run`
     from simplon.manifest import catalogue as catalogue_mod, load as manifest_mod
     from simplon.tasks import taskgen as taskgen_mod
-    text = "product: demo\nci:\n  build:\n    commands:\n      push: { task: \"vcs:push\" }\n"
+    text = "product: demo\nwords: 2\nci:\n  build:\n    tasks:\n      push: { command: \"vcs:push\" }\n"
     mf = manifest_mod.load(text, catalogue=catalogue_mod.load())
 
     # act

@@ -1,6 +1,6 @@
 """`test:plantuml` - every PlantUML diagram in the tree renders, and one that does not is named (si#1328).
 
-WHAT IS CHECKED: every `.puml` file and every `[plantuml...]` block of an `.adoc` file below `cwd`. The task cuts the
+WHAT IS CHECKED: every `.puml` file and every `[plantuml...]` block of an `.adoc` file below `cwd`. The command cuts the
 diagrams out itself instead of handing PlantUML the files, measured on plantuml/plantuml 1.2026.10: PlantUML passes
 over a block without `@startuml` (which AsciiDoc renders), and two diagrams of one `@startuml` name overwrite each
 other's image, so neither can be counted. Each diagram becomes a file of its own, and its images are named after it.
@@ -254,7 +254,7 @@ def _block(block: Line, body: list[Line], root: Path) -> Iterator[Diagram | Find
         if included is None or outside(included, root) or not included.is_file():
             yield Finding(line.file, line.number, f"`{line.text.strip()}` in a [plantuml] block: "
                           + (_OUTSIDE if included and outside(included, root) else
-                             "no such file" if included else "this task resolves `include::<path>[]` and no other "
+                             "no such file" if included else "this command resolves `include::<path>[]` and no other "
                                                              "AsciiDoc directive")
                           + f", so the diagram of the block on line {block.number} is not checked")
             return

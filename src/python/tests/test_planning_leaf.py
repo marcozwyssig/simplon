@@ -1,7 +1,7 @@
 """A leaf that plans (si#1126): one command word is both a task and the chain that ends in it.
 
 cleon-firn wanted `release tag` to be the catalogue's `release:tag` AND the release that builds, tests and pushes
-its image first. The v1 lock refused `task:` beside `depends_on:` because a plan runs every step as a process of
+its image first. The v1 lock refused `command:` beside `depends_on:` because a plan runs every step as a process of
 its own, and a leaf with dependencies, run as such a step, would plan them a second time. The lock's own forward
 path was a child-side guard, and these tests hold it - through the real plan runner: every step below is a real
 `python -m <module> <words>` process started by `run_command`, not a stub.
@@ -113,7 +113,8 @@ _SCRUBBING = {"plan_cli": "plan_scrub", "plan_gen": "plan_gen_scrub"}
 
 _MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   build: { impl: "plan_impls:build", help: "Build." }
   check: { impl: "plan_impls:check", help: "Check." }
   push: { impl: "plan_impls:push", help: "Push." }
@@ -121,17 +122,17 @@ tasks:
   fail: { impl: "plan_impls:fail", help: "Fail." }
 ci:
   build:
-    commands:
-      image: { task: "build" }
+    tasks:
+      image: { command: "build" }
   test:
-    commands:
-      image: { task: "check" }
-      broken: { task: "fail" }
+    tasks:
+      image: { command: "check" }
+      broken: { command: "fail" }
   release:
-    commands:
-      image: { task: "push", depends_on: [build image] }
+    tasks:
+      image: { command: "push", depends_on: [build image] }
       tag:
-        task: "cut"
+        command: "cut"
         depends_on: [release image, test image]
         passes: [tag]
         stop_on_failure: true
@@ -206,7 +207,7 @@ def test_a_leaf_run_as_a_plans_step_runs_its_task_alone(tmp_path, mechanism):
     # assert: no dependency ran, the body did not inherit the mark, and the run says why it ran alone
     assert done.returncode == 0, done.stdout + done.stderr
     assert _lines(log) == ["cut v1.3.0 mark=-"]
-    assert "release tag: a step of a plan, so it runs its task alone" in done.stdout + done.stderr
+    assert "release tag: a step of a plan, so it runs its command alone" in done.stdout + done.stderr
 
 
 @pytest.mark.parametrize("stray", ["1", "0", "", "true"])
@@ -290,7 +291,7 @@ def test_the_plan_of_a_leaf_that_plans_ends_in_the_leaf():
     # assert: by plan word - `image` is owned by three groups, so the qualified spellings
     assert plan == ("build image", "release image", "test image", "tag")
     assert tuple(leaf.name for leaf in tree.leaves()) == plan
-    assert mf.commands["release"]["tag"].task == "cut"
+    assert mf.tasks["release"]["tag"].command == "cut"
 
 
 def test_the_plan_depth_is_put_back_as_it_was(monkeypatch):
@@ -366,8 +367,8 @@ def test_a_derived_step_of_a_leaf_that_plans_runs_it_alone_and_no_other_step_is_
     # act
     marked = {words: [env.env_value for env in cipipeline.leaf_env(spec, words, "ci.yml")
                       if env.env_name == product.PLANNED]
-              for words, spec in (("release tag", mf.commands["release"]["tag"]),
-                                  ("build image", mf.commands["build"]["image"]))}
+              for words, spec in (("release tag", mf.tasks["release"]["tag"]),
+                                  ("build image", mf.tasks["build"]["image"]))}
 
     # assert: the mark names the command the step runs, as the CLI asks it to
     assert marked == {"release tag": ["release tag"], "build image": []}

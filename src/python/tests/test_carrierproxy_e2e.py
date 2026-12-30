@@ -139,7 +139,7 @@ def test_deploy_carrier_leaves_the_stack_an_exported_name_points_at_alone(lab, m
     # arrange
     stack, ports, names, _ = lab
     app, proxy = stack(names["app"]), stack(names["proxy"])
-    document = {"carriers": {"haus": {"portainer": {"url_from": "HAUS", "endpoint": app.endpoint_id}, "proxy": {}}},
+    document = {"words": 2, "carriers": {"haus": {"portainer": {"url_from": "HAUS", "endpoint": app.endpoint_id}, "proxy": {}}},
                 "cd": {"default": "prod", "environments": {"prod": {"backend": "portainer", "carrier": "haus"}}}}
     (tmp_path / "q.yaml").write_text(json.dumps(document), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext("q", tmp_path, tmp_path / "q.yaml"))
@@ -258,7 +258,7 @@ def test_deploy_up_and_down_of_the_shipped_backend(lab, monkeypatch, tmp_path) -
     proxy, second = stack(names["proxy"]), stack(names["second"])
 
     def product(host: str, *publish: str) -> environments.Environment:
-        document = {"carriers": {"haus": {"portainer": {"url_from": "HAUS", "endpoint": proxy.endpoint_id}, "proxy": {}}},
+        document = {"words": 2, "carriers": {"haus": {"portainer": {"url_from": "HAUS", "endpoint": proxy.endpoint_id}, "proxy": {}}},
                     "cd": {"default": "prod", "environments": {"prod": {
                         "backend": "portainer", "carrier": "haus", "stack": names["second"],
                         "repository": {"url": "github.com/acme/app"}, "proxy": {"host": host, "port": ports["open"]}}}}}

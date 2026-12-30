@@ -6,8 +6,8 @@ AAA; the name states the behaviour under test.
 import pytest
 
 from simplon.manifest import catalogue, signatures
-from simplon.model import command, task
-from simplon.model.task import mangle
+from simplon.model import work
+from simplon.model.work import mangle
 from simplon.tasks.image import build
 
 import ownmanifest
@@ -15,17 +15,17 @@ import ownmanifest
 
 def test_a_catalogue_coordinate_names_its_generated_class():
     # act / assert
-    assert task.class_ref("build:image") == "simplon.tasks.build_image:BuildImage"
-    assert task.class_ref("runner:arm64") == "simplon.tasks.runner_arm64:RunnerArm64"
+    assert work.class_ref("build:image") == "simplon.tasks.build_image:BuildImage"
+    assert work.class_ref("runner:arm64") == "simplon.tasks.runner_arm64:RunnerArm64"
 
 
-@pytest.mark.parametrize("coordinate", sorted(catalogue.load().tasks))
+@pytest.mark.parametrize("coordinate", sorted(catalogue.load().commands))
 def test_every_class_ref_resolves_to_the_class_carrying_that_coordinate(coordinate):
     # act
-    cls = task.task_class(task.class_ref(coordinate), coordinate, where=coordinate)
+    cls = work.command_class(work.class_ref(coordinate), coordinate, where=coordinate)
 
     # assert
-    assert issubclass(cls, task.Task) and cls.KEY == coordinate
+    assert issubclass(cls, work.Command) and cls.KEY == coordinate
 
 
 def test_a_generated_class_is_returned_as_it_is():
@@ -33,22 +33,22 @@ def test_a_generated_class_is_returned_as_it_is():
     from simplon.tasks.build_image import BuildImage
 
     # act / assert
-    assert task.task_class("simplon.tasks.build_image:BuildImage", "build:image", where="x") is BuildImage
+    assert work.command_class("simplon.tasks.build_image:BuildImage", "build:image", where="x") is BuildImage
 
 
 def test_a_product_function_becomes_a_class_whose_run_binds_what_the_function_binds():
     # act
-    cls = task.task_class("simplon.tasks.image:build", "pack", where="build pack")
+    cls = work.command_class("simplon.tasks.image:build", "pack", where="build pack")
 
     # assert
-    assert issubclass(cls, task.Task) and cls.KEY == "pack"
+    assert issubclass(cls, work.Command) and cls.KEY == "pack"
     assert signatures.bindable(cls().run) == signatures.bindable(build)
 
 
 def test_two_product_tasks_on_one_function_are_two_classes():
     # act: si#420 - one body, two tasks; keyed by impl, the second would borrow the first's KEY
-    a = task.task_class("simplon.tasks.image:build", "pack-a", where="a")
-    b = task.task_class("simplon.tasks.image:build", "pack-b", where="b")
+    a = work.command_class("simplon.tasks.image:build", "pack-a", where="a")
+    b = work.command_class("simplon.tasks.image:build", "pack-b", where="b")
 
     # assert
     assert a is not b and (a.KEY, b.KEY) == ("pack-a", "pack-b")
@@ -57,12 +57,12 @@ def test_two_product_tasks_on_one_function_are_two_classes():
 def test_a_reference_to_something_that_is_no_body_is_refused_naming_the_command():
     # act / assert: a module constant is neither a Task nor a function - running it is not an option
     with pytest.raises(ValueError, match=r"build pack.*PORTS"):
-        task.task_class("simplon.model.artifactschema:PORTS", "pack", where="build pack")
+        work.command_class("simplon.model.artifactschema:PORTS", "pack", where="build pack")
 
 
 def test_the_class_name_follows_firns_class_name():
     # act / assert: the Tasks template's className, in Python (4b holds the generated side)
-    assert [task.class_name(mangle(c)) for c in ("build:image", "test:typecheck-python", "vcs:auth-scopes")] == [
+    assert [work.class_name(mangle(c)) for c in ("build:image", "test:typecheck-python", "vcs:auth-scopes")] == [
         "BuildImage", "TestTypecheckPython", "VcsAuthScopes"]
 
 
@@ -74,7 +74,7 @@ def test_assembling_the_cli_imports_the_class_of_a_placed_coordinate_only():
     import subprocess
     import sys
     from conftest import ROOT
-    from simplon.model.task import mangle
+    from simplon.model.work import mangle
     hook = ("import sys, importlib.abc, runpy, io, contextlib\n"
             "seen = set()\n"
             "class H(importlib.abc.MetaPathFinder):\n"
@@ -89,12 +89,12 @@ def test_assembling_the_cli_imports_the_class_of_a_placed_coordinate_only():
             "    except SystemExit:\n"
             "        pass\n"
             "print('\\n'.join(sorted(seen)))\n")
-    classes = {f"simplon.tasks.{mangle(c)}" for c in catalogue.load().tasks}
+    classes = {f"simplon.tasks.{mangle(c)}" for c in catalogue.load().commands}
     from simplon.manifest import load as manifest_mod
     mf = ownmanifest.loaded()
     # placed by simplon.firn or by the catalogue's own tree: the merged manifest's commands
-    placed = {f"simplon.tasks.{mangle(spec.task)}" for members in mf.commands.values()
-              for spec in members.values() if isinstance(spec, command.TaskCommand) and spec.task}
+    placed = {f"simplon.tasks.{mangle(spec.command)}" for members in mf.tasks.values()
+              for spec in members.values() if isinstance(spec, work.Task) and spec.command}
 
     # act
     run = subprocess.run([sys.executable, "-c", hook], cwd=ROOT, capture_output=True, text=True)
@@ -108,16 +108,16 @@ def test_assembling_the_cli_imports_the_class_of_a_placed_coordinate_only():
 
 def test_the_catalogue_names_each_coordinates_class_and_no_function():
     # act
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
 
     # assert
-    assert {c: s["impl"] for c, s in tasks.items()} == {c: task.class_ref(c) for c in tasks}
+    assert {c: s["impl"] for c, s in tasks.items()} == {c: work.class_ref(c) for c in tasks}
 
 
 def test_a_catalogue_file_whose_task_writes_impl_is_refused(tmp_path):
     # arrange: the body lives in the task's class (si#400 4c); a written `impl:` is a second source of it
     path = tmp_path / "catalogue.yaml"
-    path.write_text("tasks:\n  vcs:push:\n    impl: simplon.tasks.vcs:push\n    help: x\n", encoding="utf-8")
+    path.write_text("commands:\n  vcs:push:\n    impl: simplon.tasks.vcs:push\n    help: x\n", encoding="utf-8")
 
     # act / assert
     with pytest.raises(ValueError, match=r"`impl:` is written on vcs:push"):
@@ -126,24 +126,25 @@ def test_a_catalogue_file_whose_task_writes_impl_is_refused(tmp_path):
 
 def test_a_catalogue_built_from_text_keeps_the_impl_it_writes():
     # arrange: test catalogues name bodies no model generates (`build:wheel` is no catalogue task)
-    text = "tasks:\n  build:wheel:\n    impl: orchestrator.cli:build_wheel\n    help: x\n"
+    text = "commands:\n  build:wheel:\n    impl: orchestrator.cli:build_wheel\n    help: x\n"
 
     # act / assert
-    assert catalogue.loads(text).tasks["build:wheel"]["impl"] == "orchestrator.cli:build_wheel"
+    assert catalogue.loads(text).commands["build:wheel"]["impl"] == "orchestrator.cli:build_wheel"
 
 
 _RAW = """product: demo
-tasks:
+words: 2
+commands:
   pre: { impl: "simplon.tasks.cidisk:preflight", help: x }
   gate-a: { impl: "simplon.tasks.testrun:gate", help: y }
 ci:
   build:
-    commands:
-      pre: { task: pre }
+    tasks:
+      pre: { command: pre }
   test:
-    commands:
-      gate-a: { task: gate-a }
-      gate-b: { task: "test:gate" }
+    tasks:
+      gate-a: { command: gate-a }
+      gate-b: { command: "test:gate" }
 """
 
 
@@ -169,7 +170,7 @@ def test_one_body_behind_a_product_task_and_a_coordinate_is_one_shared_impl():
 
     # act
     mf = manifest_mod.load(_RAW, catalogue=catalogue.load())
-    a, b = mf.commands["test"]["gate-a"].impl, mf.commands["test"]["gate-b"].impl
+    a, b = mf.tasks["test"]["gate-a"].impl, mf.tasks["test"]["gate-b"].impl
 
     # assert
-    assert task.body_identity(a) == task.body_identity(b)
+    assert work.body_identity(a) == work.body_identity(b)

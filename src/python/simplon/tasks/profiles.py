@@ -24,6 +24,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from simplon.kernel import log
+from simplon.manifest import yamlwords
 from simplon.model import layouttemplate
 
 
@@ -173,7 +174,7 @@ PROFILES: dict[str, Profile] = {
         # the JDK and takes whatever Gradle Docker Hub last pushed behind it, so the day that moves,
         # every product on this profile changes build tool without a line changing here - and every
         # measurement in this file re-dates itself in silence. `compile`'s `assemble testClasses` below
-        # is exactly such a measurement; it was read off 9.7.1's task list on 2026-09-10.
+        # is exactly such a measurement; it was read off 9.7.1's command list on 2026-09-10.
         #
         # `docker.pinned_image()` does not catch this - it refuses `:latest` and an empty tag, and
         # `gradle:jdk25` is neither. The tag is held by a test instead
@@ -483,23 +484,23 @@ PROFILES: dict[str, Profile] = {
     # "Unmatched argument". The key followed (Marco's decision): the placement names the scaffolded
     # command `test model`, so the key reaches no manifest - measured, the scaffold is byte-identical.
     #
-    # si#568: the kernel's own firn tasks, no longer `toolchain:run` lines. This scaffold wrote those, which is
-    # why cleon-firn had five of them (measured 2026-11-04). The tasks run firn the same way - pinned image,
+    # si#568: the kernel's own firn commands, no longer `toolchain:run` lines. This scaffold wrote those, which is
+    # why cleon-firn had five of them (measured 2026-11-04). The commands run firn the same way - pinned image,
     # mounted at /workspace, as the caller - and pass firn's rc through, named. A product scaffolded before
     # keeps its lines (the scaffold never overwrites) and gains `test model-format`.
     "firn": Profile(
         image="ghcr.io/marcozwyssig/firn:v{version}",
         commands={
-            "validate": {"task": "test:model", "network": "none"},
-            "gen": {"task": "build:model", "network": "none"},
-            "format": {"task": "test:model-format", "network": "none"},
+            "validate": {yamlwords.RUNS: "test:model", "network": "none"},
+            "gen": {yamlwords.RUNS: "build:model", "network": "none"},
+            "format": {yamlwords.RUNS: "test:model-format", "network": "none"},
             # si#1242: the committed tree against its model; `gen` regenerates, so it cannot say the commit drifted.
-            "verify": {"task": "test:model-verify", "network": "none"},
-            # si#522: the manifest's own model checked against the M2 the kernel ships. A catalogue task of
-            # its own, so its body names the task and carries no argv: the task stages firn's project.
-            "manifest-model": {"task": "test:manifest-model"},
-            # si#1061: the catalogue no longer places it. `image: None`: the task takes none, it reads the pins above.
-            "editor": {"task": "support:firn-editor", "image": None},
+            "verify": {yamlwords.RUNS: "test:model-verify", "network": "none"},
+            # si#522: the manifest's own model checked against the M2 the kernel ships. A catalogue command of
+            # its own, so its body names the command and carries no argv: the command stages firn's project.
+            "manifest-model": {yamlwords.RUNS: "test:manifest-model"},
+            # si#1061: the catalogue no longer places it. `image: None`: the command takes none, it reads the pins above.
+            "editor": {yamlwords.RUNS: "support:firn-editor", "image": None},
         },
         placements={"validate": ("test", "model"), "gen": ("build", "model"),
                     "format": ("test", "model-format"), "verify": ("test", "model-verify"),
@@ -513,12 +514,12 @@ PROFILES: dict[str, Profile] = {
     "firn-binary": Profile(
         image="ghcr.io/marcozwyssig/firn-builder:v{version}",
         commands={
-            "model-binary": {"task": "build:model-binary"},
-            "gen-binary": {"task": "build:model", "network": "none", "binary": "build/firn/firn"},
-            "validate-binary": {"task": "test:model", "network": "none", "binary": "build/firn/firn"},
-            "verify-binary": {"task": "test:model-verify", "network": "none", "binary": "build/firn/firn"},
+            "model-binary": {yamlwords.RUNS: "build:model-binary"},
+            "gen-binary": {yamlwords.RUNS: "build:model", "network": "none", "binary": "build/firn/firn"},
+            "validate-binary": {yamlwords.RUNS: "test:model", "network": "none", "binary": "build/firn/firn"},
+            "verify-binary": {yamlwords.RUNS: "test:model-verify", "network": "none", "binary": "build/firn/firn"},
             # si#930: the editor's product binary, over every project with Java functions (firn v0.21.0 on).
-            "editor-binary": {"task": "build:editor-binary"},
+            "editor-binary": {yamlwords.RUNS: "build:editor-binary"},
         },
         placements={"model-binary": ("build", "model-binary"), "gen-binary": ("build", "model-gen-binary"),
                     "validate-binary": ("test", "model-binary"),

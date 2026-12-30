@@ -12,16 +12,17 @@ from simplon.tasks import workflows
 
 _HEAD = """
 product: demo
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true }
 """
 _PIN = """
 ci:
   test:
-    commands:
-      one: { task: ship }
+    tasks:
+      one: { command: ship }
       pin:
-        task: "vcs:maven-pin"
+        command: "vcs:maven-pin"
         with: { pin: massiv, registry: maven.pkg.github.com/o/massiv }
         ci: { cadence: "0 5 * * 1" }
 """
@@ -44,7 +45,7 @@ def _lines(job: dict) -> list[str]:
 
 def test_only_the_job_that_opens_the_pull_request_may_write(generate):
     # arrange
-    late = _PIN.replace("      pin:\n", '      late: { task: ship, ci: { cadence: nightly } }\n      pin:\n').replace(
+    late = _PIN.replace("      pin:\n", '      late: { command: ship, ci: { cadence: nightly } }\n      pin:\n').replace(
         'cadence: "0 5 * * 1"', "cadence: nightly, timeout_minutes: 15")
     alone = late[:late.index("      pin:\n")]
 
@@ -82,11 +83,11 @@ def test_the_report_of_a_nightly_does_not_wait_for_it(generate):
           gates: [{ name: suite, command: "test suite", results: clear }]
         ci:
           test:
-            commands:
-              suite: { task: ship, ci: { cadence: nightly, python: ["3.13"] } }
-              one: { task: ship }
-              report: { task: "test:report" }
-              pin: { task: "vcs:maven-pin", with: { pin: m, registry: maven.pkg.github.com/o/m }, ci: { cadence: nightly } }
+            tasks:
+              suite: { command: ship, ci: { cadence: nightly, python: ["3.13"] } }
+              one: { command: ship }
+              report: { command: "test:report" }
+              pin: { command: "vcs:maven-pin", with: { pin: m, registry: maven.pkg.github.com/o/m }, ci: { cadence: nightly } }
         """)
 
     # act

@@ -34,30 +34,30 @@ APP = workflowgen.APP_TOKEN_ENV
 
 #: The tap as simplon's own manifest binds it: a catalogue task that declares `token: app`.
 _TAP = """\
-tasks:
+commands:
   render: { impl: "simplon.tasks.homebrewformula:build", help: "Render the formula", output: { formula: { accepts: homebrew-formula } } }
 artifacts:
   formula: { kind: homebrew-formula, path: build/homebrew/demo.rb }
   checked: { kind: test-result, path: build/results/homebrew.json }
 ci:
   release:
-    commands:
+    tasks:
       homebrew-tap:
-        task: "release:homebrew-tap"
+        command: "release:homebrew-tap"
         consumes: { formula: formula, evidence: [checked] }
         with: { repository: owner/homebrew-tap }
   test:
-    commands:
-      homebrew-formula: { task: "test:homebrew-formula", consumes: { formula: formula }, produces: { test-result: checked } }
+    tasks:
+      homebrew-formula: { command: "test:homebrew-formula", consumes: { formula: formula }, produces: { test-result: checked } }
   build:
-    commands:
-      formula: { task: render, produces: { formula: formula } }
-      model: { task: "build:model" }
+    tasks:
+      formula: { command: render, produces: { formula: formula } }
+      model: { command: "build:model" }
 """
 
 
 def _document(commands: str = _TAP) -> dict:
-    return yaml.safe_load("product: demo\n" + commands)
+    return yaml.safe_load("product: demo\nwords: 2\n" + commands)
 
 
 def _declared(document: dict) -> tuple[str, ...]:
@@ -72,15 +72,15 @@ def test_the_launchers_list_carries_the_app_token_of_a_task_that_declares_token_
 
 def test_a_command_that_writes_token_app_itself_derives_it_too():
     """si#1026's form: the workflow census bound to an owner, its task declaring no `token:`."""
-    document = _document("ci:\n  docs:\n    commands:\n      census:\n        task: \"docs:workflows-census\"\n"
+    document = _document("ci:\n  docs:\n    tasks:\n      census:\n        command: \"support:workflows-census\"\n"
                          "        token: app\n        with: { owner: someone, output: census.json }\n")
 
     assert _declared(document) == (APP,)
 
 
 def test_a_product_task_that_declares_token_app_derives_it_for_its_command():
-    document = _document("tasks:\n  push-somewhere: { impl: \"demo.tasks:push\", token: app }\n"
-                         "ci:\n  release:\n    commands:\n      push: { task: push-somewhere }\n")
+    document = _document("commands:\n  push-somewhere: { impl: \"demo.tasks:push\", token: app }\n"
+                         "ci:\n  release:\n    tasks:\n      push: { command: push-somewhere }\n")
 
     assert _declared(document) == (APP,)
 
@@ -93,7 +93,7 @@ def test_a_command_that_writes_another_token_over_its_tasks_app_derives_nothing(
 
 
 def test_a_manifest_without_a_token_app_command_derives_no_app_token():
-    assert _declared(_document("ci:\n  build:\n    commands:\n      model: { task: \"build:model\" }\n")) == ()
+    assert _declared(_document("ci:\n  build:\n    tasks:\n      model: { command: \"build:model\" }\n")) == ()
 
 
 def test_the_workflow_hands_the_token_over_under_the_name_the_launcher_derives():
@@ -107,14 +107,14 @@ def test_a_rendered_launcher_forwards_the_taps_app_token_by_name(tmp_path):
     root = _product(tmp_path)
     path = root / "democtl.yaml"
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    commands = document["ci"]["release"]["commands"]
-    tags = [name for name, spec in commands.items() if isinstance(spec, dict) and spec.get("task") == "release:tag"]
+    commands = document["ci"]["release"]["tasks"]
+    tags = [name for name, spec in commands.items() if isinstance(spec, dict) and spec.get("command") == "release:tag"]
     assert tags, "the scaffold binds no release:tag - this test would not show what the tap derives"
     for name in tags:
         del commands[name]
     tap = _document()
     document.setdefault("artifacts", {}).update(tap["artifacts"])
-    commands.update(tap["ci"]["release"]["commands"])
+    commands.update(tap["ci"]["release"]["tasks"])
     path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     assert bootstrap.main(["init", "democtl", "--dir", str(root), "--launchers-only"]) == 0
 
@@ -232,7 +232,7 @@ def test_app_token_held_runs_the_body_unless_actions_handed_no_token(monkeypatch
 def test_the_launchers_reading_of_the_catalogues_tokens_is_the_catalogues_own():
     from simplon.manifest import catalogue
 
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
 
     assert dict(launcherenv.catalogue_tokens()) == {coordinate: spec.get("token") for coordinate, spec in tasks.items()}
     assert "app" in launcherenv.catalogue_tokens().values(), "no catalogue task declares `token: app` any more"
@@ -243,10 +243,10 @@ def test_the_launchers_reading_of_the_catalogues_tokens_is_the_catalogues_own():
 #: The tap as a leaf that plans (si#1126): its own task, run after `notes`, which it plans first.
 _PLANNING_TAP = _TAP.replace("with: { repository: owner/homebrew-tap }",
                              "with: { repository: owner/homebrew-tap }\n        depends_on: [notes]").replace(
-    "      homebrew-tap:\n", "      notes: { task: \"release:notes\" }\n      homebrew-tap:\n")
+    "      homebrew-tap:\n", "      notes: { command: \"release:notes\" }\n      homebrew-tap:\n")
 
 #: An aggregate over the tap and a sibling that holds no App token, and one over the sibling alone.
-_SHIPPING = _TAP.replace("      homebrew-tap:\n", "      notes: { task: \"release:notes\" }\n"
+_SHIPPING = _TAP.replace("      homebrew-tap:\n", "      notes: { command: \"release:notes\" }\n"
                          "      ship: { help: \"Notes, then the tap\", depends_on: [notes, homebrew-tap] }\n"
                          "      quiet: { help: \"Notes alone\", depends_on: [notes] }\n      homebrew-tap:\n")
 
@@ -256,8 +256,8 @@ def test_a_leaf_that_plans_and_declares_token_app_derives_it_too(tmp_path, monke
     path = tmp_path / "demo.yaml"
     path.write_text(yaml.safe_dump(_document(_PLANNING_TAP)), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext("demo", tmp_path, path))
-    tap = context.current().manifest().commands["release"]["homebrew-tap"]
-    assert (tap.task, tap.depends_on, tap.token) == ("release:homebrew-tap", ("notes",), "app")
+    tap = context.current().manifest().tasks["release"]["homebrew-tap"]
+    assert (tap.command, tap.depends_on, tap.token) == ("release:homebrew-tap", ("notes",), "app")
 
     # act / assert
     assert _declared(_document(_PLANNING_TAP)) == (APP,)

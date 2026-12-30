@@ -22,7 +22,7 @@ import yaml
 from simplon.manifest import artifactsection, catalogue
 from simplon.manifest import load as manifest
 from simplon.model import artifactschema
-from simplon.model.command import TaskCommand
+from simplon.model.work import Task
 from simplon.tasks import cipipeline, workflowgen, workflows
 from conftest import ROOT
 from test_refusal_census import _module
@@ -65,64 +65,68 @@ def _body_source(impl: str) -> str:
 
 def test_a_task_field_publishes_reaches_the_command_that_instantiates_it():
     loaded = _loaded("""
-        tasks:
+        words: 2
+        commands:
           ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true, publishes: true,
                   token: github }
         ci:
           release:
-            commands:
-              ship: { task: ship }
-              tag: { task: "release:tag" }
-              notes: { task: "release:notes" }
+            tasks:
+              ship: { command: ship }
+              tag: { command: "release:tag" }
+              notes: { command: "release:notes" }
         """)
 
-    ship = loaded.commands["release"]["ship"]
+    ship = loaded.tasks["release"]["ship"]
     assert (ship.publishes, ship.token) == (True, "github")
-    assert loaded.commands["release"]["tag"].publishes is True
-    assert (loaded.commands["release"]["notes"].publishes, loaded.commands["release"]["notes"].token) == (False, "")
+    assert loaded.tasks["release"]["tag"].publishes is True
+    assert (loaded.tasks["release"]["notes"].publishes, loaded.tasks["release"]["notes"].token) == (False, "")
 
 
 def test_publishes_is_true_or_false():
     with pytest.raises(ValueError, match="'publishes' is true or false"):
         _loaded("""
-            tasks:
+            words: 2
+            commands:
               ship: { impl: "simplon.test_impls:nullary", help: "Ship.", publishes: "yes" }
             ci:
               release:
-                commands:
-                  ship: { task: ship }
+                tasks:
+                  ship: { command: ship }
             """)
 
 
 def test_token_names_a_known_issuer():
     with pytest.raises(ValueError, match="'token' is github, app or absent"):
         _loaded("""
-            tasks:
+            words: 2
+            commands:
               ship: { impl: "simplon.test_impls:nullary", help: "Ship.", token: gitlab }
             ci:
               release:
-                commands:
-                  ship: { task: ship }
+                tasks:
+                  ship: { command: ship }
             """)
 
 
 def test_token_app_is_a_known_issuer():
     loaded = _loaded("""
-        tasks:
+        words: 2
+        commands:
           ship: { impl: "simplon.test_impls:nullary", help: "Ship.", token: app }
         ci:
           release:
-            commands:
-              ship: { task: ship }
+            tasks:
+              ship: { command: ship }
         """)
 
-    assert loaded.commands["release"]["ship"].token == "app"
+    assert loaded.tasks["release"]["ship"].token == "app"
 
 
 def test_every_release_task_says_whether_it_publishes():
     """A publishing task that forgets the field runs on a rehearsal - the cost the decision of 2026-10-17
     accepted, and the reason this test exists: a new `release:` task has to be put in one set or the other."""
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
     release = {key for key in tasks if key.startswith("release:")}
     publishing = {key for key in release if tasks[key].get("publishes") is True}
 
@@ -139,7 +143,7 @@ def test_token_is_declared_exactly_where_a_release_body_authenticates_to_github(
     Outside `release:` the check runs one way only (si#1112): a task that DECLARES a token must have a body
     that authenticates with it - `test:failures` writes one check run per suite with the run's token - while
     a task that declares none is not asked, so si#490's ruling on build and vcs bodies stands."""
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
     for key, spec in sorted(tasks.items()):
         asked = key.startswith("release:") or spec.get("token") is not None
         source = _body_source(spec["impl"]) if asked else ""
@@ -161,9 +165,9 @@ ASKS_WITHOUT_DECLARING = {
     "build:fetch": "only for a mirror in the product's own release (si#1299): the loader derives `token: github` for a "
                    "command whose entry names one, so a fetch of a public file gets none. No scope to name: every "
                    "derived job holds `contents: read`, which its checkout needs",
-    "docs:site": "only with `website: include:` (si#995), and a site without one needs no token: the derived docs job "
+    "build:site": "only with `website: include:` (si#995), and a site without one needs no token: the derived docs job "
                  "hands the token over itself. NOT covered: a leaf in ci.yml beside an include (no reachable product)",
-    "docs:workflows-census": "typed by a maintainer: it lists the owner's private repositories, which the run's "
+    "support:workflows-census": "typed by a maintainer: it lists the owner's private repositories, which the run's "
                              "token cannot, so its CI way is a `token: app` leaf (si#1026)",
     "support:default-branch": "typed by a maintainer: `--force` renames on GitHub with admin rights the run's token "
                               "does not have",
@@ -207,7 +211,7 @@ def _reaches_the_token(impl: str) -> bool:
 
 def test_every_task_whose_body_asks_for_the_runs_token_declares_it():
     # arrange
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
 
     # act
     asking = {key for key, spec in tasks.items() if _reaches_the_token(spec["impl"])}
@@ -237,7 +241,7 @@ NAMES_NO_SCOPE = {
 def test_every_task_that_asks_for_the_runs_token_names_its_scope():
     """si#1301: the token alone is half of it: a derived job gives it the scopes the catalogue names for its tasks."""
     # arrange
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
 
     # act
     asking = {key for key, spec in tasks.items() if spec.get("token") and _reaches_the_token(spec["impl"])}
@@ -251,6 +255,7 @@ def test_every_task_that_asks_for_the_runs_token_names_its_scope():
 #: si#1301: one product per kind of derived job that runs a leaf. `%s` is the leaf's task and its bindings.
 PACKAGE_READERS = """
 product: app
+words: 2
 artifacts:
   net: { kind: nuget, registry: nuget.pkg.github.com/o, image: "n:1@sha256:@@", project: a.csproj, path: build/n, tag: "1.0" }
   cache: { kind: conan, registry: ghcr.io/o, repository: c, media_type: application/x-tar, path: build/c.tgz, tag: "1" }
@@ -259,14 +264,14 @@ artifacts:
   app-release: { kind: release }
 ci:
   build:
-    commands:
+    tasks:
 """.replace("@@", "0" * 64)
 
 RELEASE = """
   release:
-    commands:
-      check: { task: "release:check" }
-      tag: { task: "release:tag" }
+    tasks:
+      check: { command: "release:check" }
+      tag: { command: "release:tag" }
       all: { depends_on: [check%s, tag], passes: [tag], produces: { release: app-release }, stop_on_failure: true, help: a }
 """
 
@@ -280,12 +285,12 @@ READERS = {
     "build:image-file": "with: { name: base, file: binary, inside: /app }",
 }
 
-_LEAF = '      leaf: { task: "%s", %s }\n'
-_PLAIN = '      other: { task: "build:conan-cache", with: { name: cache } }\n'
+_LEAF = '      leaf: { command: "%s", %s }\n'
+_PLAIN = '      other: { command: "build:conan-cache", with: { name: cache } }\n'
 
 
 def _cells(axis: str) -> str:
-    return '      leaf: { task: "%s", %s, ci: { ' + axis + ' } }\n'
+    return '      leaf: { command: "%s", %s, ci: { ' + axis + ' } }\n'
 
 
 def _aggregate(ci: str) -> str:
@@ -333,7 +338,7 @@ def test_a_derived_step_that_reads_github_packages_is_handed_the_token_and_the_s
     commands, file, key = JOB_KINDS[kind]
     group, head = task.split(":")[0], PACKAGE_READERS
     if group == "test":     # si#1315: a `test:` coordinate stands under `ci test`, so its commands and jobs do too
-        build, test = "  build:\n    commands:\n", "  test:\n    commands:\n"
+        build, test = "  build:\n    tasks:\n", "  test:\n    tasks:\n"
         head = head.replace(build, build + _PLAIN + test if _PLAIN in commands else test)
         commands = commands.replace(_PLAIN, "")
         file, key = file.replace("ci-build-", "ci-test-"), key.replace("build-", "test-")
@@ -373,6 +378,75 @@ def test_a_fetch_with_a_release_asset_for_a_mirror_is_handed_the_token_and_no_ot
     assert len(holders) == 1 and " build leaf" in holders[0]
 
 
+# --- si#1451: a command of the product's own names what its token reads ------------------------------------------------
+
+OWN = PACKAGE_READERS.replace("artifacts:\n", """\
+commands:
+  own: { impl: "simplon.test_impls:nullary", help: "Fetch from Maven.", unattended: true, token: github, token_reads: [packages, checks] }
+artifacts:
+""", 1)
+
+
+@pytest.mark.parametrize("kind", JOB_KINDS)
+def test_the_job_of_a_products_own_command_gets_the_reads_it_names(kind, tmp_path):
+    commands, file, key = JOB_KINDS[kind]
+
+    workflow = _rendered(OWN + commands % ("own", "help: l"), tmp_path)[file]
+
+    job = workflow["jobs"][key]
+    assert job["permissions"] == {"contents": "read", "packages": "read", "checks": "read"}
+    (step,) = [each for each in job["steps"] if " build leaf" in str(each.get("run", ""))]
+    assert step["env"]["GITHUB_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+    # and no job that does not run it is given the scope; one that calls a file which does has to grant it
+    for name, other in workflow["jobs"].items():
+        runs = "uses" in other or any(" build leaf" in str(each.get("run")) for each in other["steps"])
+        assert runs or "checks" not in (other.get("permissions") or {}), name
+
+
+@pytest.mark.parametrize("task", ["token_reads: [issues]", "token_reads: []"])
+def test_what_a_task_says_itself_goes_before_what_its_command_says(task, tmp_path):
+    job = _rendered(OWN + _LEAF % ("own", task), tmp_path)["ci.yml"]["jobs"]["ci"]
+    assert job.get("permissions", {}).get("issues") == ("read" if "issues" in task else None)
+    assert "packages" not in job.get("permissions", {})
+
+
+def test_a_command_of_the_catalogue_may_be_given_a_read_too(tmp_path):
+    """`toolchain:run` runs what the product says, so the catalogue cannot know what that reads."""
+    leaf = '      leaf: { command: "toolchain:run", unattended: true, with: { image: "b:1", argv: [mvn] }, token: github, token_reads: [packages] }\n'
+    job = _rendered(PACKAGE_READERS + leaf, tmp_path)["ci.yml"]["jobs"]["ci"]
+    assert job["permissions"] == {"contents": "read", "packages": "read"}
+
+
+def test_a_read_beside_a_write_of_the_same_scope_leaves_the_write(monkeypatch, tmp_path):
+    """Two lines for one scope would be a key written twice, and the last one would decide."""
+    monkeypatch.setitem(artifactschema.PERMISSIONS, "build:conan-cache", {"packages": "write"})
+    job = _rendered(OWN + _LEAF % ("own", "help: l") + _PLAIN, tmp_path)["ci.yml"]["jobs"]["ci"]
+    assert job["permissions"]["packages"] == "write"
+
+
+@pytest.mark.parametrize("keys, says", [
+    ("token: github, token_reads: { packages: write }", r"names a write.*READS and nothing else"),
+    ("token: github, token_reads: [{ packages: write }]", r"names a write"),
+    ("token: github, token_reads: ['packages:write']", r"names a write"),
+    ("token: github, token_reads: packages", r"a list of names, `token_reads: "),
+    ("token: github, token_reads: { packages: read }", r"a list of names"),
+    ("token: github, token_reads: [package]", r"names 'package', which is no scope .*packages"),
+    ("token: github, token_reads: [id-token]", r"names 'id-token', which is no scope"),
+    ("token_reads: [packages]", r"'build leaf' says `token_reads:` and no `token: github`"),
+    ("token: app, token_reads: [packages], with: { repository: o/r }", r"'build leaf' says `token_reads:` and `token: app`"),
+])
+def test_what_no_token_could_read_is_refused(keys, says):
+    text = PACKAGE_READERS.replace("artifacts:\n", 'commands:\n  own: { impl: "simplon.test_impls:nullary", help: o, unattended: true }\nartifacts:\n', 1)
+    with pytest.raises(ValueError, match=f"(?s){says}"):
+        manifest.load(text + _LEAF % ("own", keys), catalogue=catalogue.load(), manifest_path="app.yaml")
+
+
+def test_an_aggregate_has_no_token_and_names_nothing_it_reads():
+    many = "      many: { depends_on: [leaf], help: m, token: github, token_reads: [packages] }\n"
+    with pytest.raises(ValueError, match="aggregate 'build many' says `token_reads:`"):
+        manifest.load(OWN + _LEAF % ("own", "help: l") + many, catalogue=catalogue.load(), manifest_path="app.yaml")
+
+
 SITE_INCLUDES = PACKAGE_READERS.replace("artifacts:\n", """\
 website: { image: "hugomods/hugo:exts-0.148.2", include: { p2: updates } }
 artifacts:
@@ -387,7 +461,7 @@ def test_a_site_that_includes_a_package_is_built_with_the_token_and_the_scope(ki
     commands, file, key = JOB_KINDS[kind]
 
     # act
-    job = _rendered(SITE_INCLUDES + commands % ("docs:site", "help: s"), tmp_path)[file]["jobs"][key]
+    job = _rendered(SITE_INCLUDES + commands % ("build:site", "help: s"), tmp_path)[file]["jobs"][key]
 
     # assert
     assert job["permissions"] == {"contents": "read", "packages": "read"}
@@ -409,8 +483,8 @@ def test_an_aggregate_with_the_fetch_and_the_compile_runs_both_in_each_platforms
     """The form how/manifest.md shows: the fetch first, with the token, and the compile after it without."""
     text = (MIRRORED.replace("%s", OWN_ASSET).replace("  iso:", "  bin: { kind: binary, path: build/b, platform: "
                                                       "darwin/arm64 }\n  iso:")
-            + '      sdk: { task: "build:fetch", with: { name: iso } }\n'
-            + '      app: { task: "build:compile", with: { name: bin, tool: gradle, target: t, toolchains: [iso] } }\n'
+            + '      sdk: { command: "build:fetch", with: { name: iso } }\n'
+            + '      app: { command: "build:compile", with: { name: bin, tool: gradle, target: t, toolchains: [iso] } }\n'
             + "      native: { depends_on: [sdk, app], stop_on_failure: true, help: n, "
             + "ci: { platforms: [macos-arm64, windows-x64] } }\n" + _PLAIN)
 
@@ -466,7 +540,7 @@ def test_a_build_that_reads_the_mirrored_file_as_a_toolchain_is_handed_no_token(
     """Not for the toolchain and not for its own entry, a `binary`, which takes `mirrors:` as every file does."""
     text = (MIRRORED.replace("%s", OWN_ASSET).replace("  iso:", "  bin: { kind: binary, path: build/b, platform: "
                                                       "darwin/arm64, mirrors: ['https://" + OWN_ASSET + "'] }\n  iso:")
-            + '      leaf: { task: "build:compile", with: { name: bin, tool: gradle, target: t, toolchains: [iso] } }\n'
+            + '      leaf: { command: "build:compile", with: { name: bin, tool: gradle, target: t, toolchains: [iso] } }\n'
             + "      many: { depends_on: [leaf], help: m, ci: { " + _CADENCE + " } }\n" + _PLAIN)
 
     job = _rendered(text, tmp_path)["ci-build-many.yml"]["jobs"]["build-many"]
@@ -477,7 +551,7 @@ def test_a_build_that_reads_the_mirrored_file_as_a_toolchain_is_handed_no_token(
 
 def test_a_job_whose_tasks_read_no_package_gets_no_scope_for_it(tmp_path):
     # arrange: the axis on a leaf that asks for nothing, beside a main job that reads a package
-    leaf = '      leaf: { task: "docs:render", ci: { python: ["3.13"] } }\n'
+    leaf = '      leaf: { command: "build:documents", ci: { python: ["3.13"] } }\n'
 
     # act
     jobs = _rendered(PACKAGE_READERS + leaf + _PLAIN, tmp_path)["ci.yml"]["jobs"]
@@ -488,7 +562,7 @@ def test_a_job_whose_tasks_read_no_package_gets_no_scope_for_it(tmp_path):
 
 
 def test_a_matrix_or_host_job_is_never_given_a_write():
-    scopes = cipipeline.read_scopes(TaskCommand(help="h", impl="x:y", task=task) for task in artifactschema.PERMISSIONS)
+    scopes = cipipeline.read_scopes(Task(help="h", impl="x:y", command=task) for task in artifactschema.PERMISSIONS)
 
     assert {scope.scope: scope.access for scope in scopes} == {"packages": "read", "actions": "read"}
 
@@ -498,7 +572,7 @@ def test_a_ci_prepare_command_is_handed_no_token(tmp_path):
     # arrange
     prepared = PACKAGE_READERS.replace("ci:\n", "ci:\n  prepare: [build fetch]\n", 1)
     text = (prepared + _LEAF % ("build:nuget-pack", READERS["build:nuget-pack"])
-            + '      fetch: { task: "build:conan-cache", with: { name: cache }, ci: { skip: "a preparation" } }\n'
+            + '      fetch: { command: "build:conan-cache", with: { name: cache }, ci: { skip: "a preparation" } }\n'
             + RELEASE % "")
 
     # act

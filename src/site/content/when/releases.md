@@ -23,6 +23,86 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.100.0
+
+This is M5.2.
+
+**Two words changed places** (si#1422): a **command** is what simplon offers, a **task** is what a product has of it, with its own
+settings. No manifest of before is read any more. What a person types stays the same, unless a task has to move to another group (below).
+
+**What a product has to do**, in this order:
+
+1. Set the new pin and run `./<product>.sh help`. It installs the new version, refuses, and prints the line to copy. Without this step the old
+   simplon answers, and it says "nothing to migrate".
+2. **A YAML manifest:** run that line, `simplon manifest migrate <product>.yaml`, for the venv or for the container.
+   **A firn model:** the line is `simplon manifest migrate`, run in the product's root, and it needs docker. A product on a release before 0.99.0 moves to 0.99.0 first.
+3. Read what it lists at the end, because it leaves these to you.
+4. Run `support launchers`, and what your repository has of these: `support tasks generate` only if it holds a generated CLI module (the migration
+   then prints the line), `support github workflows` only if simplon writes its workflows, `support claude md` only if simplon writes its CLAUDE.md. Commit everything.
+
+What it lists, and why:
+
+- **A task in a group its new name does not allow**, such as a website under `support`. Move it, and it runs in every CI run unless it says
+  `unattended: false`; or leave it, with a command of your own that has the kernel's body. A workflow table that a nightly run writes needs the second way,
+  because `support:workflows-census` stands under `support` only.
+- **Workflows, scripts and pages that type a word that moves with such a task.** Nothing else says that they fail.
+- **Python that reads `tasks`, `commands` or `task` out of the manifest.** It gets the other list and no error.
+- **Python, firn files, comments and other manifests that still say an old name.**
+
+The names of the catalogue that changed, with no alias ([the whole migration](../../how/manifest/#the-words-and-the-line-that-names-them)):
+
+| Until 0.99.0 | Since 0.100.0 |
+|---|---|
+| `docs:site` | `build:site` |
+| `docs:reference` | `build:cli-reference` |
+| `docs:acceptance` | `build:acceptance-page` |
+| `docs:render` | `build:documents` |
+| `docs:workflows-census` | `support:workflows-census` |
+
+**What a product can use now:**
+
+- **A task says what the run's token may read for it** (si#1451): `token_reads: [packages]` beside `token: github`. The job that simplon derives for it gets
+  `packages: read`, in `ci.yml` and in the jobs a release has per platform. Until now only simplon's own commands could say so, and a product's build that
+  loads a library from GitHub Packages got a 403. It takes reads alone: a write, a name GitHub does not know, or a list without `token: github` is refused
+  ([how](../../how/manifest/#workflows---the-ci-files-generated-from-this-same-manifest)). A workflow written by hand keeps its own `permissions:`.
+- **`simplon manifest migrate` takes a firn model** (si#1422), and writes only when firn has shown that the old and the new model say the same.
+
+**Python that imports from simplon** (si#1422). An import of an old module, of `CommandDecl` or of a class from `simplon.manifest.load` fails and
+says the new name. Everything else is just missing; [this page](../../with-what/surface/#the-names-that-are-just-missing-si1422) lists the rest, and no product is known to use it:
+
+| Until 0.99.0 | Since 0.100.0 |
+|---|---|
+| `simplon.model.task`, `simplon.model.command` | `simplon.model.work` |
+| `Task`, `task_class` | `Command`, `command_class` |
+| `Command` | `TaskBase` |
+| `TaskCommand`, `AggregateCommand`, `ReleaseCommand` | `Task`, `AggregateTask`, `ReleaseTask` |
+| the same classes from `simplon.manifest.load` | from `simplon.model.work` |
+| `simplon.kernel.plan.CommandDecl` | `simplon.kernel.plan.TaskDecl` |
+| `simplon.tasks.docs_site` | `simplon.tasks.build_site` |
+| `simplon.tasks.docs_reference` | `simplon.tasks.build_cli_reference` |
+| `simplon.tasks.docs_acceptance` | `simplon.tasks.build_acceptance_page` |
+| `simplon.tasks.docs_render` | `simplon.tasks.build_documents` |
+| `simplon.tasks.docs_workflows_census` | `simplon.tasks.support_workflows_census` |
+| the same classes from `simplon.cli`, `simplon.tasks.taskgen` or `simplon.tasks.workflowgen` | from `simplon.model.work` |
+| `Manifest.commands` | `Manifest.tasks` |
+| `TaskCommand.task`, `TaskCommand.task_class()` | `Task.command`, `Task.command_class()` |
+
+**A firn model** (si#1422). The migration writes these for you:
+
+| Until 0.99.0 | Since 0.100.0 |
+|---|---|
+| `CatalogueTask`, `ProductTask` | `Command`, `ProductCommand` |
+| `TaskCommand`, `AggregateCommand`, `ReleaseCommand` | `Task`, `AggregateTask`, `ReleaseTask` |
+| `CatalogueCommand`, `CommandEnv` | `PlacedTask`, `TaskEnv` |
+| `TaskParam`, `TaskPermission` | `CommandParam`, `CommandPermission` |
+| `simplon.catalogue.docs_site`, `docs_reference`, `docs_acceptance` | `build_site`, `build_cli_reference`, `build_acceptance_page` |
+| `simplon.catalogue.docs_render`, `docs_workflows_census` | `build_documents`, `support_workflows_census` |
+
+**Also in this release:** the kernel pins its own 0.99.0 image (#1452).
+
+**For who works on simplon itself:** the pages, the messages and the names in the code say the two words the new way (si#1422); `simplon.manifest.taskkeys` is
+`simplon.manifest.commandkeys`. Notes, plans and specs of before keep the words of their time.
+
 ## 0.99.0
 
 This is M5.1.
@@ -7054,7 +7134,7 @@ jar, no nupkg, no Conan package. The two tasks that do exist are placed by nobod
 what it moves. The asymmetry runs the other way: two languages have two *extra* tasks nothing uses.
 
 The reasoning is now on the site rather than in a ticket:
-[Handing a package over](../../what/handing-a-package-over/#why-the-maven-and-pypi-tasks-came-late).
+[Handing a package over](../../what/handing-a-package-over/#why-the-maven-and-pypi-commands-came-late).
 
 **Nothing to do.** No coordinate was added or removed.
 

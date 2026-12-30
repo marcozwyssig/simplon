@@ -17,21 +17,22 @@ from simplon.kernel import steps as steps_mod  # noqa: E402
 from simplon.ui.tui import _StepApp  # noqa: E402
 
 _NESTED_MANIFEST = """
-tasks:
+words: 2
+commands:
   install: { impl: "demo.impls:install", help: "Install host prereqs." }
   compile: { impl: "demo.impls:compile", help: "Compile the artefacts." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
 
 ci:
   build:
-    commands:
-      install: { task: "install" }
-      compile: { task: "compile" }
+    tasks:
+      install: { command: "install" }
+      compile: { command: "compile" }
       prep: { help: "Install + compile.", depends_on: ["install", "compile"] }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
       bringup: { help: "Full bring-up.", depends_on: ["prep", "up"] }
 """
 
@@ -193,18 +194,19 @@ def test_the_root_row_explains_a_dependency_that_dedup_left_without_a_row():
     tree. The rule is right; the silence is not."""
     # arrange: bringup declares `build`, whose only dependency `prep` is planned before it
     manifest = """
-tasks:
+words: 2
+commands:
   install: { impl: "demo.impls:install", help: "Install host prereqs." }
 
 ci:
   build:
-    commands:
-      install: { task: "install" }
+    tasks:
+      install: { command: "install" }
       prep: { help: "Install.", depends_on: ["install"] }
       build: { help: "The full build.", depends_on: ["prep"] }
 cd:
   deploy:
-    commands:
+    tasks:
       bringup: { help: "Full bring-up.", depends_on: ["prep", "build"] }
 """
     tree = manifest_load(manifest).plan_tree_for("bringup")
@@ -345,13 +347,14 @@ def test_a_pipeline_whose_root_IS_its_only_step_still_paints_and_streams():
     without going through an aggregate."""
     # arrange
     manifest = """
-tasks:
+words: 2
+commands:
   seed: { impl: "demo.impls:seed", help: "Seed the lab." }
 
 cd:
   deploy:
-    commands:
-      seed: { task: "seed" }
+    tasks:
+      seed: { command: "seed" }
 """
     tree = manifest_load(manifest).plan_tree_for("seed")
     assert tree.children == () and len(tree.leaves()) == 1, "the shape under test is a leaf-rooted tree"
@@ -406,24 +409,25 @@ def test_the_tui_runner_skips_the_aborted_subtree_and_keeps_running_its_siblings
     single `stopped` latch and could therefore only express "stop the whole run"."""
     # arrange: `prep` stops on failure, the bring-up around it does not, and prep's first leaf dies
     manifest = """
-tasks:
+words: 2
+commands:
   install: { impl: "demo.impls:install", help: "Install host prereqs." }
   compile: { impl: "demo.impls:compile", help: "Compile the artefacts." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
 
 ci:
   build:
-    commands:
-      install: { task: "install" }
-      compile: { task: "compile" }
+    tasks:
+      install: { command: "install" }
+      compile: { command: "compile" }
       prep:
         help: "Install + compile."
         depends_on: ["install", "compile"]
         stop_on_failure: true
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
       bringup: { help: "Full bring-up.", depends_on: ["prep", "up"] }
 """
     tree = manifest_load(manifest).plan_tree_for("bringup")
@@ -458,24 +462,25 @@ def test_the_details_pane_tells_a_skipped_step_which_subtree_stopped_it():
     who most needs to know - never learned which subtree decided."""
     # arrange: prep stops on failure, its first leaf dies, and the cursor lands on the skipped row
     manifest = """
-tasks:
+words: 2
+commands:
   install: { impl: "demo.impls:install", help: "Install host prereqs." }
   compile: { impl: "demo.impls:compile", help: "Compile the artefacts." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
 
 ci:
   build:
-    commands:
-      install: { task: "install" }
-      compile: { task: "compile" }
+    tasks:
+      install: { command: "install" }
+      compile: { command: "compile" }
       prep:
         help: "Install + compile."
         depends_on: ["install", "compile"]
         stop_on_failure: true
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
       bringup: { help: "Full bring-up.", depends_on: ["prep", "up"] }
 """
     tree = manifest_load(manifest).plan_tree_for("bringup")
@@ -1572,9 +1577,9 @@ def test_an_aggregate_listing_moves_while_the_step_under_it_runs(monkeypatch):
 def _wide_manifest(count: int) -> str:
     """A plan of ONE aggregate over `count` leaves, so its details listing is longer than the pane."""
     tasks = "\n".join(f'  t{i}: {{ impl: "demo.impls:t{i}", help: "Task {i}." }}' for i in range(count))
-    commands = "\n".join(f'      c{i}: {{ task: "t{i}" }}' for i in range(count))
+    commands = "\n".join(f'      c{i}: {{ command: "t{i}" }}' for i in range(count))
     depends = ", ".join(f'"c{i}"' for i in range(count))
-    return (f"tasks:\n{tasks}\n\nci:\n  build:\n    commands:\n{commands}\n"
+    return (f"words: 2\ncommands:\n{tasks}\n\nci:\n  build:\n    tasks:\n{commands}\n"
             f'      wide: {{ help: "All of them.", depends_on: [{depends}] }}\n')
 
 
@@ -1638,15 +1643,16 @@ def test_the_repaint_of_an_aggregate_does_not_drag_a_reader_back_to_the_bottom(m
 # --- si#147: two steps at once, and what the operator is looking at while they run --------------------
 
 _PARALLEL_MANIFEST = """
-tasks:
+words: 2
+commands:
   one: { impl: "demo.impls:one", help: "Image one." }
   two: { impl: "demo.impls:two", help: "Image two." }
 
 ci:
   build:
-    commands:
-      one: { task: "one" }
-      two: { task: "two" }
+    tasks:
+      one: { command: "one" }
+      two: { command: "two" }
       pair: { help: "Both images at once.", depends_on: ["one", "two"], parallel: true }
 """
 

@@ -16,6 +16,7 @@ from simplon.tasks import conan
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   cpplib:
     kind: conan

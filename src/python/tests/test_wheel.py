@@ -19,6 +19,7 @@ The generated-CLI check below goes one step further: it renders a scaffolded pro
 the kernel hands it - see the regression this guards (generated-typeclean-report.md).
 """
 import hashlib
+import io
 import re
 import subprocess
 import sys
@@ -31,14 +32,15 @@ import pytest
 import checkoutcopy
 from conftest import ROOT  # noqa: E402 - the one product-root anchor (si#283)
 from simplon.kernel.run import without_python_paths
+from simplon.manifest import modelwords
 
 PROBE = (
     "import simplon.manifest.catalogue as c, pathlib;"
     "p = pathlib.Path(c.__file__).parent;"
     "assert 'site-packages' in str(p), p;"
     "cat = c.load();"
-    "assert cat.tasks, 'catalogue loaded but empty';"
-    "print(len(cat.tasks))"
+    "assert cat.commands, 'catalogue loaded but empty';"
+    "print(len(cat.commands))"
 )
 
 # Renders demo.yaml's CLI exactly the way `support tasks generate` would (taskgen.render, fed by
@@ -147,6 +149,15 @@ def test_the_wheel_carries_the_m2_packages_byte_for_byte(wheel):
     expected = {f"simplon/m2/simplon/{path.relative_to(M2_SOURCE).as_posix()}": path.read_bytes()
                 for package in M2 for path in sorted((M2_SOURCE / package).rglob("*.firn"))}
     assert expected and shipped == expected, sorted(set(shipped) ^ set(expected))
+
+
+def test_the_wheel_carries_the_metamodel_a_model_is_migrated_from(wheel):
+    """si#1422: without it `support:migrate` could prove nothing in an installed kernel, and would say so there alone."""
+    name = f"simplon/templates/delivery/{modelwords.OLD_KERNEL}"
+    shipped = zipfile.ZipFile(wheel).read(name)
+    assert shipped == (ROOT / "src" / "python" / name).read_bytes()
+    with zipfile.ZipFile(io.BytesIO(shipped)) as old:
+        assert not [member for member in old.namelist() if CLEON_FIRN.search(old.read(member))]
 
 
 #: What a file that needs cleon-firn says (si#1418): a class of its metamodel, its folder in its image, the image. Prose may

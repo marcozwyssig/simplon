@@ -97,11 +97,12 @@ SOURCES = {
 
 MANIFEST = textwrap.dedent("""\
     product: e2edemo
+    words: 2
     ci:
       build:
-        commands:
+        tasks:
           unit:
-            task: "toolchain:run"
+            command: "toolchain:run"
             with:
               image: "silkeh/clang:19"
               workdir: "/src"
@@ -315,9 +316,9 @@ def test_a_command_gate_can_name_the_toolchain_run_command_this_product_declares
     # act
     runner = testrun._command(gate.command, f"gates.{gate.name}.command")
 
-    # assert: it resolved to a callable, and to the body the manifest's `task:` names
+    # assert: it resolved to a callable, and to the body the manifest's `command:` names
     assert callable(runner)
-    assert context.current().manifest().commands["build"]["unit"].impl == \
+    assert context.current().manifest().tasks["build"]["unit"].impl == \
         "simplon.tasks.toolchain_run:ToolchainRun"   # the coordinate's generated class (si#400 4c)
 
 

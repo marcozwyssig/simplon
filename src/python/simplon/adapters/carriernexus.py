@@ -433,7 +433,7 @@ def configure(ask: nexusapi.Ask, nexus: Nexus) -> Outcome:
     if not nexusapi.failures(items):
         items.append(nexusapi.realms(ask, [REALM]))
         items += [nexusapi.repository(ask, one, BLOB_STORE) for one in nexus.repositories]
-    if not nexusapi.failures(items):  # the role and the tasks name the repositories
+    if not nexusapi.failures(items):  # the role and the commands name the repositories
         items.append(nexusapi.reader(ask, ROLE, nexus.repositories))
         items += nexusapi.cleanup(ask, [one.name for one in nexus.repositories], [BLOB_STORE], nexus.keep_days)
     if not nexusapi.failures(items):  # nobody reads before the role is right

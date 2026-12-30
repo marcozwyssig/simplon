@@ -21,7 +21,7 @@ CTX = SimpleNamespace(command_path="democtl deploy testlab-up")
 
 
 def _product(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "democtl.yaml").write_text("product: democtl\n")
+    (tmp_path / "democtl.yaml").write_text("product: democtl\nwords: 2\n")
     (tmp_path / "compose.yaml").write_text("services: {}\n")
     monkeypatch.setattr(context, "_current", context.ProductContext("democtl", tmp_path, tmp_path / "democtl.yaml"))
 
@@ -130,7 +130,8 @@ def test_an_unreadable_inspect_is_said_as_such_never_as_a_healthy_stack(monkeypa
 #: suite, the report and the always-run teardown, members of one gate with a cadence and the 75 minutes.
 _NIGHTLY = """
 product: democtl
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
 suites:
   reports: tests/reports
@@ -138,20 +139,20 @@ suites:
     - { name: system, suite: tests, results: clear, junit: system.xml }
 cd:
   deploy:
-    commands:
+    tasks:
       testlab-up:
-        task: "deploy:compose"
+        command: "deploy:compose"
         with: { action: up, file: deploy/testlab/compose.yaml }
       testlab-down:
-        task: "deploy:compose"
+        command: "deploy:compose"
         with: { action: down, file: deploy/testlab/compose.yaml }
         after_all: true
 ci:
   test:
-    commands:
-      unit: { task: ship, unattended: true }
-      system: { task: "test:gate", with: { name: system } }
-      report: { task: "test:report" }
+    tasks:
+      unit: { command: ship, unattended: true }
+      system: { command: "test:gate", with: { name: system } }
+      report: { command: "test:report" }
       nightly:
         depends_on: [testlab-up, system, report, testlab-down]
         help: "Nightly."

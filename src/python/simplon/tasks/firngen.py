@@ -2,7 +2,7 @@
 
 firn v0.1.0 answers rc 0 when it KEEPS a file no template produces any more (W301) and when it appends a
 protected region a template no longer produces (W300) - measured in the part 4 spec. The kept file still
-defines a task class with a live KEY, so after a rename two classes carry one coordinate: green, and wrong.
+defines a command class with a live KEY, so after a rename two classes carry one coordinate: green, and wrong.
 `gen --format=json` names both in `diagnostics[].code`, and this reads it (spec decision 6).
 
 It also does what `build model` did by hand-typed lists until 4b: firn v0.1.0 wrote every file 0600, so each
@@ -36,12 +36,12 @@ from simplon.adapters import docker, hostpath
 from simplon.kernel import log
 from simplon.kernel.run import Result
 from simplon.manifest import context
-from simplon.model.command import TaskCommand
+from simplon.model.work import Task
 from simplon.tasks import firnscreen, imagefile, toolchain
 
 #: firn's diagnostics that leave a file behind with rc 0 (docs/04 §2.5; still rc 0 in v0.5.0).
 #: W301 (and the `kept` list below) stays for a product that pins firn older than v0.3.0 (si#645, Marco
-#: 2026-11-13). From v0.3.0 on firn reports a renamed task's old file itself as W305 and exits 4 (measured on
+#: 2026-11-13). From v0.3.0 on firn reports a renamed command's old file itself as W305 and exits 4 (measured on
 #: v0.3.0..v0.11.0 and v0.21.0). Retire W301 here once no reachable manifest pins firn older than v0.3.0.
 REFUSED = ("W300", "W301")
 #: The kernel's own verdict for them: firn's OUTPUT_NOT_CURRENT, which is what they are in substance.
@@ -117,7 +117,7 @@ def past_limit(where: str, what: str, result: Result, timeout: int) -> bool:
     return True
 
 
-#: The parameter of every task here that names a library jar, and where a firn library's description is inside its jar
+#: The parameter of every command here that names a library jar, and where a firn library's description is inside its jar
 #: (firn docs/05 section 4; `firn library` writes it).
 LIBRARY_PARAM = "library"
 MARKER = "META-INF/firn/firn.toml"
@@ -143,12 +143,12 @@ def read_library(jar: Path, folder: str = "") -> tuple[dict[str, object], dict[s
         return f"{jar} cannot be read as a firn library: {exc}"
 
 
-def _library(where: str, library: str, task: str) -> str | None:
+def _library(where: str, library: str, command: str) -> str | None:
     """The path under the root of the jar the `kind: file` entry `library` names, "" when none is named, or None,
-    said, when what is there is no firn library (si#1341). `task` is the coordinate whose port binds it."""
+    said, when what is there is no firn library (si#1341). `command` is the coordinate whose port binds it."""
     if not library:
         return ""
-    entry, root = imagefile.file_entry(context.current().manifest_data(), library, task, LIBRARY_PARAM)
+    entry, root = imagefile.file_entry(context.current().manifest_data(), library, command, LIBRARY_PARAM)
     held = read_library(root / str(entry.path))
     if isinstance(held, str):
         log.error(f"{where}: `{LIBRARY_PARAM}: {library}`: {held}")
@@ -233,8 +233,8 @@ def verify(ctx: typer.Context, image: str = "", cwd: str | None = None, network:
     return 0
 
 
-#: The task that writes what `test:model-format` asks for (si#1317).
-FORMAT_TASK = "support:firn-fmt"
+#: The command that writes what `test:model-format` asks for (si#1317).
+FORMAT_COMMAND = "support:firn-fmt"
 #: How firn begins a diagnostic of its own on `fmt`'s output (measured on v0.27.1 and v0.28.1).
 _DIAGNOSTIC = re.compile(r"error\[E\d+\]")
 #: An rc 1 without one: firn's rc says MODEL_ERROR, and nothing it printed bears that out.
@@ -278,10 +278,10 @@ def format_write(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     and exits 1. It names a file BEFORE it writes it, so on any other red code the last one named may be
     unwritten, and this does not claim it changed; nor on a run past its limit, which may have written files
     all the same. An empty list is "nothing to format" on rc 0 only. firn REPLACES a file it writes: the mode
-    stays, the owner becomes whoever runs the task.
+    stays, the owner becomes whoever runs the command.
     """
-    where = ctx.command_path or FORMAT_TASK
-    got = _fmt(where, image, [], cwd, network, timeout, library, FORMAT_TASK)
+    where = ctx.command_path or FORMAT_COMMAND
+    got = _fmt(where, image, [], cwd, network, timeout, library, FORMAT_COMMAND)
     if got is None:
         return 1
     result, files, rest = got
@@ -312,12 +312,12 @@ def format_write(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
 
 
 def _fmt(where: str, image: str, flags: list[str], cwd: str | None, network: str | None,
-         timeout: int, library: str, task: str) -> tuple[Result, list[str], list[str]] | None:
+         timeout: int, library: str, command: str) -> tuple[Result, list[str], list[str]] | None:
     """The one `firn fmt` run behind the check and the fix (si#1317): its outcome, the files it named and the
     other lines it printed, or None when it could not start. A run past its limit comes back too, for the caller
     to name: what it had printed by then is all that says which files the fix may have written. firn prints its diagnostics and the bare paths, relative
     to where it started, on one stream, so a path is a line that names a file there."""
-    result = _started(where, image, ["fmt", *flags], cwd, network, "", timeout, library, task)
+    result = _started(where, image, ["fmt", *flags], cwd, network, "", timeout, library, command)
     if result is None:
         return None
     base = context.current().root / (cwd or "")
@@ -335,12 +335,12 @@ def _diagnosed(rest: list[str]) -> bool:
 
 def _format_hint(image: str, cwd: str | None, library: str) -> str:
     """How this product writes the format: its own command on `support:firn-fmt`, as a person types it, or,
-    when it places none that can run on `cwd`, the task to place."""
+    when it places none that can run on `cwd`, the command to place."""
     here = posixpath.normpath(cwd or ".")
     found = []
-    for group, members in context.current().manifest().commands.items():
+    for group, members in context.current().manifest().tasks.items():
         for name, spec in members.items():
-            if not isinstance(spec, TaskCommand) or spec.task != FORMAT_TASK:
+            if not isinstance(spec, Task) or spec.command != FORMAT_COMMAND:
                 continue
             pinned = spec.with_.get("cwd")
             if pinned is not None and posixpath.normpath(str(pinned) or ".") != here:
@@ -355,12 +355,12 @@ def _format_hint(image: str, cwd: str | None, library: str) -> str:
                                         if other and other != image else ""))
     if found:
         return f"run {' or '.join(found)}"
-    return (f"place `{FORMAT_TASK}` with this command's `with:`" + (" and `consumes:`" if library else "")
+    return (f"place `{FORMAT_COMMAND}` with this command's `with:`" + (" and `consumes:`" if library else "")
             + " under a command of `support:`, run that")
 
 
-#: The task that carries a kept file's protected regions over, and the first firn that has the command (si#1351).
-REGIONS_TASK = "support:firn-regions-move"
+#: The command that carries a kept file's protected regions over, and the first firn that has the command (si#1351).
+REGIONS_COMMAND = "support:firn-regions-move"
 REGIONS_SINCE = "v0.29.0"
 #: firn's refusals of a move, which exit 4, 2 and 3 (measured on v0.29.0); each leaves the tree as it was.
 _REGIONS_REFUSED = re.compile(r"E(191|192|536|537|538)")
@@ -378,20 +378,20 @@ def regions_move(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
 
     THE PAIRS ARE GIVEN, NOT DERIVED: firn's reports name the kept file and never its replacement, and they are the
     same for a rename and for a deletion beside a new resource (measured on v0.29.0). firn takes a wrong pair of one
-    target without a word, so a guess would put a person's code into another resource's file. Without pairs the task
+    target without a word, so a guess would put a person's code into another resource's file. Without pairs the command
     therefore only reads `firn verify`: no file kept for its regions is "nothing to move", any other answer is red
     and names the files.
 
     WITH `check`, rc 4 WHEN SOMETHING WOULD MOVE: firn says 0 there; the verdict is simplon's. More than one pair is
     checked whole before the first is moved, because firn answers for one pair only.
     """
-    where = ctx.command_path or REGIONS_TASK
+    where = ctx.command_path or REGIONS_COMMAND
     moves = _pairs(where, pairs)
     if moves is None:
         return 1
 
     def started(*argv: str) -> Result | None:
-        return _started(where, image, [*argv, "--format=json"], cwd, network, binary, timeout, library, REGIONS_TASK)
+        return _started(where, image, [*argv, "--format=json"], cwd, network, binary, timeout, library, REGIONS_COMMAND)
 
     def ran(*argv: str) -> Result | None:
         result = started(*argv)
@@ -667,17 +667,17 @@ def decorate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
 
 
 def _passed_through(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
-                    binary: str, timeout: int, library: str, task: str) -> int:
+                    binary: str, timeout: int, library: str, command: str) -> int:
     """No verdict of the kernel's own (si#568 decision 2): firn's report is printed, its rc is the answer."""
-    result = _relayed(where, image, argv, cwd, network, binary, timeout, library, task)
+    result = _relayed(where, image, argv, cwd, network, binary, timeout, library, command)
     return 1 if result is None else result.rc
 
 
 def _relayed(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
-             binary: str, timeout: int, library: str, task: str,
+             binary: str, timeout: int, library: str, command: str,
              meanings: dict[int, str] | None = None) -> Result | None:
     """`_run` with firn's report printed and its rc named; `meanings` as in `name_rc`."""
-    result = _run(where, image, argv, cwd, network, binary, timeout, library, task)
+    result = _run(where, image, argv, cwd, network, binary, timeout, library, command)
     if result is None:
         return None
     if result.out.strip():
@@ -687,19 +687,19 @@ def _relayed(where: str, image: str, argv: list[str], cwd: str | None, network: 
 
 
 def _run(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
-         binary: str, timeout: int, library: str, task: str) -> Result | None:
+         binary: str, timeout: int, library: str, command: str) -> Result | None:
     """One firn run in its container, or None when it cannot start or ran past `timeout` (the reason is
     printed)."""
-    result = _started(where, image, argv, cwd, network, binary, timeout, library, task)
+    result = _started(where, image, argv, cwd, network, binary, timeout, library, command)
     return None if result is None or past_limit(where, "firn", result, timeout) else result
 
 
 def _started(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
-             binary: str, timeout: int, library: str, task: str) -> Result | None:
+             binary: str, timeout: int, library: str, command: str) -> Result | None:
     """`_run` before its limit is ruled on: None only when firn cannot start (the reason is printed)."""
     if no_limit(where, timeout):
         return None
-    jar = _library(where, library, task)
+    jar = _library(where, library, command)
     if jar is None:
         return None
     if jar:

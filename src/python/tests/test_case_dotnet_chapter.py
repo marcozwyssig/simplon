@@ -178,7 +178,7 @@ def _product():
 
 def _build_commands() -> dict[str, dict]:
     """The fixture's three `build` commands, refusing to be empty."""
-    commands = (_fixture_data().get("ci", {}).get("build", {}).get("commands") or {})
+    commands = (_fixture_data().get("ci", {}).get("build", {}).get("tasks") or {})
     if not commands:
         raise ValueError(f"{FIXTURE} declares no `build` command, so the toolchain could not be read")
     return commands
@@ -406,7 +406,7 @@ def test_every_catalogue_coordinate_the_chapter_names_exists():
     """
     # arrange
     catalogue = catalogue_mod.load()
-    known = set(catalogue.tasks)
+    known = set(catalogue.commands)
     namespaces = {coordinate.split(":")[0] for coordinate in known}
     assert namespaces, "the catalogue carries no task at all, so this test is ruling on nothing"
     pattern = rf"`(({'|'.join(sorted(namespaces))}):[a-z][a-z0-9-]*)`"
@@ -563,9 +563,9 @@ def test_the_design_shape_the_chapter_says_is_refused_now_assembles():
     """
     # arrange
     body = _build_commands()["compile"]["with"]["body"]
-    command = {"task": "toolchain:run", "with": dict(body)}
-    flat = {"product": "dotnetdemo",
-            "ci": {"build": {"commands": {"compile": command}}}}
+    command = {"command": "toolchain:run", "with": dict(body)}
+    flat = {"product": "dotnetdemo", "words": 2,
+            "ci": {"build": {"tasks": {"compile": command}}}}
     parsed = manifest_mod.load(yaml.safe_dump(flat), catalogue=catalogue_mod.load())
     quoted = [block for block in _blocks("text") if "the impl does not take" in block]
     assert len(quoted) == 1, f"the chapter shows {len(quoted)} binder refusals; it argues from one"
@@ -759,7 +759,7 @@ def test_the_empty_ribs_count_the_chapter_names_is_the_catalogues_own():
     # arrange
     catalogue = catalogue_mod.load()
     empty = {group for group in catalogue.groups
-             if not any(coordinate.startswith(f"{group}:") for coordinate in catalogue.tasks)}
+             if not any(coordinate.startswith(f"{group}:") for coordinate in catalogue.commands)}
 
     # act / assert: `deploy` is no longer one of them - si#235 gave it `deploy:up` and `deploy:down` -
     # so the chapter says ALL BUT empty rather than naming it as one of a pair. The count is still read

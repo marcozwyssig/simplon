@@ -670,6 +670,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.runreport", "_grouped"): "the test tools' own result files, copied under their level's name",
     ("simplon.tasks.runreport", "_rendered"): _RECORD,
     ("simplon.tasks.buildfiles", "_written"): _GENERATED,
+    ("simplon.tasks.migratefirn", "_written"): "si#1422: the product's own model in git, with other words",
     ("simplon.tasks.carrier", "_ansible"):
         "the plays, the inventory and the `!unsafe` vars file: names and manifest values (`manifest_values`); "
         "the secrets cross by `docker run -e NAME` (si#819)",
@@ -748,6 +749,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     # what pip reads for one run, in a directory of its own that is removed: the lines of the product's own files
     ("simplon.tasks.pythonlock", "render"): _GENERATED,
     ("simplon.tasks.migrate", "migrate"): _GENERATED,
+    # si#1422: the CLI module the product commits, with five names changed in it
+    ("simplon.tasks.migratefirn", "renew_modules"): _GENERATED,
     ("simplon.tasks.nuget", "_env_file"): _HANDOVER,
     ("simplon.tasks.nuget", "config"): f"{_GENERATED}; the token crosses by `_env_file`, never here",
     # si#1315: the consumer project, its config and a copy of the product's committed nuget.config

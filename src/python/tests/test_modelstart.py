@@ -26,10 +26,11 @@ SRC = ROOT / "src" / "python"
 
 #: The smallest manifest a kernel loads, and the one the fake firn answers with.
 MANIFEST = """product: demo
+words: 2
 ci:
   test:
-    commands:
-      unit: { task: "test:unit", with: { path: tests } }
+    tasks:
+      unit: { command: "test:unit", with: { path: tests } }
 """
 
 #: What the fake client does, by the verb it was called with; `calls` records every line it got.
@@ -147,7 +148,7 @@ def test_firn_gets_the_model_and_the_kernels_files_on_stdin_and_nothing_is_mount
 
 def test_a_child_takes_its_parents_result_and_starts_nothing(client, product):
     product.manifest_data()
-    client.answers("product: later\n")
+    client.answers("product: later\nwords: 2\n")
     _another_process()
     assert product.manifest_data()["product"] == "demo"
     assert len(client.lines("run")) == 1
@@ -189,9 +190,9 @@ def test_another_product_or_checkout_starts_its_own(client, product, tmp_path, o
     root = tmp_path / "elsewhere"
     (root / "src" / "firn" / "delivery").mkdir(parents=True)
     (root / "src" / "firn" / "delivery" / "x.firn").write_text("package x\n", encoding="utf-8")
-    client.answers("product: second\n")
+    client.answers("product: second\nwords: 2\n")
     _another_process()
-    assert context.ProductContext.resolve(name, root, root / f"{name}.yaml").manifest_data() == {"product": "second"}
+    assert context.ProductContext.resolve(name, root, root / f"{name}.yaml").manifest_data() == {"product": "second", "words": 2}
     assert len(client.lines("run")) == 2
 
 
@@ -206,7 +207,7 @@ def test_a_step_that_cleans_the_output_root_costs_a_start_and_not_the_run(client
 def test_a_model_that_changed_after_a_clean_step_is_not_mixed_into_the_run(client, product):
     product.manifest_data()
     (product.root / json.loads(os.environ[modelstart.RESULT_ENV])["path"]).unlink()
-    client.answers("product: demo\n")
+    client.answers("product: demo\nwords: 2\n")
     _another_process()
     assert "the model of demo changed while this run was going on" in _refusal(product)
 
@@ -367,10 +368,10 @@ def test_a_yaml_and_a_model_together_are_refused_everywhere_with_both_paths(clie
 
 def test_delivery_manifest_still_names_another_file(client, product, monkeypatch, tmp_path):
     ready = tmp_path / "ready.yaml"
-    ready.write_text("product: ready\n", encoding="utf-8")
+    ready.write_text("product: ready\nwords: 2\n", encoding="utf-8")
     monkeypatch.setenv(context.MANIFEST_ENV, str(ready))
     ctx = context.ProductContext.resolve("demo", product.root, product.root / "demo.yaml")
-    assert ctx.manifest_data() == {"product": "ready"} and client.lines("run") == []
+    assert ctx.manifest_data() == {"product": "ready", "words": 2} and client.lines("run") == []
 
 
 def test_the_launcher_marks_the_root_where_there_is_no_yaml(product, monkeypatch):
@@ -585,12 +586,13 @@ def test_commands_that_rewrite_yaml_leave_a_model_alone(client, product, monkeyp
     from simplon.tasks import migrate, toolchain
     monkeypatch.setattr(context, "_current", product)
     before = product.manifest_path.read_bytes()
-    assert migrate.migrate() == 1
+    assert migrate.migrate() == 0          # its words are the current ones; `test_migratefirn.py` has the others
     with pytest.raises(SystemExit) as stopped:
         toolchain.scaffold("java", "25")
     assert stopped.value.code == 1 and product.manifest_path.read_bytes() == before
-    said = " ".join(capsys.readouterr().err.split())
-    assert "it is a firn model" in said and "does not edit a firn model" in said
+    got = capsys.readouterr()
+    said = " ".join((got.out + got.err).split())
+    assert "the model is already in the current words" in said and "does not edit a firn model" in said
     assert list(product.root.glob("*.yaml")) == []
 
 
@@ -607,8 +609,8 @@ def _scaffolded(capsys, language: str, version: str = "") -> tuple[int, str, str
 def test_toolchain_prints_the_lines_a_model_lacks_and_names_the_model(client, product, monkeypatch, capsys):
     monkeypatch.setattr(context, "_current", product)
     client.answers(MANIFEST + """  build:
-    commands:
-      unit: { task: "toolchain:run", with: { image: "own:1", argv: [make] } }
+    tasks:
+      unit: { command: "toolchain:run", with: { image: "own:1", argv: [make] } }
 toolchains: [python]
 """)
     rc, out, err = _scaffolded(capsys, "java", "25")
@@ -668,13 +670,6 @@ def test_init_refuses_a_product_that_has_both_and_writes_nothing(client, product
     before = sorted(product.root.rglob("*"))
     assert bootstrap.main(["init", "demo", "--dir", str(product.root), "--force"]) == 2
     assert "one of the two" in capsys.readouterr().err and sorted(product.root.rglob("*")) == before
-
-
-def test_manifest_migrate_beside_a_model_says_what_the_manifest_is(product, monkeypatch, capsys):
-    from simplon.cli import bootstrap
-    monkeypatch.chdir(product.root)
-    assert bootstrap.main(["manifest", "migrate"]) == 2
-    assert "the firn model below src/firn/delivery/" in capsys.readouterr().err
 
 
 # ---- the file goes when the run ends ---------------------------------------------------------------

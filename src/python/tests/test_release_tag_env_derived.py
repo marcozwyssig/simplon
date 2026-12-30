@@ -36,13 +36,13 @@ SAID = release.TAG_TOKEN_ENV
 _COMMANDS = """\
 ci:
   release:
-    commands:
-      tag: { task: "release:tag" }
+    tasks:
+      tag: { command: "release:tag" }
 """
 
 
 def _document(commands: str = _COMMANDS) -> dict:
-    return yaml.safe_load("product: demo\n" + commands)
+    return yaml.safe_load("product: demo\nwords: 2\n" + commands)
 
 
 # --- the derivation ---------------------------------------------------------------------------------------------
@@ -65,8 +65,8 @@ def test_a_rendered_launcher_forwards_the_app_token_and_the_decision_by_name(tmp
     root = _product(tmp_path)
     path = root / "democtl.yaml"
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    document.setdefault("ci", {}).setdefault("release", {}).setdefault("commands", {}).update(
-        _document()["ci"]["release"]["commands"])
+    document.setdefault("ci", {}).setdefault("release", {}).setdefault("tasks", {}).update(
+        _document()["ci"]["release"]["tasks"])
     path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     assert bootstrap.main(["init", "democtl", "--dir", str(root), "--launchers-only"]) == 0
 
@@ -87,8 +87,8 @@ def test_a_rendered_launcher_forwards_the_app_token_and_the_decision_by_name(tmp
 @pytest.fixture
 def product(tmp_path, monkeypatch):
     path = tmp_path / "demo.yaml"
-    path.write_text(yaml.safe_dump(_document(_COMMANDS + "  build:\n    commands:\n"
-                                             "      model: { task: \"build:model\" }\n")), encoding="utf-8")
+    path.write_text(yaml.safe_dump(_document(_COMMANDS + "  build:\n    tasks:\n"
+                                             "      model: { command: \"build:model\" }\n")), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext("demo", tmp_path, path))
     monkeypatch.setenv(APP, SECRET)
     monkeypatch.setenv(SAID, "app")

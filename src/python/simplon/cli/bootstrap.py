@@ -17,7 +17,7 @@ It renders, mirroring the shape netctl's own `netctl.yaml` + `netctl.sh` use but
     <product>.sh                                     the entry point (bash): declares the four LAUNCH_*
                                                      params, provisions a host venv, execs the CLI
     <product>.cmd                                    the same entry point for Windows (cmd.exe)
-    <product>.yaml                                   the starter manifest (tasks + the ci/cd/support
+    <product>.yaml                                   the starter manifest (commands + the ci/cd/support
                                                      tree the Pydantic loader accepts)
     <orch-dir>/requirements.txt                      the host-venv deps: the kernel pinned by version
                                                      (`simplon==...`) + product-only pins
@@ -410,7 +410,7 @@ GITIGNORE_MARKER = "# --- written by simplon ---"
 #: something.
 #:
 #: WHAT IS NOT HERE AND CANNOT BE. Three kernel outputs sit at a path the MANIFEST names, and two of
-#: those keys have no default at all - `website: output:` and `docs:reference`'s `output`, which is why this
+#: those keys have no default at all - `website: output:` and `build:cli-reference`'s `output`, which is why this
 #: kernel gitignores `src/site/content/with-what/commands.md` by hand. The kernel refuses those sections
 #: rather than guessing a path, so a scaffolder running before any of them exists cannot write their
 #: lines either.
@@ -444,7 +444,7 @@ _GITIGNORE = f"""\
 # tree and si#102 writes a committed CMakeLists.txt into it.
 /build/
 
-# gradle's project-local state, which docToolchain's own gradle writes during `docs:render`.
+# gradle's project-local state, which docToolchain's own gradle writes during `build:documents`.
 /.gradle/
 
 # Where a test gate puts its allure run, its junit xml and its verdict stamp. This is the kernel's
@@ -464,7 +464,7 @@ allure-report/
 # no host python.
 .venv/
 
-# The kernel imports every module your tasks name on EVERY run, so `./<product>.sh help` leaves one of these
+# The kernel imports every module your commands name on EVERY run, so `./<product>.sh help` leaves one of these
 # beside your own first body. A containerised `build unit` adds one per package it collects.
 __pycache__/
 """
@@ -588,7 +588,7 @@ def starter_env_pass(name: str) -> tuple[str, ...]:
     from simplon.tasks import deploy
 
     data = yaml.safe_load(manifest_yaml(name))
-    return launcherenv.declared(data, derive=lambda task: deploy.variables_read(data, task), product=name)
+    return launcherenv.declared(data, derive=lambda command: deploy.variables_read(data, command), product=name)
 
 
 def manifest_yaml(name: str) -> str:
@@ -778,11 +778,8 @@ def _manifest_migrate(args: list[str]) -> int:
     candidates = [p for p in sorted(Path.cwd().glob("*.yaml"))
                   if re.search(r"(?m)^product:", p.read_text(encoding="utf-8", errors="replace"))]
     if not candidates and modelfiles.model_files(Path.cwd()):
-        # si#1346: "found no *.yaml" would read as a broken checkout.
-        print(f"simplon manifest migrate: nothing to migrate - the manifest here is the firn model below "
-              f"{modelfiles.PROJECT_DIR}/, and this command rewrites the older forms of a YAML manifest",
-              file=sys.stderr)
-        return 2
+        from simplon.tasks import migratefirn
+        return migratefirn.migrate(Path.cwd())
     if len(candidates) != 1:
         print(f"simplon manifest migrate: name the manifest - found "
               f"{', '.join(p.name for p in candidates) or 'no *.yaml with a top-level product:'} here",

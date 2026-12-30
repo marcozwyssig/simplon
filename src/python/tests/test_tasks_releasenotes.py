@@ -84,6 +84,7 @@ def _manifest(monkeypatch, root: Path, body: str) -> None:
 
 THREE_KEYS = """
 product: sample
+words: 2
 releases:
   page: "notes.md"
   from: "0.4.0"
@@ -118,7 +119,7 @@ def test_a_manifest_with_no_releases_section_is_refused_naming_the_three_keys(tm
     """
     # arrange
     root = _repo(tmp_path)
-    _manifest(monkeypatch, root, "product: sample\n")
+    _manifest(monkeypatch, root, "product: sample\nwords: 2\n")
 
     # act
     spec = releasenotes.declared(context.current().manifest_data())
@@ -840,7 +841,7 @@ def test_write_puts_the_notes_where_the_artifact_says(tmp_path, monkeypatch):
     # arrange
     root = _repo(tmp_path)
     _commit(root, "start")
-    _manifest(monkeypatch, root, "product: sample\nartifacts:\n  notes: { kind: release-notes, path: build/release/notes.md }\n")
+    _manifest(monkeypatch, root, "product: sample\nwords: 2\nartifacts:\n  notes: { kind: release-notes, path: build/release/notes.md }\n")
 
     # act
     rc = releasenotes.write("notes", "v0.1.0")
@@ -853,7 +854,7 @@ def test_write_puts_the_notes_where_the_artifact_says(tmp_path, monkeypatch):
 def test_write_without_a_tag_is_refused_by_name(tmp_path, monkeypatch):
     # arrange
     root = _repo(tmp_path)
-    _manifest(monkeypatch, root, "product: sample\nartifacts:\n  notes: { kind: release-notes, path: build/notes.md }\n")
+    _manifest(monkeypatch, root, "product: sample\nwords: 2\nartifacts:\n  notes: { kind: release-notes, path: build/notes.md }\n")
 
     # act / assert
     with pytest.raises(ValueError, match="which release\\? pass the tag"):
@@ -967,7 +968,7 @@ def test_the_page_source_without_a_releases_section_writes_nothing(tmp_path, cap
     # arrange
     root = _repo(tmp_path)
     _commit(root, "start")
-    _manifest(monkeypatch, root, "product: sample\nartifacts:\n  notes: { kind: release-notes, path: build/notes.md }\n")
+    _manifest(monkeypatch, root, "product: sample\nwords: 2\nartifacts:\n  notes: { kind: release-notes, path: build/notes.md }\n")
 
     # act
     rc = releasenotes.write("notes", "v0.1.0", source="page")
@@ -993,7 +994,7 @@ def test_a_source_the_task_does_not_know_is_refused_naming_both(tmp_path, monkey
     (SECTIONED, PAGE_NOTES, "v0.6.0"),                                                         # no section
     (SECTIONED.replace("## 0.5.0", "## 0.6.0\n\n## 0.5.0"), PAGE_NOTES, "v0.6.0"),           # empty section
     (SECTIONED, PAGE_NOTES, "nightly"),                                                        # no vX.Y.Z
-    (SECTIONED, "product: sample\nartifacts:\n  notes: { kind: release-notes, path: build/release/notes.md }\n",
+    (SECTIONED, "product: sample\nwords: 2\nartifacts:\n  notes: { kind: release-notes, path: build/release/notes.md }\n",
      "v0.5.0"),                                                                                # no releases:
 ])
 def test_every_refusal_removes_notes_an_earlier_run_left(tmp_path, monkeypatch, page, manifest, tag):

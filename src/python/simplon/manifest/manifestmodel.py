@@ -12,15 +12,15 @@ One owner, one namespace. firn names a child by its owner and its own name, neve
 holds it: a group `build` under `ci` and a section `build` under `build` are one resource to firn
 (measured 2026-10-11: E001 "has 2 typeOf statements"), and cleon, swi, firn and biz-cockpit each carry
 such a pair. Groups keep their own names, because they are what a reader follows in `depends_on = ...`;
-every other child of the Product carries a prefix saying which section it came from, the way a task
+every other child of the Product carries a prefix saying which section it came from, the way a command
 already did (`t_`), so no two sections can meet by construction:
 
-    t_  a task (one per `task:` placed)   e_  an environment of the cd matrix
+    t_  a command (one per `task:` placed)   e_  an environment of the cd matrix
     a_  an `artifacts:` entry (since si#344 B2 an image is one, of `kind: image`)
     s_  a kernel section                  d_  a section only the product reads
 
 An `artifacts:` entry a release aggregate names is the one `a_` child the Product does not own: that
-aggregate composes it (`ReleaseCommand.release`, si#344 C.3; an entry no aggregate names stays the
+aggregate composes it (`ReleaseTask.release`, si#344 C.3; an entry no aggregate names stays the
 Product's, si#486), and a kind refining
 `test-result` is exported as a `TestResult`, whose `about` the M2 derives.
 
@@ -39,12 +39,12 @@ What is NOT exported, said so that "drops nothing" stays true of the rest:
     export holds `prod-a` and not `prod`.
   - `cd: estates:` and an environment's `estate:` (si#883) - the estate is opaque to the kernel until it is
     modelled in firn (M3), so the model holds no estate yet.
-  - a `tasks:` entry no command places - one Task per task a command USES (plan rule 2), so a task the
-    product offers and never places (si#53) is invisible until parts B/C need it. A Task is keyed by the
-    name a command's `task:` gives, as a CatalogueTask is by its coordinate, and not by its impl: two
-    tasks on one body may declare different ports, and keyed by impl the second's were dropped (si#420).
-  - a Task for a command on a catalogue task (`artifactschema.BODIES`, every one since si#400 4a): the command
-    references `simplon.catalogue.<task>` instead, the one source of its body and ports (si#344 C.2).
+  - a command of the product's own that no task runs - one ProductCommand per command a task USES (plan rule 2), so
+    one the product offers and never places (si#53) is invisible until parts B/C need it. A ProductCommand is keyed
+    by the name a task gives, as a Command is by its coordinate, and not by its impl: two commands on one body may
+    declare different ports, and keyed by impl the second's were dropped (si#420).
+  - a ProductCommand for a task on one of simplon's commands (`artifactschema.BODIES`, every one since si#400 4a):
+    the task references `simplon.catalogue.<command>` instead, the one source of its body and ports (si#344 C.2).
 `cd: default:` IS exported, as `Product.default` - the name as written, not a reference to one of
 `Product.environments`, because a loadable manifest may name none (simplon's own: `default: dev`, no
 matrix); whether it names a real one stays `environments.parse_data`'s verdict at run time.
@@ -62,11 +62,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from simplon.model.artifactschema import BODIES
+from simplon.manifest import yamlwords
 from simplon.manifest.environments import matrix_section
-from simplon.model.command import AggregateCommand, ReleaseCommand, TaskCommand
+from simplon.model.work import AggregateTask, ReleaseTask, Task, mangle
 from simplon.manifest.load import Manifest
 from simplon.manifest.modelschema import KINDS
-from simplon.model.task import mangle
 
 #: The top-level sections the kernel reads - exactly `test_refusal_census.sections_read()`, typed once
 #: (`src/firn/` and `firn.toml` are no part of the `simplon` package, so `manifest.firn` is not something it can read at
@@ -76,14 +76,14 @@ from simplon.model.task import mangle
 #: Product's properties, which is what keeps the three copies one statement. `product:` is not here: it
 #: is the Product resource's own key, and no reader of the kernel's reads it as a section.
 KERNEL_SECTIONS: tuple[str, ...] = (
-    "artifacts", "assets", "build", "carriers", "cd", "ci", "claude", "deploy", "doctoolchain_version",
+    "artifacts", "assets", "build", "carriers", "cd", "ci", "claude", yamlwords.BODIES, "deploy", "doctoolchain_version",
     "env_var", "generate", "generated", "gh", "handoffs", "instance", "lab_egress", "layout", "merge", "nexus", "node",
-    "output", "releases", "runner", "sources", "suites", "support", "system_packages", "tasks", "taxonomy",
+    "output", "releases", "runner", "sources", "suites", "support", "system_packages", "taxonomy",
     "toolchains", "tracker", "website", "workflows",
 )
 
 #: Sections the bridge models as structure rather than as a section class of their own.
-_STRUCTURE = frozenset({"ci", "cd", "support", "tasks", "artifacts"})
+_STRUCTURE = frozenset({"ci", "cd", "support", yamlwords.BODIES, "artifacts"})
 _AREAS = ("ci", "cd", "support")
 
 
@@ -110,7 +110,7 @@ class _Names:
         self.seen: dict[str, str] = {}
 
     def __call__(self, original: str, prefix: str = "") -> str:
-        # Every call names a NEW child (a task is named once per `task:`, each other child once), so any
+        # Every call names a NEW child (a command is named once per `task:`, each other child once), so any
         # repeat is two resources on one name - the same original included: a group `build` and a
         # section `build` passed a guard that only compared originals, and firn said E001.
         name = prefix + mangle(original)
@@ -162,7 +162,7 @@ class _Export:
         self.root = f"product.{mangle(product)}.{mangle(product)}"
         self.names = _Names(f"product '{product}'")
         self.paths: dict[str, str] = {}   # dotted group path -> firn path below the Product
-        self.tasks: dict[str, tuple[str, str, tuple]] = {}   # task -> (firn name, impl, ports), first use first
+        self.commands: dict[str, tuple[str, str, tuple]] = {}   # command -> (firn name, impl, ports), first use first
 
     def area(self, group: str) -> str:
         area = self.manifest.area_of(group)
@@ -179,14 +179,14 @@ class _Export:
             firn = f"{at}.{owner(part)}"
             self.paths[path] = firn
             inner = _Names(f"group '{path}'")
-            for command in self.manifest.groups.get(path, ()):
-                inner(command)
+            for name in self.manifest.groups.get(path, ()):
+                inner(name)
             self.name_groups(children, f"{path}.", inner, firn)
 
     def group(self, part: str, children: dict, path: str, head: str) -> list[str]:
         body = [f"key = {_q(part)}", f"area = simplon.pipeline.Area.{self.area(path)}"]
-        for command in self.manifest.groups.get(path, ()):
-            body += self.command(path, command)
+        for name in self.manifest.groups.get(path, ()):
+            body += self.task(path, name)
         for sub, grandchildren in children.items():
             body += self.group(sub, grandchildren, f"{path}.{sub}",
                                f"group {self.paths[f'{path}.{sub}'].rsplit('.', 1)[1]}")
@@ -199,41 +199,41 @@ class _Export:
             path = self.manifest.path_by_name(dep)
             if path is None:
                 raise ModelExportError(
-                    f"command '{group}.{name}': member '{dep}' is not one unambiguous command")
+                    f"task '{group}.{name}': member '{dep}' is not one unambiguous task")
             owner, _, member = path.rpartition(".")
             out.append(f"depends_on = {self.paths[owner]}.{mangle(member)}")
         return out
 
-    def command(self, group: str, name: str) -> list[str]:
+    def task(self, group: str, name: str) -> list[str]:
         spec = self.manifest.spec_for(group, name)
         body = [f"key = {_q(name)}"]
-        if isinstance(spec, AggregateCommand):
+        if isinstance(spec, AggregateTask):
             body += self.depends_on(group, name, spec.depends_on)
-            kind = "AggregateCommand"
-            if isinstance(spec, ReleaseCommand):
+            kind = "AggregateTask"
+            if isinstance(spec, ReleaseTask):
                 bundle = spec.release
-                # A release aggregate COMPOSES its bundle (ReleaseCommand.release, spec C.4), so the bundle
+                # A release aggregate COMPOSES its bundle (ReleaseTask.release, spec C.4), so the bundle
                 # is not among the Product's artifacts (`artifacts` skips it) and its path is
                 # <this command>.a_<bundle>, not {self.root}.a_<bundle>. Nothing references a bundle in
                 # C.3; the first command that consumes one has to name that composed path.
-                kind = "ReleaseCommand"
+                kind = "ReleaseTask"
                 body += _block(f"release a_{mangle(bundle)} typeOf {self.kind(bundle)}",
                                self.artifact_fields(bundle))
         else:
-            assert isinstance(spec, TaskCommand), spec  # the loader builds no third kind
-            if spec.task in BODIES:
-                # a catalogue task: since si#400 4a the model carries all of them, ported or not, so it is
+            assert isinstance(spec, Task), spec  # the loader builds no third kind
+            if spec.command in BODIES:
+                # a catalogue command: since si#400 4a the model carries all of them, ported or not, so it is
                 # referenced and never re-declared (si#344 C.2)
-                body.append(f"task = simplon.catalogue.{mangle(spec.task)}")
+                body.append(f"command = simplon.catalogue.{mangle(spec.command)}")
             else:
-                if spec.task not in self.tasks:
-                    self.tasks[spec.task] = (self.names(spec.task, "t_"), spec.impl, spec.ports)
-                body.append(f"task = {self.root}.{self.tasks[spec.task][0]}")
+                if spec.command not in self.commands:
+                    self.commands[spec.command] = (self.names(spec.command, "t_"), spec.impl, spec.ports)
+                body.append(f"command = {self.root}.{self.commands[spec.command][0]}")
             for key, side in (("produces", spec.produces), ("consumes", spec.consumes)):
                 body += [f"{key} = {self.root}.a_{mangle(artifact)}" for names in side.values() for artifact in names]
             body += self.depends_on(group, name, spec.depends_on)    # si#1126: a leaf that plans
-            kind = "TaskCommand"
-        return _block(f"command {mangle(name)} typeOf simplon.pipeline.{kind}", body)
+            kind = "Task"
+        return _block(f"task {mangle(name)} typeOf simplon.pipeline.{kind}", body)
 
     def groups(self) -> list[str]:
         tree = _tree(self.manifest)
@@ -244,16 +244,16 @@ class _Export:
             by_area[area] += self.group(part, children, part, f"{area} {self.paths[part].rsplit('.', 1)[1]}")
         return [line for area in _AREAS for line in by_area[area]]
 
-    def task_lines(self) -> list[str]:
+    def command_lines(self) -> list[str]:
         lines: list[str] = []
-        for task, (name, impl, ports) in self.tasks.items():
-            body = [f"key = {_q(task)}", f"body = {_q(impl)}"]
+        for command, (name, impl, ports) in self.commands.items():
+            body = [f"key = {_q(command)}", f"body = {_q(impl)}"]
             for port in ports:
                 fields = [f"accepts = {KINDS[port.accepts]}"]
                 if port.param:
                     fields.append(f"param = {_q(port.param)}")
                 body += _block(f"{port.direction} {mangle(port.name)} typeOf simplon.pipeline.Port", fields)
-            lines += _block(f"tasks {name} typeOf simplon.pipeline.ProductTask", body)
+            lines += _block(f"commands {name} typeOf simplon.pipeline.ProductCommand", body)
         return lines
 
     def environments(self, document: Mapping[str, object]) -> list[str]:
@@ -313,8 +313,8 @@ class _Export:
         # aggregate names is the Product's like any other: si#486 measured the skip keyed on the KIND
         # dropping it from the model without a word - a `github-release` a leaf produces, and a plain
         # `release` declared ahead of the aggregate that will name it.
-        composed = {spec.release for members in self.manifest.commands.values()
-                    for spec in members.values() if isinstance(spec, ReleaseCommand)}
+        composed = {spec.release for members in self.manifest.tasks.values()
+                    for spec in members.values() if isinstance(spec, ReleaseTask)}
         for entry in entries:
             kind = self.kind(str(entry))
             if entry in composed:
@@ -349,7 +349,7 @@ class _Export:
         lines: list[str] = []
         for key in document:
             key = str(key)
-            if key == "product" or key in _STRUCTURE:
+            if key in ("product", yamlwords.KEY) or key in _STRUCTURE:
                 continue
             if key in kernel_sections:
                 head = f"{mangle(key)} {self.names(key, 's_')} typeOf simplon.manifest.{section_class(key)}"
@@ -368,8 +368,8 @@ def export(manifest: Manifest, document: Mapping[str, object], product: str,
     the product's own data - `KERNEL_SECTIONS` in every real call."""
     run = _Export(manifest, product, document)
     body = [f"key = {_q(product)}"]
-    body += run.groups()   # first: names the tasks the commands run
-    body += run.task_lines()
+    body += run.groups()   # first: names the commands the tasks run
+    body += run.command_lines()
     body += run.environments(document)
     body += run.prepare()
     body += run.main_queue()

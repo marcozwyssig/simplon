@@ -2,7 +2,7 @@
 
 WHAT IT IS FOR. A product that ships a binary builds it inside its image, where its toolchain is pinned, and
 then wants the bare file too - firn's release hands out `firn-linux-amd64` and `firn-linux-arm64`. Without
-this task each product writes the same `docker create` / `docker cp` / `docker rm` lines itself, picks the
+this command each product writes the same `docker create` / `docker cp` / `docker rm` lines itself, picks the
 platform by hand, and forgets the `rm`. Here it is one coordinate: the image entry says what was built, the
 `kind: file` entry says where the file goes AND FOR WHICH PLATFORM (`platform:`, decided by Marco on si#552:
 one entry per platform, so a miswired platform is refused here instead of surfacing as `exec format error`).
@@ -10,7 +10,7 @@ one entry per platform, so a miswired platform is refused here instead of surfac
 WHY BESIDE `tasks.image` AND NOT IN IT. `image.py` is the image's own three verbs - build, smoke, release -
 and already the longest module in the kernel. This one READS an image and WRITES a file entry: it uses
 `image`'s declarations and references unchanged and adds nothing they need. Kept apart, the file side of
-si#552 (this task and `test:file`) has one home and `image.py` does not grow a second subject.
+si#552 (this command and `test:file`) has one home and `image.py` does not grow a second subject.
 
 WHERE IT READS FROM. Without `tag`, or with `source: local` (si#1183, the rehearsal of a release, which builds
 under the release's tag and pushes nothing): the platform's reference this checkout's `build:image` recorded

@@ -28,13 +28,14 @@ from simplon.tasks import taskgen, testrun, toolchain
 # one (si#105 defect 4), and the two toolchain coordinates placed the way a product places them.
 _MANIFEST = """\
 product: demo
+words: 2
 ci:
   build:
-    commands:
+    tasks:
 {commands}
 support:
-  commands:
-    toolchain: { task: "support:toolchain" }
+  tasks:
+    toolchain: { command: "support:toolchain" }
 cd:
   default: dev
   environments:
@@ -44,7 +45,7 @@ cd:
 # The design's section 1 block, verbatim in shape: image / workdir / argv at the TOP LEVEL of `with:`.
 _COMPILE = """\
       compile:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Compile in the containerised toolchain."
         with:
           image: "gradle:jdk25"
@@ -56,7 +57,7 @@ _COMPILE = """\
 # from a legal manifest (a declared group with no command anywhere under it is a load error).
 _OTHER = """\
       smoke:
-        task: "toolchain:run"
+        command: "toolchain:run"
         with:
           image: "alpine:3.20"
           argv: ["true"]
@@ -64,7 +65,7 @@ _OTHER = """\
 
 _COMPILE_WITH_CACHE = """\
       compile:
-        task: "toolchain:run"
+        command: "toolchain:run"
         with:
           image: "gradle:jdk25"
           workdir: /work
@@ -251,7 +252,7 @@ def test_the_scaffolder_takes_the_version_from_the_command_line(product):
 
     # assert
     assert result.exit_code == 0, result.output
-    written = yaml.safe_load(product.read_text())["ci"]["build"]["commands"]
+    written = yaml.safe_load(product.read_text())["ci"]["build"]["tasks"]
     assert written["compile"]["with"]["image"] == "silkeh/clang:19"
 
 
@@ -259,8 +260,8 @@ def test_the_scaffolder_takes_a_version_the_manifest_pins(product):
     # arrange: the design's 1b - the product declares its parameters and the command carries them
     _write(product, _OTHER)
     data = yaml.safe_load(product.read_text())
-    data["support"]["commands"]["toolchain"] = {
-        "task": "support:toolchain", "with": {"version": "20"}}
+    data["support"]["tasks"]["toolchain"] = {
+        "command": "support:toolchain", "with": {"version": "20"}}
     product.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
     # act
@@ -268,7 +269,7 @@ def test_the_scaffolder_takes_a_version_the_manifest_pins(product):
 
     # assert
     assert result.exit_code == 0, result.output
-    written = yaml.safe_load(product.read_text())["ci"]["build"]["commands"]
+    written = yaml.safe_load(product.read_text())["ci"]["build"]["tasks"]
     assert written["compile"]["with"]["image"] == "silkeh/clang:20"
 
 
@@ -375,7 +376,7 @@ def test_a_host_toolchain_takes_no_version_on_the_command_line(product):
 
 _PUBLISH = """\
       publish:
-        task: "toolchain:run"
+        command: "toolchain:run"
         env: { pass: [VSCE_PAT] }
         with:
           image: "alpine:3.20"
@@ -554,7 +555,7 @@ def test_a_command_that_runs_the_gates_keeps_every_forwarded_name(product):
     # stripping to the gate command's own (empty) list would take a gated command's name away silently
     _write(product, _PUBLISH + _OTHER)
     product.write_text(product.read_text(encoding="utf-8").replace(
-        "support:\n", '  test:\n    commands:\n      gate: { task: "test:gate" }\nsupport:\n', 1), encoding="utf-8")
+        "support:\n", '  test:\n    tasks:\n      gate: { command: "test:gate" }\nsupport:\n', 1), encoding="utf-8")
 
     # act
     text = taskgen.render(context.current().manifest(), source="demo.yaml", product="demo")
@@ -569,7 +570,7 @@ def test_the_cli_leaves_every_forwarded_name_to_a_command_that_runs_the_gates(pr
     # arrange: the same manifest, assembled reflectively
     _write(product, _PUBLISH + _OTHER)
     product.write_text(product.read_text(encoding="utf-8").replace(
-        "support:\n", '  test:\n    commands:\n      gate: { task: "test:gate" }\nsupport:\n', 1), encoding="utf-8")
+        "support:\n", '  test:\n    tasks:\n      gate: { command: "test:gate" }\nsupport:\n', 1), encoding="utf-8")
 
     # act: the gate itself refuses (this product declares no `suites:`), after dispatch
     CliRunner().invoke(_app(product), ["test", "gate"])

@@ -93,6 +93,7 @@ def test_a_foreign_platforms_build_reads_a_private_registry_and_leaves_the_secre
     address, answered = private
     (product / "demo.yaml").write_text(f"""
 product: demo
+words: 2
 artifacts:
   app:
     kind: image
@@ -140,6 +141,7 @@ def test_a_local_only_image_is_built_labelled_and_held_against_its_checkout(prod
     # arrange: a real checkout, and an image the registry never sees
     (product / "demo.yaml").write_text(f"""
 product: demo
+words: 2
 artifacts:
   lab: {{ kind: image, dockerfile: Dockerfile, context: ., local: "si1056-{RUN}:local" }}
 """, encoding="utf-8")

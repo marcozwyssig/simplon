@@ -18,7 +18,7 @@ _MODEL = """package product.demo
 demo typeOf simplon.manifest.Product {
   ci test {
     run unit {
-      task = simplon.catalogue.test_unit
+      command = simplon.catalogue.test_unit
       with path { text = "tests" }
     }
   }
@@ -67,8 +67,8 @@ def test_the_printed_lines_are_a_model_that_gives_the_commands(product, tmp_path
         phase, name = prof.placement(key)
         for step in (*toolchain._path(phase), name):
             node = node[step]                                                       # type: ignore[index]
-        wanted = {k: v for k, v in {"image": prof.image, **body}.items() if k != "task" and v is not None}
-        assert node == {"task": body.get("task", "toolchain:run"), **({"with": wanted} if wanted else {})}
+        wanted = {k: v for k, v in {"image": prof.image, **body}.items() if k != "command" and v is not None}
+        assert node == {"command": body.get("command", "toolchain:run"), **({"with": wanted} if wanted else {})}
     load.load(text, catalogue=catalogue.load())
 
 

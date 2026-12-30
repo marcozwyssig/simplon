@@ -17,15 +17,16 @@ from conftest import ROOT
 
 #: netctl-shaped: a self-hosted machine, a push leaf, and a gate on `test lab` with a label.
 _NETCTL = """
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
 runner: { kind: self-hosted-debian, labels: ghr-1 }
 %(merge)s
 ci:
   test:
-    commands:
-      unit: { task: ship, unattended: true }
-      system: { task: ship, unattended: true }
+    tasks:
+      unit: { command: ship, unattended: true }
+      system: { command: ship, unattended: true }
       lab:
         depends_on: [system]
         help: "Lab."
@@ -278,7 +279,7 @@ def test_condition_and_permissions_are_the_policys():
 def test_no_ci_workflow_is_refused():
     # Every push leaf is a gate member and another workflow is declared, so no ci.yml is derived and none declared.
     text = _text(tail="workflows:\n  docs:\n    exception: ours\n    jobs:\n      d: { runs-on: ubuntu-latest, steps: [ { command: test system } ] }\n"
-                 ).replace("      unit: { task: ship, unattended: true }\n", "")
+                 ).replace("      unit: { command: ship, unattended: true }\n", "")
     with pytest.raises(ValueError, match=r"merge: auto.*no CI workflow.*nothing gates the merge"):
         _workflows(text)
 

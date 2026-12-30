@@ -44,7 +44,7 @@ Image typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
     subjectCardinality = 0..1
   }
   // si#1286 (Marco, 2026-12-23): `{ file:, key: }`, where a build writes the tag it computed (`KEY=value` lines), read
-  // when the task runs. Beside no `tag:`; an explicit `--tag` wins over either.
+  // when the command runs. Beside no `tag:`; an explicit `--tag` wins over either.
   property tag_from typeOf firn.core.Composition {
     range = simplon.pipeline.Value
     subjectCardinality = 0..N
@@ -106,7 +106,7 @@ Directory typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifa
     subjectCardinality = 0..1
   }
   // si#1286 (Marco, 2026-12-23): `{ file:, key: }`, where a build writes the tag it computed (`KEY=value` lines), read
-  // when the task runs. Beside no `tag:`; an explicit `--tag` wins over either.
+  // when the command runs. Beside no `tag:`; an explicit `--tag` wins over either.
   property tag_from typeOf firn.core.Composition {
     range = simplon.pipeline.Value
     subjectCardinality = 0..N
@@ -290,7 +290,7 @@ Conan typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
 // What a test result is ABOUT is derived from what its producer consumes, never declared (spec C.3).
 // Its producer is whoever REFERENCES it through `produces`: since C.2 the Product owns the artifact, so
 // `self.owner()` is the Product and the old `self.owner().consumes` answered empty. `.-produces` is firn's
-// reverse navigation (docs/04 §3.2); `TaskCommand[produces == self]` was measured too (2026-10-14) and
+// reverse navigation (docs/04 §3.2); `Task[produces == self]` was measured too (2026-10-14) and
 // answers empty for a command that produces two artifacts - it compares the whole set, not membership.
 TestResult typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
   word = "test-result"

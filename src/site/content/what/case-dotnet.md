@@ -32,9 +32,9 @@ were really run, and which did not.
 ## The product, and what it proves
 
 The [Java chapter](../case-java/) walks one delivery loop over a toolchain the kernel has never met, and
-its product pays for that with a task body: `impl: orchestrator.gradle:build`, a function that ends in a
+its product pays for that with a command body: `impl: orchestrator.gradle:build`, a function that ends in a
 `docker run`, written by hand because there was nothing else to write. This one walks the same loop with
-**no task body for the build at all**. `compile`, `unit` and `analyse` are `toolchain:run` commands: a
+**no command body for the build at all**. `compile`, `unit` and `analyse` are `toolchain:run` tasks: a
 pinned `mcr.microsoft.com/dotnet/sdk:9.0`, one argv each, and the argv are the kernel's rather than the
 product's.
 
@@ -73,7 +73,7 @@ site is inventing.
 {{< callout type="info" >}}
 **run** - somebody executed it. The evidence names where and when.
 
-**derived** - read out of a manifest, a task body or the catalogue, and not executed for this page. It
+**derived** - read out of a manifest, a command body or the catalogue, and not executed for this page. It
 is a statement about what is declared, not about what was observed.
 
 **does not exist yet** - the step is named because leaving it out would make the loop look complete.
@@ -99,13 +99,13 @@ Every such row carries the ticket where the decision is still open.
 | 15 | Build and push a container image | `build:image`, `release:image` | derived | both read an `artifacts:` entry of `kind: image`, and dotnetdemo declares none |
 | 16 | Deploy to the local host | `./dotnetdemo.sh dev deploy up` | run | 2026-09-09 06:40:06, rc 0; output below |
 | 17 | Deploy past the local host - Proxmox, Portainer, a cloud | - | does not exist yet | [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) |
-| 18 | Render the architecture documentation to HTML and PDF | `docs:render` | derived | it reads a pinned docToolchain tag, and dotnetdemo declares none |
-| 19 | Build a documentation website with Hugo | `docs:site` | derived | it reads a `site:` section, and dotnetdemo declares none |
+| 18 | Render the architecture documentation to HTML and PDF | `build:documents` | derived | it reads a pinned docToolchain tag, and dotnetdemo declares none |
+| 19 | Build a documentation website with Hugo | `build:site` | derived | it reads a `site:` section, and dotnetdemo declares none |
 
 Of the 19 steps above, 10 are **run**, 5 are **derived** and 4 **does not exist yet**.
 
 The five *derived* rows are the same shape as in the Java chapter and it is worth saying once: each of
-those tasks reads a manifest section this product does not have, and row 11's is `suites:`. They are
+those commands reads a manifest section this product does not have, and row 11's is `suites:`. They are
 **offered and not placed** - the catalogue carries the body, and a product declares the command the day
 it has something for it to read.
 
@@ -138,7 +138,7 @@ The declaration behind it names no callable at all:
 
 ```yaml
       compile:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Compile in the containerised toolchain."
         with:
           body:
@@ -336,14 +336,14 @@ verdict vocabulary (the five outcomes are [the Python chapter's table](../case-p
 `setup-failed` and no setup marker to reach it with, no Allure results, no merge, no archive. (Since si#1368 its run
 does end with [a test report](../../with-what/test-levels/#one-report-per-run); the verdict is still the number.)
 
-The Java product paid one task body and got all three -
+The Java product paid one command body and got all three -
 [an `impl:` gate is opaque, and says so](../../with-what/test-levels/#an-impl-gate-is-opaque-and-says-so)
 is where that trade is written down. **This product pays nothing and gets the same, by naming the
 command it already has** ([simplon#106](https://github.com/marcozwyssig/simplon/issues/106)). A gate
 declares `command:` - a command in this product's own tree, `build unit` as it is typed - and
 `preamble:` for the build that has to succeed first, and the third row above then stops at the compile
 as `setup-failed` instead of arriving as the same `rc 1` the second row carries. The gate resolves that
-command the way the CLI does, the body its `task:` names with its own `with:` pinned, so the image and
+command the way the CLI does, the body its `command:` names with its own `with:` pinned, so the image and
 the argv stay declared once and the verdict is about the line a person runs.
 
 That shape has been driven, on a C++ product rather than on this one: a real test command in a pinned
@@ -446,7 +446,7 @@ $ ./dotnetdemo.sh release tag v0.1.0
 
 What differs for a .NET product is what gets published, not how. A NuGet package, a self-contained
 publish directory and a container image are three different answers, and all three reach the registry
-through the kernel's existing tasks - which read manifest sections dotnetdemo does not declare. Rows 14
+through the kernel's existing commands - which read manifest sections dotnetdemo does not declare. Rows 14
 and 15 say *derived* for that reason and not because anything is missing.
 
 ## deploy
@@ -469,15 +469,15 @@ is the seam working in the direction people forget: nothing forces a product's o
 may say.
 
 What does not exist is everything past that host. `deploy` is the rib the catalogue draws all but
-empty: the group name, the env-first gate, and two tasks that say which version goes out.
+empty: the group name, the env-first gate, and two commands that say which version goes out.
 [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) is where that decision is open, and
 [the empty rib](../../with-what/phases/#the-empty-rib) is why leaving the rest of it empty is the
 expensive choice rather than the lazy one.
 
 ## docs
 
-Both documentation commands are *derived* here, and for the ordinary reason: `docs:render` needs a
-pinned docToolchain tag and a config file in the checkout, `docs:site` needs a `site:` section, and
+Both documentation commands are *derived* here, and for the ordinary reason: `build:documents` needs a
+pinned docToolchain tag and a config file in the checkout, `build:site` needs a `site:` section, and
 dotnetdemo declares none of them. The Java chapter has driven the first of the two and shows what comes
 out - including the ownership trap that bites when it runs before the build.
 

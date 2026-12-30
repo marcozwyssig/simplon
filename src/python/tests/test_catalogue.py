@@ -19,12 +19,12 @@ from simplon.manifest import load as manifest
 from simplon.manifest import signatures
 from simplon.manifest import treeform
 from simplon.manifest import yamlkeys
-from simplon.model import task
+from simplon.model import work
 import ownmanifest
 from conftest import ROOT
 
 _CATALOGUE = """
-tasks:
+commands:
   vcs:commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
   vcs:push:   { impl: "simplon.test_impls:nullary",    help: "Push." }
   test:gate:  { impl: "simplon.test_impls:gradle",     help: "Run a suite.", passthrough_args: true }
@@ -62,7 +62,7 @@ def test_a_moved_body_keeps_the_coordinate_stable():
                                                "simplon.test_impls:nullary"))
 
     # act / assert
-    assert set(before.tasks) == set(after.tasks)
+    assert set(before.commands) == set(after.commands)
     assert before.resolve("vcs:commit")["impl"] != after.resolve("vcs:commit")["impl"]
 
 
@@ -92,7 +92,7 @@ def test_an_unknown_namespace_is_rejected_rather_than_returning_an_empty_map():
 def test_a_task_that_is_not_a_namespace_qualified_coordinate_is_rejected(key):
     # arrange: a bare `commit:` has no coordinate space, so two namespaces could not both offer one and a
     # product could not say which it meant
-    text = f'tasks:\n  "{key}": {{ impl: "a:b", help: "x" }}\n'
+    text = f'words: 2\ncommands:\n  "{key}": {{ impl: "a:b", help: "x" }}\n'
 
     # act / assert
     with pytest.raises(ValueError, match="coordinate"):
@@ -102,10 +102,10 @@ def test_a_task_that_is_not_a_namespace_qualified_coordinate_is_rejected(key):
 def test_a_catalogue_task_without_an_impl_names_its_generated_class():
     # arrange: since si#400 4c a coordinate's body lives in its generated class, so an entry writing no
     # `impl:` is the ordinary form, not an empty one - it resolves to that class's body
-    text = 'tasks:\n  vcs:commit: { help: "Commit." }\n'
+    text = 'words: 2\ncommands:\n  vcs:commit: { help: "Commit." }\n'
 
     # act
-    impl = catalogue.loads(text).tasks["vcs:commit"]["impl"]
+    impl = catalogue.loads(text).commands["vcs:commit"]["impl"]
 
     # assert
     assert impl == "simplon.tasks.vcs_commit:VcsCommit"
@@ -113,7 +113,7 @@ def test_a_catalogue_task_without_an_impl_names_its_generated_class():
 
 def test_a_catalogue_task_with_an_empty_impl_is_rejected():
     # arrange: an `impl:` written empty names no body at all
-    text = 'tasks:\n  vcs:commit: { impl: "", help: "Commit." }\n'
+    text = 'words: 2\ncommands:\n  vcs:commit: { impl: "", help: "Commit." }\n'
 
     # act / assert
     with pytest.raises(ValueError, match="impl"):
@@ -142,7 +142,7 @@ def test_a_catalogue_that_is_not_a_mapping_is_named_rather_than_an_attribute_err
 def test_a_catalogue_file_with_a_coordinate_written_twice_is_refused(tmp_path):
     # arrange: the file path reads the text a second time for its own `impl:` check; it refuses the same way
     path = tmp_path / "catalogue.yaml"
-    path.write_text("tasks:\n  vcs:commit: { help: Commit. }\n  vcs:commit: { help: Again. }\n",
+    path.write_text("words: 2\ncommands:\n  vcs:commit: { help: Commit. }\n  vcs:commit: { help: Again. }\n",
                     encoding="utf-8")
 
     # act / assert
@@ -168,7 +168,7 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # five products each said which version they were rolling out by not saying it. What the two tasks
     # add is that half - resolve a version, prove it exists, hand it on - while the rollout itself stays
     # the product's, through the backend it registers.
-    assert cat.namespaces() == ["build", "deploy", "docs", "monitor", "release", "runner", "support", "tasks", "test",
+    assert cat.namespaces() == ["build", "deploy", "monitor", "release", "runner", "support", "tasks", "test",
                                 "toolchain", "vcs"]
     assert sorted(cat.namespace("vcs")) == ["auth-scopes", "clean", "commit", "maven-pin", "prune-branches", "push",
                                             "submodules"]
@@ -188,7 +188,7 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # reads the product's own `.feature` files and writes the document of what is VERIFIED beside the one
     # saying what can be TYPED. Mechanism again - where the scenarios are and where the page goes are the
     # product's data and arrive as parameters.
-    assert sorted(cat.namespace("docs")) == ["acceptance", "reference", "render", "site", "workflows-census"]
+    # `docs:` was their namespace until si#1422; they build something, so they stand with `build:` below.
     # The container image, #31's whole subject. Neither half is PLACED (the assertion below walks the
     # tree and would catch it): both read an `images:` section naming the registry, the repository, the
     # Dockerfile and the build context, so a command declared in the catalogue's own `build:` group would
@@ -214,9 +214,10 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # takes the toolchains pinned by url and sha256 too since si#1233, which retired `native` (si#686). `msi` (si#547)
     # builds a Windows installer for one binary with the pinned WiX 3.14. `choco-pack` (si#530) packs a Chocolatey
     # package around that installer. `m2-library` (si#1272) writes the kernel's metamodel as a firn library jar.
-    assert sorted(cat.namespace("build")) == ["choco-pack", "cmake-files", "compile", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
+    assert sorted(cat.namespace("build")) == ["acceptance-page", "choco-pack", "cli-reference", "cmake-files", "compile",
+                                              "conan-cache", "documents", "dotnet-solution", "editor-binary", "fetch",
                                               "homebrew-binary-formula", "homebrew-formula", "image", "image-file", "library", "m2-library", "maven-pack", "model", "model-binary", "model-decorate", "model-projects",
-                                              "msi", "nuget-config", "nuget-pack", "nuget-restore", "vsix-pack"]
+                                              "msi", "nuget-config", "nuget-pack", "nuget-restore", "site", "vsix-pack"]
     # `release:tag` (#32) is the newest, and the odd one out in its own namespace: `artifact` and `image`
     # publish what a build produced and both read a manifest section, while `tag` publishes NOTHING - it
     # cuts the name the release is made under and pushes it, which is what makes the workflows run at
@@ -268,9 +269,9 @@ def test_an_unplaced_coordinate_reaches_the_generated_reference_and_a_placed_one
 
 # --- placing a catalogue coordinate ---------------------------------------------------------------------
 #
-# `import:` + a coordinate-keyed `tasks:` entry was how a product reached the catalogue while manifests
+# `import:` + a coordinate-keyed `commands:` entry was how a product reached the catalogue while manifests
 # were flat. Both are gone with the flat form (si#33): a command names a coordinate directly with
-# `task: "<namespace>:<name>"` and the merge does the rest, so the tests below are about the ONE
+# `command: "<namespace>:<name>"` and the merge does the rest, so the tests below are about the ONE
 # remaining way in. What was tested about `import:` itself went with it; what was tested about the RULES
 # (an unknown coordinate is loud, an override keeps the catalogue's body, a command has one declaration)
 # is here, restated against the mechanism that survived.
@@ -282,11 +283,12 @@ def _loaded(text):
 def test_an_imported_task_lands_in_the_group_its_namespace_names():
     # arrange: a product places a task without restating anything else about it
     text = """
+words: 2
 ci:
   vcs:
-    commands:
-      commit: { task: "vcs:commit" }
-      push: { task: "vcs:push" }
+    tasks:
+      commit: { command: "vcs:commit" }
+      push: { command: "vcs:push" }
 """
 
     # act
@@ -300,10 +302,11 @@ ci:
 def test_an_imported_task_can_be_placed_into_a_group_of_the_products_choosing():
     # arrange: netctl wants the vcs verbs under `git`
     text = """
+words: 2
 ci:
   git:
-    commands:
-      commit: { task: "vcs:commit" }
+    tasks:
+      commit: { command: "vcs:commit" }
 """
 
     # act / assert
@@ -313,10 +316,11 @@ ci:
 def test_an_override_wins_over_the_catalogues_own_declaration():
     # arrange: an entry without `impl:` defines nothing and overrides what the catalogue declared
     text = """
+words: 2
 ci:
   test:
-    commands:
-      gate: { task: "test:gate", help: "SYSTEM gate." }
+    tasks:
+      gate: { command: "test:gate", help: "SYSTEM gate." }
 """
 
     # act
@@ -332,10 +336,11 @@ def test_an_override_that_resolves_to_no_imported_coordinate_is_rejected():
     # arrange: a silent no-op here is exactly the failure `impl:` already has - a command that quietly
     # is not there
     text = """
+words: 2
 ci:
   git:
-    commands:
-      comit: { task: "vcs:comit" }
+    tasks:
+      comit: { command: "vcs:comit" }
 """
 
     # act / assert
@@ -347,26 +352,28 @@ def test_a_coordinate_from_a_namespace_the_catalogue_does_not_carry_is_rejected(
     # arrange: the catalogue IS the coordinate space, so a name it never declared is a typo - and a typo
     # that loads clean is a command that quietly is not there
     text = """
+words: 2
 ci:
   build:
-    commands:
-      site: { task: "docs:site" }
+    tasks:
+      site: { command: "build:site" }
 """
 
     # act / assert
-    with pytest.raises(ValueError, match="docs:site"):
+    with pytest.raises(ValueError, match="build:site"):
         _loaded(text)
 
 
 def test_a_products_own_definition_needs_no_catalogue_and_keeps_its_key_as_the_command_name():
     # arrange
     text = """
-tasks:
+words: 2
+commands:
   disk-guard: { impl: "simplon.test_impls:nullary", help: "Guard the disk." }
 
 support:
-  commands:
-    disk-guard: { task: "disk-guard" }
+  tasks:
+    disk-guard: { command: "disk-guard" }
 """
 
     # act
@@ -380,7 +387,8 @@ def test_a_definition_keyed_by_a_coordinate_is_rejected():
     # arrange: a coordinate is what the CATALOGUE assigns; a product minting one would make two sources
     # of the same namespace
     text = """
-tasks:
+words: 2
+commands:
   vcs:disk-guard:
     impl: "simplon.test_impls:nullary"
     help: "Guard the disk."
@@ -396,10 +404,11 @@ def test_imported_tasks_are_validated_by_every_rule_a_declared_command_is():
     # arrange: expansion happens BEFORE validation, which is the point of expanding there - an imported
     # command with no help is as broken as a declared one with no help
     text = """
+words: 2
 ci:
   git:
-    commands:
-      commit: { task: "vcs:commit", help: "" }
+    tasks:
+      commit: { command: "vcs:commit", help: "" }
 """
 
     # act / assert
@@ -410,13 +419,14 @@ ci:
 def test_a_manifest_with_neither_section_is_untouched_by_the_expansion():
     # arrange: this is what lets a product adopt the mechanism one command at a time
     text = """
-tasks:
+words: 2
+commands:
   commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
 
 ci:
   git:
-    commands:
-      commit: { task: "commit" }
+    tasks:
+      commit: { command: "commit" }
 """
 
     # act / assert
@@ -428,11 +438,12 @@ def test_naming_a_coordinate_without_a_catalogue_is_a_manifest_error_not_an_attr
     # which reads as a broken loader rather than as the caller mistake it is. The colon is what says
     # "the platform's", so with no platform passed in there is nothing that could answer.
     text = """
+words: 2
 support:
   groups:
     git:
-      commands:
-        commit: { task: "vcs:commit" }
+      tasks:
+        commit: { command: "vcs:commit" }
 """
 
     # act / assert
@@ -444,7 +455,7 @@ def test_a_products_own_body_left_behind_by_a_coordinate_placement_is_named():
     """The loss si#53 pinned as a characterisation, now NAMED (si#81).
 
     THE HISTORY, because the assertion below is the third state of this test and the middle one is the
-    interesting one. Until si#53 this was a load error: `check_every_task_is_used` refused a `tasks:`
+    interesting one. Until si#53 this was a load error: `check_every_task_is_used` refused a `commands:`
     entry no command instantiated. si#53 struck that rule - it was the one expression rule the kernel
     did not apply to itself, and it forbade a product what the kernel does throughout its own catalogue:
     treating a catalogue as an OFFER. The case below is what the deletion cost, and it was pinned here
@@ -457,19 +468,20 @@ def test_a_products_own_body_left_behind_by_a_coordinate_placement_is_named():
     """
     # arrange: the product's own `commit` beside a command that places the catalogue's `vcs:commit`
     text = """
-tasks:
+words: 2
+commands:
   commit: { impl: "simplon.test_impls:nullary", help: "The product's own commit." }
 
 ci:
   git:
-    commands:
-      commit: { task: "vcs:commit" }
+    tasks:
+      commit: { command: "vcs:commit" }
 """
 
     # act / assert: it is refused, and the message names the dead body rather than only the rule
     with pytest.raises(ValueError) as exc:
         _loaded(text)
-    assert "task 'commit' is declared under `tasks:` and instantiated by no command" in str(exc.value)
+    assert "command 'commit' is declared under `commands:` and instantiated by no task" in str(exc.value)
     assert "simplon.test_impls:nullary" in str(exc.value)
     assert "simplon.test_impls:no_context" in str(exc.value)
 
@@ -479,21 +491,22 @@ def test_a_products_own_definition_landing_on_an_existing_groups_entry_is_named(
     does not name used to be dropped without a word. Named by the same diagnosis (si#81)."""
     # arrange
     text = """
-tasks:
+words: 2
+commands:
   disk-guard: { impl: "simplon.test_impls:nullary", help: "Guard the disk." }
   support-disk-guard:
     impl: "simplon.test_impls:no_context"
     help: "Guard it differently."
 
 support:
-  commands:
-    disk-guard: { task: "support-disk-guard" }
+  tasks:
+    disk-guard: { command: "support-disk-guard" }
 """
 
     # act / assert
     with pytest.raises(ValueError) as exc:
         manifest.load(text)
-    assert "task 'disk-guard' is declared under `tasks:` and instantiated by no command" in str(exc.value)
+    assert "command 'disk-guard' is declared under `commands:` and instantiated by no task" in str(exc.value)
     assert "simplon.test_impls:nullary" in str(exc.value)
 
 
@@ -507,14 +520,15 @@ def test_a_declared_task_whose_name_no_command_took_is_an_offer_and_still_loads(
     """
     # arrange: `push` is declared and placed nowhere; no command anywhere is called `push`
     text = """
-tasks:
+words: 2
+commands:
   commit: { impl: "simplon.test_impls:nullary", help: "The product's own commit." }
   push: { impl: "simplon.test_impls:no_context", help: "Declared and not placed - an offer." }
 
 ci:
   git:
-    commands:
-      commit: { task: "commit" }
+    tasks:
+      commit: { command: "commit" }
 """
 
     # act
@@ -522,8 +536,8 @@ ci:
 
     # assert: it loads, the placed task runs the product's body, and the offer simply is not a command
     assert loaded.groups == {"git": ("commit",)}
-    assert loaded.commands["git"]["commit"].impl == "simplon.test_impls:nullary"
-    assert "push" not in loaded.commands["git"]
+    assert loaded.tasks["git"]["commit"].impl == "simplon.test_impls:nullary"
+    assert "push" not in loaded.tasks["git"]
 
 
 # --- the catalogue owns the tree's SHAPE (netctl#1444, spec step 7) -------------------------------------
@@ -543,7 +557,7 @@ taxonomy:
     help: "Host upkeep."
     groups:
       git: { help: "Version control." }
-tasks:
+commands:
   vcs:push: { impl: "simplon.test_impls:nullary", help: "Push." }
 """
 
@@ -553,20 +567,21 @@ def test_a_product_contributes_members_to_a_group_the_catalogue_shapes():
     # group's MEMBERS; it is not a second declaration of the group, and treating it as one made "the
     # platform owns the tree" unimplementable.
     text = """
-tasks:
+words: 2
+commands:
   compile: { impl: "simplon.test_impls:nullary", help: "Compile." }
 
 ci:
   build:
-    commands:
-      compile: { task: "compile" }
+    tasks:
+      compile: { command: "compile" }
 """
 
     # act
     mf = manifest.load(text, catalogue=catalogue.loads(_SHAPED))
 
     # assert
-    assert mf.tree["build"].commands == ("compile",)
+    assert mf.tree["build"].tasks == ("compile",)
     assert mf.groups["build"] == ("compile",)
 
 
@@ -576,15 +591,16 @@ def test_a_product_may_not_shape_the_tree_at_all_once_the_catalogue_does():
     # once the catalogue shapes the loop, the product's block is refused outright rather than merged.
     # This case used to be allowed as a "contradiction" only when the two files named the SAME group.
     text = """
+words: 2
 taxonomy:
   build: { help: "The product's own idea of build." }
-tasks:
+commands:
   compile: { impl: "simplon.test_impls:nullary", help: "Compile." }
 
 ci:
   build:
-    commands:
-      compile: { task: "compile" }
+    tasks:
+      compile: { command: "compile" }
 """
 
     # act / assert
@@ -596,13 +612,14 @@ def test_env_gating_comes_with_the_shape_so_the_product_need_not_restate_it():
     # arrange: env-first is part of a group's shape, so a product contributing members to `deploy` must
     # not have to list it in `env_groups:` as well - that would be the shape stated twice, in two files.
     text = """
-tasks:
+words: 2
+commands:
   up: { impl: "simplon.test_impls:nullary", help: "Bring it up." }
 
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
 """
 
     # act
@@ -620,13 +637,14 @@ def test_a_group_the_catalogue_does_not_declare_is_rejected():
     # runs the SAME loop under the SAME group names, so the general tasks sit in the same place
     # everywhere. A product that can put `lint` next to `test` has the drift back.
     text = """
-tasks:
+words: 2
+commands:
   thing: { impl: "simplon.test_impls:nullary", help: "Do the thing." }
 
 ci:
   bespoke:
-    commands:
-      thing: { task: "thing" }
+    tasks:
+      thing: { command: "thing" }
 """
 
     # act / assert: the message has to name the way out, because "not allowed" alone leaves an author
@@ -642,22 +660,23 @@ def test_a_product_adds_a_task_the_catalogue_never_heard_of_to_a_platform_group(
     # command exists in no catalogue at all - it is netctl's `wireguard-guard` case, a product-specific
     # body in a platform group.
     text = """
-tasks:
+words: 2
+commands:
   something-only-this-product-has:
     impl: "simplon.test_impls:nullary"
     help: "Very specific."
 
 ci:
   build:
-    commands:
-      something-only-this-product-has: { task: "something-only-this-product-has" }
+    tasks:
+      something-only-this-product-has: { command: "something-only-this-product-has" }
 """
 
     # act
     mf = manifest.load(text, catalogue=catalogue.loads(_SHAPED))
 
     # assert
-    assert mf.tree["build"].commands == ("something-only-this-product-has",)
+    assert mf.tree["build"].tasks == ("something-only-this-product-has",)
 
 
 def test_a_nested_group_the_catalogue_declares_is_reachable_by_its_dotted_path():
@@ -665,21 +684,22 @@ def test_a_nested_group_the_catalogue_declares_is_reachable_by_its_dotted_path()
     # built, and has always been validated against the tree separately. Asserted here so a future
     # tightening of the lock cannot quietly take `support.git` with it.
     text = """
-tasks:
+words: 2
+commands:
   push: { impl: "simplon.test_impls:nullary", help: "Push." }
 
 support:
   groups:
     git:
-      commands:
-        push: { task: "push" }
+      tasks:
+        push: { command: "push" }
 """
 
     # act
     mf = manifest.load(text, catalogue=catalogue.loads(_SHAPED))
 
     # assert
-    assert mf.tree["support"].groups["git"].commands == ("push",)
+    assert mf.tree["support"].groups["git"].tasks == ("push",)
 
 
 def test_without_a_catalogue_taxonomy_a_product_still_owns_its_own_tree():
@@ -687,17 +707,19 @@ def test_without_a_catalogue_taxonomy_a_product_still_owns_its_own_tree():
     # catalogue that offers only tasks - and every pure-parse fixture, which loads with no catalogue at
     # all - keeps the freedom it has today, which is what lets a product adopt the shape in its own time.
     tasks_only = """
-tasks:
+words: 2
+commands:
   vcs:push: { impl: "simplon.test_impls:nullary", help: "Push." }
 """
     text = """
-tasks:
+words: 2
+commands:
   thing: { impl: "simplon.test_impls:nullary", help: "Do the thing." }
 
 ci:
   bespoke:
-    commands:
-      thing: { task: "thing" }
+    tasks:
+      thing: { command: "thing" }
 """
 
     # act
@@ -710,7 +732,7 @@ ci:
 def test_a_catalogue_taxonomy_that_is_not_a_mapping_is_rejected():
     # arrange: a list here would silently shape nothing at all
     with pytest.raises(ValueError, match="taxonomy"):
-        catalogue.loads("taxonomy: [build, test]\ntasks: {}\n")
+        catalogue.loads("taxonomy: [build, test]\ncommands: {}\n")
 
 
 def _placed_tasks(groups: dict) -> set[str]:
@@ -718,7 +740,7 @@ def _placed_tasks(groups: dict) -> set[str]:
     plus whatever `groups` nests below it."""
     placed: set[str] = set()
     for node in groups.values():
-        placed |= {spec["task"] for spec in (node.get("commands") or {}).values()}
+        placed |= {spec["command"] for spec in (node.get("tasks") or {}).values()}
         placed |= _placed_tasks(node.get("groups") or {})
     return placed
 
@@ -731,8 +753,8 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
     # act: walk the WHOLE tree, not just support.git and tasks - the mistake this guards against would
     # realistically place a product-data task under a group this narrower walk never inspected (e.g.
     # `test:gate` under `test:`), and a two-branch walk would stay green while that happened
-    git = cat.groups["support"]["groups"]["git"]["commands"]
-    tasks = cat.groups["support"]["groups"]["tasks"]["commands"]
+    git = cat.groups["support"]["groups"]["git"]["tasks"]
+    tasks = cat.groups["support"]["groups"]["tasks"]["tasks"]
     placed = _placed_tasks(cat.groups)
 
     # assert
@@ -802,11 +824,12 @@ def test_the_shipped_gate_task_documents_name_while_every_real_instantiation_pin
     # documents a parameter once and every pinning instance still resolves clean.
     cat = catalogue.load()
     text = """
+words: 2
 ci:
   test:
-    commands:
-      system:              { task: "test:gate", with: { name: system } }
-      acceptance-dataplane: { task: "test:gate", with: { name: acceptance-dataplane } }
+    tasks:
+      system:              { command: "test:gate", with: { name: system } }
+      acceptance-dataplane: { command: "test:gate", with: { name: acceptance-dataplane } }
 """
 
     # act
@@ -842,7 +865,8 @@ def test_the_shipped_catalogue_declares_the_whole_ci_cd_loop():
 def test_the_catalogue_carries_the_command_tree_it_declares():
     # arrange: a catalogue that declares a group with a command in it
     text = """
-    tasks:
+    words: 2
+    commands:
       vcs:commit: { impl: simplon.tasks.vcs:commit, help: "commit." }
     groups:
       support:
@@ -850,20 +874,20 @@ def test_the_catalogue_carries_the_command_tree_it_declares():
         groups:
           git:
             help: "Version-control helpers."
-            commands:
-              commit: { task: "vcs:commit" }
+            tasks:
+              commit: { command: "vcs:commit" }
     """
 
     # act
     cat = catalogue.loads(textwrap.dedent(text))
 
     # assert
-    assert cat.groups["support"]["groups"]["git"]["commands"]["commit"] == {"task": "vcs:commit"}
+    assert cat.groups["support"]["groups"]["git"]["tasks"]["commit"] == {"command": "vcs:commit"}
 
 
 def test_a_catalogue_without_a_groups_block_carries_an_empty_tree():
     # arrange: the shape every catalogue had before netctl#1469
-    text = 'tasks:\n  vcs:commit: { impl: simplon.tasks.vcs:commit, help: "commit." }\n'
+    text = 'words: 2\ncommands:\n  vcs:commit: { impl: simplon.tasks.vcs:commit, help: "commit." }\n'
 
     # act
     cat = catalogue.loads(text)
@@ -874,7 +898,7 @@ def test_a_catalogue_without_a_groups_block_carries_an_empty_tree():
 
 def test_a_groups_block_that_is_not_a_mapping_is_rejected():
     # arrange
-    text = 'tasks:\n  vcs:commit: { impl: a:b, help: "h." }\ngroups: [build, test]\n'
+    text = 'words: 2\ncommands:\n  vcs:commit: { impl: a:b, help: "h." }\ngroups: [build, test]\n'
 
     # act / assert
     with pytest.raises(ValueError, match="catalogue 'groups' must be a mapping"):
@@ -885,7 +909,8 @@ def test_a_product_still_cannot_invent_a_group_after_the_tree_moved():
     # arrange: the netctl#1462 lock, now reading the tree instead of the deleted `taxonomy:` block. Not
     # a hypothetical - Plan 1 Task 7 removed the block the lock used to read.
     cat = catalogue.loads(textwrap.dedent("""
-        tasks:
+        words: 2
+        commands:
           vcs:push: { impl: simplon.tasks.vcs:push, help: "push it." }
         groups:
           ci:
@@ -895,13 +920,14 @@ def test_a_product_still_cannot_invent_a_group_after_the_tree_moved():
     """))
     text = textwrap.dedent("""
         product: demo
-        tasks:
+        words: 2
+        commands:
           yeehaw: { impl: "demo.cli:yeehaw", help: "ride." }
 
         ci:
           wildwest:
-            commands:
-              yeehaw: { task: "yeehaw" }
+            tasks:
+              yeehaw: { command: "yeehaw" }
     """)
 
     # act / assert
@@ -924,7 +950,7 @@ def test_every_catalogue_task_says_whether_a_machine_may_run_it_unwatched():
     """
     cat = catalogue.load()
 
-    silent = sorted(name for name, spec in cat.tasks.items() if spec.get("unattended") is None)
+    silent = sorted(name for name, spec in cat.commands.items() if spec.get("unattended") is None)
 
     assert not silent, (f"these catalogue tasks do not say whether a pipeline may run them with nobody "
                         f"watching: {', '.join(silent)}. Declare `unattended:` on each - true if it "
@@ -946,7 +972,7 @@ def test_the_catalogue_tasks_that_need_a_person_are_the_walk_and_the_dev_servers
     """
     cat = catalogue.load()
 
-    attended = sorted(name for name, spec in cat.tasks.items() if spec.get("unattended") is False)
+    attended = sorted(name for name, spec in cat.commands.items() if spec.get("unattended") is False)
 
     assert attended == ["deploy:dev-servers", "test:walk"]
 
@@ -964,8 +990,8 @@ def _placed_params(groups: dict, coordinate: str) -> list[set[str]]:
     """The `params:` names of each placement of `coordinate` in the catalogue's own tree."""
     found = []
     for node in groups.values():
-        found += [set(spec.get("params") or {}) for spec in (node.get("commands") or {}).values()
-                  if spec["task"] == coordinate]
+        found += [set(spec.get("params") or {}) for spec in (node.get("tasks") or {}).values()
+                  if spec["command"] == coordinate]
         found += _placed_params(node.get("groups") or {}, coordinate)
     return found
 
@@ -977,9 +1003,9 @@ def test_every_catalogue_param_names_a_body_parameter_and_every_body_parameter_h
     cat = catalogue.load()
     unknown, missing = {}, {}
 
-    for coordinate, spec in cat.tasks.items():
+    for coordinate, spec in cat.commands.items():
         # The class's `run`, as the CLI resolves it: `impl` names a Task class, whose own signature is empty.
-        body = task.task_class(spec["impl"], coordinate, where=coordinate)().run
+        body = work.command_class(spec["impl"], coordinate, where=coordinate)().run
         takes = {param.name for param in signatures.bindable(body)}
         own, placed = set(spec.get("params") or {}), _placed_params(cat.groups, coordinate)
         if stray := own.union(*placed) - takes:
@@ -1012,27 +1038,27 @@ def test_the_kernels_catalogue_offers_the_model_kinds_each_reaching_artifact():
 
 def test_a_catalogue_without_kinds_still_loads_with_none():
     # arrange: every stub catalogue the suite builds through loads() carries no kinds
-    text = "tasks:\n  a:b: { impl: m:f }\n"
+    text = "words: 2\ncommands:\n  a:b: { impl: m:f }\n"
 
     # act / assert
     assert catalogue.loads(text).kinds == {}
 
 
 @pytest.mark.parametrize("text, fragment", [
-    ("kinds:\ntasks:\n  a:b: { impl: m:f }\n", "'kinds' is declared but empty"),
-    ("kinds: [image]\ntasks:\n  a:b: { impl: m:f }\n", "'kinds' must be a mapping"),
-    ("kinds:\n  artifact: {}\n  image: { refines: nope }\ntasks:\n  a:b: { impl: m:f }\n",
+    ("kinds:\ncommands:\n  a:b: { impl: m:f }\n", "'kinds' is declared but empty"),
+    ("kinds: [image]\ncommands:\n  a:b: { impl: m:f }\n", "'kinds' must be a mapping"),
+    ("kinds:\n  artifact: {}\n  image: { refines: nope }\ncommands:\n  a:b: { impl: m:f }\n",
      "kind 'image' refines 'nope', which the catalogue does not declare"),
-    ("kinds:\n  artifact: {}\n  image: { refines: [artifact, artifact] }\ntasks:\n  a:b: { impl: m:f }\n",
+    ("kinds:\n  artifact: {}\n  image: { refines: [artifact, artifact] }\ncommands:\n  a:b: { impl: m:f }\n",
      "kind 'image' must refine exactly one kind"),
-    ("kinds:\n  a: { refines: b }\n  b: { refines: a }\ntasks:\n  a:b: { impl: m:f }\n",
+    ("kinds:\n  a: { refines: b }\n  b: { refines: a }\ncommands:\n  a:b: { impl: m:f }\n",
      "refines in a circle"),
-    ("kinds:\n  artifact: {}\n  other: {}\ntasks:\n  a:b: { impl: m:f }\n",
+    ("kinds:\n  artifact: {}\n  other: {}\ncommands:\n  a:b: { impl: m:f }\n",
      "exactly one root kind"),
     # A kind's declaration is a mapping; a scalar or a list crashed with AttributeError (B1 final review).
-    ("kinds:\n  artifact: foo\ntasks:\n  a:b: { impl: m:f }\n",
+    ("kinds:\n  artifact: foo\ncommands:\n  a:b: { impl: m:f }\n",
      "catalogue kind 'artifact' must be a mapping, got 'foo'"),
-    ("kinds:\n  artifact: [refines, x]\ntasks:\n  a:b: { impl: m:f }\n",
+    ("kinds:\n  artifact: [refines, x]\ncommands:\n  a:b: { impl: m:f }\n",
      "catalogue kind 'artifact' must be a mapping, got ['refines', 'x']"),
 ])
 def test_a_broken_kinds_section_is_refused_with_the_place(text, fragment):
@@ -1047,7 +1073,7 @@ def test_a_catalogue_file_that_lost_its_tasks_is_refused(tmp_path):
     path.write_text("kinds:\n  artifact: {}\n", encoding="utf-8")
 
     # act / assert: before, this loaded as a catalogue offering nothing
-    with pytest.raises(ValueError, match="declares no tasks") as err:
+    with pytest.raises(ValueError, match="declares no commands") as err:
         catalogue.load(path)
     assert str(path) in str(err.value)
 
@@ -1057,4 +1083,4 @@ def test_a_group_only_text_through_loads_still_loads_with_no_tasks():
     text = "kinds:\n  artifact: {}\n"
 
     # act / assert
-    assert catalogue.loads(text).tasks == {}
+    assert catalogue.loads(text).commands == {}

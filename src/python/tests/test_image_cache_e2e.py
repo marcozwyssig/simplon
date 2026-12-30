@@ -40,7 +40,7 @@ def test_measured_an_image_under_test_writes_its_dir_cache_as_the_caller():
     tree.mkdir()
     (tree / "Dockerfile").write_text(f"FROM {IMAGE}\n", encoding="utf-8")
     (tree / "sicache.yaml").write_text(
-        "groups: {}\ninstance: { env_var: SICACHE_INSTANCE, default: main, max_id_len: 12 }\n"
+        "words: 2\ngroups: {}\ninstance: { env_var: SICACHE_INSTANCE, default: main, max_id_len: 12 }\n"
         "artifacts:\n  app: { kind: image, registry: localhost/si866, repository: app, dockerfile: Dockerfile, "
         "context: . }\n", encoding="utf-8")
     subprocess.run(["docker", "pull", "-q", IMAGE], capture_output=True, timeout=300)

@@ -21,6 +21,7 @@ from simplon.tasks import cipipeline, workflowgen
 #: `ci: { skip: }`, the test mounts what `build builder-product` writes, and nothing binds an archive.
 FIRN = """
 product: firn
+words: 2
 artifacts:
   firn-builder:
     kind: image
@@ -35,34 +36,34 @@ artifacts:
   firn-release: { kind: release }
 ci:
   build:
-    commands:
+    tasks:
       builder:
-        task: "build:image"
+        command: "build:image"
         produces: { image: firn-builder }
         with: { platform: linux/amd64 }
       release-builder:
         ci: { skip: "linux/arm64 under QEMU" }
-        task: "build:image"
+        command: "build:image"
         produces: { image: firn-builder }
       builder-product:
-        task: toolchain:run
+        command: toolchain:run
         with: { image: "ghcr.io/marcozwyssig/firn-toolchain:25", argv: [gradle, ":firn-cli:builderProduct"] }
   test:
-    commands:
+    tasks:
       builder:
-        task: "test:image"
+        command: "test:image"
         consumes: { image: firn-builder }
         produces: { test-result: firn-builder-check }
         with: { platform: linux/amd64, mount: "build/system/builder-product:/product", argv: "sh first-binary.sh" }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: firn-notes } }
-      tag: { task: "release:tag", consumes: { release-notes: firn-notes }, produces: { tag: firn-tag } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: firn-notes } }
+      tag: { command: "release:tag", consumes: { release-notes: firn-notes }, produces: { tag: firn-tag } }
       all: { depends_on: [check, notes, tag], passes: [tag], produces: { release: firn-release },
              stop_on_failure: true, help: "The release." }
       push-builder:
-        task: "release:image"
+        command: "release:image"
         consumes: { image: firn-builder, evidence: [firn-builder-check] }
 """
 
@@ -79,10 +80,10 @@ def _declared(text: str) -> str:
            .replace("        produces: { image: firn-builder }\n        with: { platform: linux/amd64 }\n",
                     "        produces: { image: firn-builder, archive: firn-builder-oci }\n"
                     "        ci: { params: { platform: linux/amd64 } }\n", 1)
-           .replace('      release-builder:\n        ci: { skip: "linux/arm64 under QEMU" }\n        task: "build:image"\n'
+           .replace('      release-builder:\n        ci: { skip: "linux/arm64 under QEMU" }\n        command: "build:image"\n'
                     "        produces: { image: firn-builder }\n", "", 1)
-           .replace("        task: toolchain:run\n",
-                    "        task: toolchain:run\n        produces: { out: firn-builder-product }\n", 1)
+           .replace("        command: toolchain:run\n",
+                    "        command: toolchain:run\n        produces: { out: firn-builder-product }\n", 1)
            .replace('        with: { platform: linux/amd64, mount:',
                     "        ci: { params: { platform: linux/amd64 } }\n        with: { mount:", 1)
            .replace("        consumes: { image: firn-builder }\n        produces: { test-result",
@@ -126,8 +127,8 @@ def test_firns_builder_as_it_stands_is_refused_naming_the_pin_that_writes_no_arc
 def test_the_rehearsal_of_a_moving_push_is_handed_the_decision_and_no_token():
     """si#1322: so the rehearsal cannot ask a private repository's origin, and takes the decision as handed."""
     # act
-    text = _declared(FIRN).replace('        task: "release:image"\n',
-                                   '        task: "release:image"\n        with: { also: [latest] }\n')
+    text = _declared(FIRN).replace('        command: "release:image"\n',
+                                   '        command: "release:image"\n        with: { also: [latest] }\n')
     steps = [step for step in yaml.safe_load(_release(text))["jobs"]["push-builder"]["steps"]
              if "release push-builder" in str(step.get("run", ""))]
 
@@ -188,7 +189,7 @@ def test_firns_builder_declared_tests_on_the_tag_every_platform_the_push_publish
 _ARM64_TAG = '        ci: { skip: "native-image under QEMU, 9000 s: too slow for every push", cadence: tag }\n'
 
 _ARM64 = """      builder-arm64:
-%s        task: "test:image"
+%s        command: "test:image"
         consumes: { image: firn-builder, source: firn-builder-product }
         produces: { test-result: firn-builder-check-arm64 }
         with: { platform: linux/arm64, mount: "build/system/builder-product:/product", argv: "sh first-binary.sh one-binary", timeout: 9000 }
@@ -202,7 +203,7 @@ def _with_arm64(text: str, ci: str = _ARM64_TAG) -> str:
     out = (text
            .replace("  firn-notes: {", "  firn-builder-check-arm64: { kind: test-result, path: "
                                        "build/test/firn-builder-check-arm64.json }\n  firn-notes: {", 1)
-           .replace("  release:\n    commands:\n", _ARM64 % ci + "  release:\n    commands:\n", 1)
+           .replace("  release:\n    tasks:\n", _ARM64 % ci + "  release:\n    tasks:\n", 1)
            .replace("evidence: [firn-builder-check] }", "evidence: [firn-builder-check, firn-builder-check-arm64] }", 1)
            .replace("        ci: { params: { platform: linux/amd64 } }\n        with: { mount:",
                     "        with: { platform: linux/amd64, mount:", 1))
@@ -269,10 +270,10 @@ def test_a_ci_leaf_consuming_what_only_a_tag_leaf_produces_is_refused_naming_it(
     alone."""
     # arrange: a summary of the arm64 record, run in ci.yml
     text = _with_arm64(_declared(FIRN)).replace(
-        "  release:\n    commands:\n",
-        "      arm64-summary: { task: toolchain:run, consumes: { source: firn-builder-check-arm64 },\n"
+        "  release:\n    tasks:\n",
+        "      arm64-summary: { command: toolchain:run, consumes: { source: firn-builder-check-arm64 },\n"
         "                       with: { image: \"ghcr.io/marcozwyssig/firn-toolchain:25\", argv: [true] } }\n"
-        "  release:\n    commands:\n", 1)
+        "  release:\n    tasks:\n", 1)
 
     # act / assert
     with pytest.raises(ValueError, match=r"derived CI: 'test arm64-summary' consumes 'firn-builder-check-arm64', "
@@ -286,8 +287,8 @@ def test_a_ci_leaf_consuming_a_registry_image_only_a_tag_leaf_builds_is_not_refu
     """The registry exemption `select` gives every absent producer: the image is fetched, not handed over."""
     # arrange: the only build of the image is on the tag alone; ci.yml's check takes it from the registry
     text = _with_arm64(_declared(FIRN)).replace(
-        "      builder:\n        task: \"build:image\"\n",
-        "      builder:\n        ci: { skip: \"every platform under QEMU\", cadence: tag }\n        task: \"build:image\"\n", 1)
+        "      builder:\n        command: \"build:image\"\n",
+        "      builder:\n        ci: { skip: \"every platform under QEMU\", cadence: tag }\n        command: \"build:image\"\n", 1)
     text = text.replace("        produces: { image: firn-builder, archive: firn-builder-oci }\n"
                         "        ci: { params: { platform: linux/amd64 } }\n",
                         "        produces: { image: firn-builder, archive: firn-builder-oci }\n", 1)
@@ -306,12 +307,12 @@ def test_a_tag_leaf_the_release_does_not_run_is_refused():
     release does not need would run nowhere while the manifest says it runs on the tag - a DIAGNOSIS."""
     # arrange: a second leaf on the tag alone, whose output nothing on the tag consumes
     text = _with_arm64(_declared(FIRN)).replace(
-        "  test:\n    commands:\n",
+        "  test:\n    tasks:\n",
         "      lsp-arm64:\n"
         "        ci: { skip: \"the arm64 language server under QEMU\", cadence: tag }\n"
-        "        task: toolchain:run\n"
+        "        command: toolchain:run\n"
         "        with: { image: \"ghcr.io/marcozwyssig/firn-toolchain:25\", argv: [gradle, \":firn-lsp:arm64\"] }\n"
-        "  test:\n    commands:\n", 1)
+        "  test:\n    tasks:\n", 1)
     loaded, data = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml"), yaml.safe_load(text)
 
     # act / assert: the arm64 check the release consumes passes; the other is named
@@ -322,7 +323,7 @@ def test_a_tag_leaf_the_release_does_not_run_is_refused():
 
 
 def test_a_tag_leaf_without_a_release_is_refused():
-    # arrange: no ReleaseCommand, so no tag
+    # arrange: no ReleaseTask, so no tag
     text = _with_arm64(_declared(FIRN)).replace(", produces: { release: firn-release }", "", 1).replace(
         "  firn-release: { kind: release }\n", "", 1)
     loaded, data = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml"), yaml.safe_load(text)
@@ -330,7 +331,7 @@ def test_a_tag_leaf_without_a_release_is_refused():
     # act / assert
     with pytest.raises(ValueError, match=r"'test builder-arm64' declares `ci: \{ skip: \}` with `cadence: tag`, the "
                                          r"leaf the derived release.yml runs on the tag \(si#1098\), and no "
-                                         r"release.yml is derived \(this manifest declares no ReleaseCommand\), so "
+                                         r"release.yml is derived \(this manifest declares no ReleaseTask\), so "
                                          r"the key shapes nothing the kernel derives"):
         cipipeline.workflows(loaded, data, product="firn")
 
@@ -357,10 +358,10 @@ def test_a_tag_leaf_a_declared_release_job_runs_is_not_refused():
         "workflows:\n  release:\n    exception: ours\n    jobs:\n      arm64:\n        runs-on: ubuntu-latest\n"
         "        steps:\n          - command: test builder-arm64\n")
     lsp = text.replace(
-        "  test:\n    commands:\n",
-        "      lsp-arm64:\n        ci: { skip: \"QEMU\", cadence: tag }\n        task: toolchain:run\n"
+        "  test:\n    tasks:\n",
+        "      lsp-arm64:\n        ci: { skip: \"QEMU\", cadence: tag }\n        command: toolchain:run\n"
         "        with: { image: \"ghcr.io/marcozwyssig/firn-toolchain:25\", argv: [true] }\n"
-        "  test:\n    commands:\n", 1).replace("          - command: test builder-arm64\n",
+        "  test:\n    tasks:\n", 1).replace("          - command: test builder-arm64\n",
                                                  "          - command: test builder-arm64\n          - command: build lsp-arm64\n", 1)
 
     # act: the arm64 check run by the declared job; and beside it a tag leaf whose output nothing consumes

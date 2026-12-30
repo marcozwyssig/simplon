@@ -8,7 +8,7 @@ per-product function forwarding this call would be a shim rather than a seam.
 
 WHY AN INTERPRETER, not Docker. The checker needs to SEE the product's installed dependencies, or every
 third-party import degrades into a blanket exception and the gate stops meaning anything. So the one
-thing this task has to get right is WHICH interpreter it asks. Two shapes exist among the *ctl products
+thing this command has to get right is WHICH interpreter it asks. Two shapes exist among the *ctl products
 and both are served by one parameter:
 
   - the HOST VENV, which is the default. The orchestrator itself runs in it, so `sys.executable` is
@@ -74,13 +74,13 @@ config at the top names nothing.
 WHY THE TOOL IS AN EXTRA. mypy is not a runtime dependency of the kernel - a product that never
 declares this command should not inherit a constraint on which type checker it may install. It lives in
 `simplon[typecheck]` instead, which means the checker can legitimately be absent from the interpreter
-this task points at. That is a SETUP error, not a finding, and the two must not look alike: a gate that
+this command points at. That is a SETUP error, not a finding, and the two must not look alike: a gate that
 reports "mypy found problems" when mypy was never installed teaches a product to distrust it.
 
 WHY A CONFIG FILE IS REQUIRED. mypy without one checks whatever it is pointed at, with defaults nobody
 wrote down. A gate whose rules are implicit cannot be argued with when it goes red, and the first
 argument it loses is its own existence. The file is the product's stated position - which layers are
-covered, what is exempt, and the reason for each - so this task refuses rather than inventing one.
+covered, what is exempt, and the reason for each - so this command refuses rather than inventing one.
 """
 from __future__ import annotations
 

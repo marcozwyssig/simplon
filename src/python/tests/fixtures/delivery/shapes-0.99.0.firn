@@ -1,0 +1,446 @@
+// shapes: a manifest nobody ships, holding every value shape the reachable manifests hold and a few they do not.
+//
+//   indented text keeps its indentation
+// the name
+package product.shapes
+
+shapes typeOf simplon.manifest.Product {
+  // above ci
+  main_queue = "single"
+
+  take_over = true
+
+  // by its path
+  prepare = product.shapes.shapes.support.ready
+
+  ci build {
+    // above commands
+    // above the first command
+    // behind a key
+    run pack {
+      help = "Pack it.\n\nTwo paragraphs, a \"quote\", a back\\slash and a\ttab; ${x} and @@y@@."
+      task = product.shapes.shapes.pack
+      output directory {
+        artifact = product.shapes.shapes.dist
+      }
+      with level {
+        number = 3
+      }
+      with dry {
+        flag = false
+      }
+      with name {
+        text = ""
+      }
+      with none {
+        empty = simplon.pipeline.Empty.null
+      }
+      with map {
+        empty = simplon.pipeline.Empty.map
+      }
+      with list {
+        empty = simplon.pipeline.Empty.list
+      }
+      with offset {
+        number = -2
+      }
+    }
+    run notes {
+      task = product.shapes.shapes.task-notes
+      output file {
+        artifact = product.shapes.shapes.notes
+      }
+      // a comment that closes `notes`
+    }
+    // a comment that stands above `all`
+    plan all {
+      help = "Build everything."
+      depends_on = product.shapes.shapes.build.pack, product.shapes.shapes.build.notes
+      parallel = true
+      keep_awake = false
+    }
+  }
+
+  ci test {
+    run unit {
+      help = "Unit tests."
+      task = simplon.catalogue.test_gate
+      ci {
+        after_take_over = true
+      }
+      with name {
+        text = "unit"
+      }
+    }
+    run pack {
+      help = "Check the pack."
+      task = product.shapes.shapes.check
+      input directory {
+        artifact = product.shapes.shapes.dist
+      }
+    }
+    plan every {
+      help = "Every test."
+      stop_on_failure = true
+      // the qualified name of a word that is unique, and one that is not
+      entry depends_on {
+        texts = "test unit"
+        // above an element
+        // behind an element
+        texts = "test pack"
+      }
+    }
+  }
+
+  default = "dev"
+
+  environments dev {
+    backend = "local"
+  }
+  // the common half of the sites
+  environments prod {
+    backend = "portainer"
+    stack = "shapes"
+    required = "NAME", "PASSWORD"
+    secret = "PASSWORD"
+    sites a {
+      carrier = "box-a"
+    }
+    // two that are called like a key of the environment
+    sites proxy {
+      carrier = "box-b"
+      stack = "shapes-proxy"
+    }
+    sites container {
+    }
+    // another version
+    sites b-2 {
+      carrier = "box-b"
+      required = "NAME", "PASSWORD", "REGION"
+      // stays behind
+      deploys = "v1.3.0"
+      directories {
+        path = "/srv/b"
+        entry owner {
+          text = "1000"
+        }
+      }
+      proxy {
+        host = "b.example.org"
+        port = 8081
+      }
+    }
+    sites on {
+    }
+  }
+
+  support support {
+    run ready {
+      help = "Get ready: \"now\"."
+      task = product.shapes.shapes.ready
+    }
+  }
+
+  artifacts dist typeOf simplon.vocabulary.Directory {
+    path = "build/dist"
+  }
+
+  artifacts notes typeOf simplon.vocabulary.File {
+    path = "build/notes.md"
+  }
+
+  artifacts vendor_tool_bin typeOf simplon.vocabulary.File {
+    key = "vendor/tool.bin"
+    path = "build/tool"
+  }
+
+  // above the kind, which is no line of the model
+  artifacts image typeOf simplon.vocabulary.Image {
+    platforms = "linux/amd64", "linux/arm64"
+    // above a table
+    // behind a table
+    build_args VERSION {
+      text = "3"
+    }
+    build_args a_b {
+      key = "a.b"
+      number = 1
+    }
+    name {
+      entry any {
+        texts = "thing"
+      }
+    }
+    // a number where the kind has a text
+    entry tag {
+      number = 3
+    }
+    // a list with nothing in it
+    entry contexts {
+      empty = simplon.pipeline.Empty.list
+    }
+  }
+
+  artifacts library typeOf simplon.vocabulary.Maven {
+    group = "org.example"
+    modules {
+      texts = "one", "two"
+    }
+  }
+
+  artifacts tool typeOf simplon.vocabulary.File {
+    path = "build/tool.bin"
+    url = "https://github.com/o/n/releases/download/v1/tool.bin"
+    token_from = "TOOLS_TOKEN"
+  }
+
+  generated {
+    entry completion {
+      path = "deploy/shapes.bash"
+      by = "support completion"
+    }
+  }
+
+  // a number the kernel reads as one
+  layout {
+    template = 1
+  }
+
+  // a section that is a scalar
+  output {
+    text = "build"
+  }
+
+  suites {
+    // behind an element of a list of records
+    gates unit {
+      suite = "tests/unit"
+      args = true
+    }
+    gates {
+      name = "ci/deep"
+      suite = "tests/deep"
+    }
+  }
+
+  system_packages {
+  }
+
+  tasks pack {
+    body = "shapes.cli:pack"
+    output directory {
+      accepts = simplon.vocabulary.Directory
+    }
+    help = "Pack it.  # not a comment\n\nReally.\n"
+    params level {
+      help = "how hard"
+      short = "-l"
+    }
+    params dry {
+      help = "write nothing"
+    }
+  }
+
+  tasks task-notes {
+    key = "notes"
+    body = "shapes.cli:notes"
+    output file {
+      accepts = simplon.vocabulary.File
+    }
+    help = "Write notes."
+    unattended = true
+  }
+
+  tasks check {
+    body = "shapes.cli:check"
+    input directory {
+      accepts = simplon.vocabulary.Directory
+    }
+    help = "Check."
+  }
+
+  tasks ready {
+    body = "shapes.cli:ready"
+    help = "Ready."
+  }
+
+  // a section of the product's own, called what a group is called
+  data build_data {
+    entry yes {
+      text = "a word YAML 1.1 reads as a flag"
+    }
+    entry on {
+      item {
+        number = 1
+      }
+      item {
+        flag = true
+      }
+      item {
+        empty = simplon.pipeline.Empty.null
+      }
+      item {
+        text = "true"
+      }
+      item {
+        text = "1"
+      }
+      item {
+        text = ""
+      }
+      item {
+        empty = simplon.pipeline.Empty.map
+      }
+      item {
+        empty = simplon.pipeline.Empty.list
+      }
+    }
+    entry true-ish {
+      text = "no"
+    }
+    entry text {
+      text = "a key named like a property"
+    }
+    entry entry {
+      entry key {
+        entry key {
+          text = "deep"
+        }
+      }
+    }
+    entry package {
+      text = "007x"
+    }
+    entry _ {
+      key = ""
+      text = "an empty key"
+    }
+    entry a_b_c_d {
+      key = "a b/c.d"
+      number = 0
+    }
+    entry _n_ {
+      key = "ünï"
+      text = "ä → 𝔘"
+    }
+  }
+
+  data release {
+    entry url {
+      text = "https://example.org/#fragment"
+    }
+    entry again {
+      entry yes {
+        text = "a word YAML 1.1 reads as a flag"
+      }
+      entry on {
+        item {
+          number = 1
+        }
+        item {
+          flag = true
+        }
+        item {
+          empty = simplon.pipeline.Empty.null
+        }
+        item {
+          text = "true"
+        }
+        item {
+          text = "1"
+        }
+        item {
+          text = ""
+        }
+        item {
+          empty = simplon.pipeline.Empty.map
+        }
+        item {
+          empty = simplon.pipeline.Empty.list
+        }
+      }
+      entry true-ish {
+        text = "no"
+      }
+      entry text {
+        text = "a key named like a property"
+      }
+      entry entry {
+        entry key {
+          entry key {
+            text = "deep"
+          }
+        }
+      }
+      entry package {
+        text = "007x"
+      }
+      entry _ {
+        key = ""
+        text = "an empty key"
+      }
+      entry a_b_c_d {
+        key = "a b/c.d"
+        number = 0
+      }
+      entry _n_ {
+        key = "ünï"
+        text = "ä → 𝔘"
+      }
+    }
+  }
+
+  data data-pack {
+    key = "pack"
+    item {
+      item {
+        text = "a"
+      }
+      item {
+        item {
+          text = "b"
+        }
+        item {
+          number = 1
+        }
+      }
+    }
+    item {
+      entry x {
+        number = 1
+      }
+      entry y {
+        entry z {
+          texts = "a", "b"
+        }
+      }
+    }
+    // above a scalar
+    item {
+      entry plain_text_with_a_colon {
+        key = "plain text with a colon"
+        text = "no"
+      }
+    }
+  }
+
+  data texts {
+    // first
+    texts = "one"
+    // second
+    texts = "two # not a comment", "three\nlines\n"
+  }
+
+  data number {
+    number = 42
+  }
+
+  data off_switch {
+    flag = false
+  }
+
+  data nothing {
+    empty = simplon.pipeline.Empty.null
+  }
+  // the last line
+}

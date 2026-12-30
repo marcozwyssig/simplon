@@ -38,7 +38,7 @@ class _Host:
 def guard(monkeypatch, tmp_path, capsys):
     """Run the guard over a canned host and hand back (rc, the host, what it printed)."""
     def run(host: _Host, manifest=None, **env):
-        (tmp_path / "shop.yaml").write_text(yaml.safe_dump({"product": "shop", **(manifest or {})}), encoding="utf-8")
+        (tmp_path / "shop.yaml").write_text(yaml.safe_dump({"product": "shop", "words": 2, **(manifest or {})}), encoding="utf-8")
         monkeypatch.setattr(context, "_current", ProductContext("shop", tmp_path, tmp_path / "shop.yaml"))
         for name in PINS.values():
             monkeypatch.delenv(name, raising=False)

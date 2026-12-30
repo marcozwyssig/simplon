@@ -21,7 +21,7 @@ but files, directories and links, or holds a link that leads out of it is refuse
 holds a hand-off to, and setuid and setgid bits are dropped as they are there.
 
 WHAT THIS DOES NOT DO. A build still decides what its own output contains. Named caches (`caches:`) outlive the copy
-as they outlive the tree. A task that runs its tool on the host, or a product's own code that starts a container, is
+as they outlive the tree. A command that runs its tool on the host, or a product's own code that starts a container, is
 not run in a copy.
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ from simplon.adapters.tools import BIN_DIR
 from simplon.kernel import log
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest.layout import validate_relative_dir
-from simplon.model.command import TaskCommand
+from simplon.model.work import Task
 from simplon.tasks import gitops, handoff
 
 #: Set to `ON` by a generated workflow in a job that can publish. The launcher's container route passes every
@@ -46,7 +46,7 @@ from simplon.tasks import gitops, handoff
 ENV = "DELIVERY_BUILD_COPY"
 ON = "1"
 
-#: The one task whose output no parameter of its own names, so that only `produces:` says what comes back.
+#: The one command whose output no parameter of its own names, so that only `produces:` says what comes back.
 DECLARES_ITS_OUTPUT = "toolchain:run"
 
 #: Where the copies lie, below the output root.
@@ -144,16 +144,16 @@ def tree(where: str, returns: Sequence[str]) -> Iterator[Tree]:
         held.discard()
 
 
-def _spec(command: str) -> TaskCommand | None:
-    """The command typed as `command`, when the manifest has it and it runs a task."""
+def _spec(command: str) -> Task | None:
+    """The task typed as `command`, when the manifest has it and it runs a command."""
     ctx = context.current()
     words = tuple(command.split())
     if words and words[0] == context.launcher(ctx.name):
         words = words[1:]
     manifest = ctx.manifest()
-    spec = next((spec for group, members in manifest.commands.items() for name, spec in members.items()
+    spec = next((spec for group, members in manifest.tasks.items() for name, spec in members.items()
                  if words in ((*group.split("."), name), manifest.cli_words(group, name))), None)
-    return spec if isinstance(spec, TaskCommand) else None
+    return spec if isinstance(spec, Task) else None
 
 
 def declared_by(command: str) -> tuple[str, ...]:
@@ -166,12 +166,12 @@ def declared_by(command: str) -> tuple[str, ...]:
 
 def outputs_of(command: str) -> tuple[str, ...]:
     """The paths of the artifacts the command typed as `command` declares under `produces:`, which is what comes back
-    for a task that takes no output path itself (`toolchain:run`). A ValueError where the command is not found or
+    for a command that takes no output path itself (`toolchain:run`). A ValueError where the task is not found or
     declares none: its work would be thrown away with the copy, and the run would be green."""
     ctx = context.current()
     spec = _spec(command)
     if spec is None:
-        raise ValueError(f"'{command}' is no command of {ctx.manifest_path.name} that runs a task, so what it writes is "
+        raise ValueError(f"'{command}' is no task of {ctx.manifest_path.name} that runs a command, so what it writes is "
                          f"not known, and in this job a build runs in a throwaway copy of the tree ({ENV})")
     found = produced(spec, artifactsection.declared(ctx.manifest_data()))
     if not found:
@@ -186,7 +186,7 @@ NO_OUTPUT = ("declares no output, and in a job that can publish a container buil
              "(`kind: directory` or `kind: file`) and bind it with `produces: { out: <artifact> }`")
 
 
-def produced(spec: TaskCommand, artifacts: Mapping[str, artifactsection.Declared]) -> tuple[str, ...]:
+def produced(spec: Task, artifacts: Mapping[str, artifactsection.Declared]) -> tuple[str, ...]:
     """The `path:` of every artifact `spec` produces that has one."""
     return tuple(artifacts[name].path for names in spec.produces.values() for name in names
                  if name in artifacts and artifacts[name].path)

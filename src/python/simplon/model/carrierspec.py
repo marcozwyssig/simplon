@@ -1,7 +1,7 @@
 """What an environment is realised ON, named once and pointed at many times (si#5).
 
 THE NAME IS `carrierspec` AND NOT `carriers`, which is si#37's rule rather than a preference: a promised
-module may not share a name with a task body, and `simplon.tasks.carrier` is the body that builds one.
+module may not share a name with a command body, and `simplon.tasks.carrier` is the body that builds one.
 `simplon.images` against `simplon.tasks.image` were one character of path apart and the reader at the
 call site had nothing to go on; the library half is the half that gets renamed, because it is the half a
 product types. The manifest section is still `carriers:` - what is renamed is the module, not the

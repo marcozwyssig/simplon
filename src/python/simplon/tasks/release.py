@@ -60,7 +60,7 @@ VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 #: pointer (`releasepipeline.HANDS_NEWEST`): `true` when the version is the highest release version on origin,
 #: `false` when it is not. `newest` reads it.
 NEWEST_ENV = "RELEASE_NEWEST"
-#: The tasks whose `also:` names tags every release moves (si#994, si#1163). They are handed `NEWEST_ENV` only where a
+#: The commands whose `also:` names tags every release moves (si#994, si#1163). They are handed `NEWEST_ENV` only where a
 #: command sets `also:`: under its version alone, a publish moves no pointer.
 TAKES_ALSO: tuple[str, ...] = manifest_load.TAKES_ALSO
 
@@ -131,7 +131,7 @@ def newest(tag: str, *, dry_run: bool = False) -> bool | None:
     `false` is final, because a higher version does not go away. A handed `true` is asked again here (si#1322):
     "Re-run failed jobs" hands over the first attempt's answer, and a newer release may be out since. A `dry_run`
     takes it as it is: a rehearsal moves nothing, and its step is handed no token to ask a private repository with.
-    The container route carries it because the name is derived for the tasks that read it (`newest_roles`), and a
+    The container route carries it because the name is derived for the commands that read it (`newest_roles`), and a
     launcher rendered without it is told it is stale. Without it - a run by hand - origin's tags are asked here, by
     the same rule. A value that is neither `true` nor `false` is a broken hand-over and refused, not read as either."""
     handed = os.environ.get(NEWEST_ENV, "")
@@ -543,7 +543,7 @@ def variable_roles() -> dict[str, str]:
 
 
 def newest_roles() -> dict[str, str]:
-    """si#1193: what the tasks `releasepipeline.HANDS_NEWEST` names read out of their environment that the release job
+    """si#1193: what the commands `releasepipeline.HANDS_NEWEST` names read out of their environment that the release job
     hands them - its decision whether the version is the newest release, plain. Derived onto the launcher's list and
     those commands' keep-lists as `variable_roles` is for `release:tag`, so the container route carries it."""
     return {NEWEST_ENV: secrets.PLAIN}

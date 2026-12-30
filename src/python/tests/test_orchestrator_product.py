@@ -31,7 +31,8 @@ def _factory(rc_by_cmd: dict[str, int] | None = None):
 # impl-less aggregate whose plan is (install, build, up, seed).
 
 _DEPS_MANIFEST = """
-tasks:
+words: 2
+commands:
   install: { impl: "demo.impls:install", help: "Install host prereqs." }
   build: { impl: "demo.impls:build", help: "Build the artefacts." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
@@ -39,15 +40,15 @@ tasks:
 
 ci:
   build:
-    commands:
-      install: { task: "install" }
-      build: { task: "build" }
+    tasks:
+      install: { command: "install" }
+      build: { command: "build" }
       prep: { help: "Install + build.", depends_on: ["install", "build"] }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
-      seed: { task: "seed" }
+    tasks:
+      up: { command: "up" }
+      seed: { command: "seed" }
       bringup: { help: "Full bring-up.", depends_on: ["prep", "up", "seed"] }
 """
 
@@ -171,19 +172,20 @@ def test_run_command_disambiguates_an_ambiguous_root_via_the_group_keyword(monke
     factory, built = _factory()
     ctx = product.StepFactoryContext("demo", factory)
     text = """
-tasks:
+words: 2
+commands:
   unit: { impl: "demo.impls:unit", help: "Unit gate." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
+    tasks:
+      unit: { command: "unit" }
       all: { help: "Every test stage.", depends_on: ["unit"] }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
       all: { help: "Full bring-up.", depends_on: ["up"] }
 """
     mf = manifest_load(text)
@@ -280,19 +282,20 @@ def test_run_command_lines_up_steps_and_tree_leaves_index_for_index(monkeypatch)
 
 
 _TWO_ALLS_MANIFEST = """
-tasks:
+words: 2
+commands:
   unit: { impl: "demo.impls:unit", help: "Unit gate." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
+    tasks:
+      unit: { command: "unit" }
       all: { help: "Every test stage.", depends_on: ["unit"] }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
       all: { help: "Full bring-up.", depends_on: ["up"] }
 """
 
@@ -405,7 +408,8 @@ def test_a_dropped_plan_tree_is_warned_about_before_the_first_step_runs(monkeypa
 # spelling of that command rather than by the words of the path.
 
 _QUALIFIED_MANIFEST = """
-tasks:
+words: 2
+commands:
   t: { impl: "demo.impls:t", help: "Build the toolchain image." }
   p: { impl: "demo.impls:p", help: "Pin the toolchain." }
   l: { impl: "demo.impls:l", help: "Lint." }
@@ -413,25 +417,25 @@ tasks:
 
 ci:
   build:
-    commands:
-      toolchain: { task: t }
+    tasks:
+      toolchain: { command: t }
   lint:
-    commands:
-      lint: { task: l }
+    tasks:
+      lint: { command: l }
   pack:
-    commands:
-      pack: { task: k }
-      diff: { task: k, help: "Diff." }
+    tasks:
+      pack: { command: k }
+      diff: { command: k, help: "Diff." }
   test:
-    commands:
-      lint: { task: l, help: "Lint the tests." }
-      pack: { task: k, help: "Pack the tests." }
+    tasks:
+      lint: { command: l, help: "Lint the tests." }
+      pack: { command: k, help: "Pack the tests." }
 support:
-  commands:
-    toolchain: { task: p }
+  tasks:
+    toolchain: { command: p }
 cd:
   deploy:
-    commands:
+    tasks:
       dev: { help: "Bring up a dev box.", depends_on: ["build toolchain", "lint lint", "pack pack"] }
 """
 

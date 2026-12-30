@@ -74,7 +74,7 @@ def _firn_tag(image: str) -> str | None:
     return tag if repository == FIRN_IMAGE_REPOSITORY else None
 
 
-def firn_commands(data: Mapping[str, object]) -> list[tuple[str, Mapping[str, object], str, str]]:
+def firn_tasks(data: Mapping[str, object]) -> list[tuple[str, Mapping[str, object], str, str]]:
     """The commands of a raw manifest document that run firn's image, in manifest order, as `(where, with,
     image, tag)`: `where` names the command as a person types it, `tag` is "" for an image with no tag. A `cwd`
     that is neither a string nor null is refused here, on the manifest alone, where the refusal census walks;
@@ -93,7 +93,7 @@ def firn_commands(data: Mapping[str, object]) -> list[tuple[str, Mapping[str, ob
             where = " ".join([*(parts[1:] if parts[0] in ("ci", "cd") else parts), str(name)])
             cwd = spec["with"].get("cwd")
             if cwd is not None and not isinstance(cwd, str):
-                raise ValueError(f"command '{where}' has `with: cwd: {cwd!r}`, which is not a folder name")
+                raise ValueError(f"task '{where}' has `with: cwd: {cwd!r}`, which is not a folder name")
             found.append((where, spec["with"], image, tag))
     return found
 
@@ -105,9 +105,9 @@ def pinned_tag(data: Mapping[str, object], source: str) -> str:
     editor follows the model's firn, and two of them leave nothing to follow.
     """
     found: dict[str, list[str]] = {}
-    for where, _, image, tag in firn_commands(data):
+    for where, _, image, tag in firn_tasks(data):
         if not tag:
-            raise ValueError(f"{source}: command '{where}' runs {image}, which has no tag - the firn "
+            raise ValueError(f"{source}: task '{where}' runs {image}, which has no tag - the firn "
                              f"release the editor comes from is named by the tag. Write "
                              f"{FIRN_IMAGE_REPOSITORY}:<tag>@sha256:... to keep the digest")
         found.setdefault(tag, []).append(where)

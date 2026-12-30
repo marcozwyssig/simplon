@@ -21,19 +21,20 @@ from conftest import ROOT
 
 TEXT = """
 product: demo
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/o, repository: app, dockerfile: Dockerfile, context: . }
   app-checked: { kind: test-result, path: build/test/app.json }
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: app } }
+    tasks:
+      image: { command: "build:image", produces: { image: app } }
   test:
-    commands:
-      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+    tasks:
+      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
   release:
-    commands:
-      push-image: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }
+    tasks:
+      push-image: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
 """
 
 LOADED = manifest_mod.load(TEXT, catalogue=catalogue_mod.load(), manifest_path="demo.yaml")
@@ -230,9 +231,9 @@ def test_a_workflow_with_no_edge_across_jobs_renders_as_it_did():
 
 def test_an_aggregate_step_hands_over_what_its_leaves_produce():
     # arrange: an aggregate over the test leaf, run in the test job
-    text = TEXT.replace("  test:\n    commands:\n",
-                        "  test:\n    commands:\n      all: { depends_on: [check], help: \"Every test.\" }\n"
-                        ).replace("      image: { task: \"test:image\"", "      check: { task: \"test:image\"")
+    text = TEXT.replace("  test:\n    tasks:\n",
+                        "  test:\n    tasks:\n      all: { depends_on: [check], help: \"Every test.\" }\n"
+                        ).replace("      image: { command: \"test:image\"", "      check: { command: \"test:image\"")
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="demo.yaml")
     body = SPLIT.replace("- command: test image", "- command: test all")
     picked = next(w for w in workflowgen.parse(yaml.safe_load(textwrap.dedent(body))) if w.key == "ci")

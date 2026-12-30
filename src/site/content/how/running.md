@@ -68,9 +68,9 @@ a terminal they draw them the same way (si#1335):
 - **`deploy:carrier` still shows a new API token once.** It appears on the terminal after the UI has closed,
   and in no log.
 
-### Which tasks draw their phases
+### Which commands draw their phases
 
-| task | drawn | phases, or why not |
+| command | drawn | phases, or why not |
 |---|---|---|
 | `deploy:carrier` | yes | storage, machine, address, docker; a carrier that is only a machine ends after the second |
 | `deploy:up` on `portainer` | yes | directories (when the environment declares some), registry, stack |
@@ -86,7 +86,7 @@ a terminal they draw them the same way (si#1335):
 | `runner:privileges`, `runner:disk-hygiene`, `runner:arm64` | no | run once per host, and what they changed is the answer |
 | `support:sources`, `support:nexus`, `support:toolchain` | no | a few lines each, and those are the answer |
 | `release:check` | no | many quick questions, and the list of answers is the result |
-| the other `build:`, `docs:`, `test:` and `release:` tasks | no | one tool or one upload, with short checks around it |
+| the other `build:`, `test:` and `release:` commands | no | one tool or one upload, with short checks around it |
 
 ### Phases in a product's own command
 

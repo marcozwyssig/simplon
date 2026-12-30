@@ -22,7 +22,8 @@ START = "ghcr.io/o/firn:v1"
 #: build and a publish, the release's site, a rollout and a declared job: every kind of job the kernel writes on Linux.
 PRODUCT = """
 product: app
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true }
 artifacts:
   app: { kind: image, registry: ghcr.io/owner, repository: app, dockerfile: Dockerfile, context: ".",
@@ -33,27 +34,27 @@ artifacts:
   app-release: { kind: release }
 ci:
   build:
-    commands:
-      build: { task: "build:image", produces: { image: app, archive: app-oci } }
-      wheel: { task: "toolchain:run", unattended: true, produces: { out: dist }, with: { command: "true" } }
-      site: { task: "docs:site" }
+    tasks:
+      build: { command: "build:image", produces: { image: app, archive: app-oci } }
+      wheel: { command: "toolchain:run", unattended: true, produces: { out: dist }, with: { command: "true" } }
+      site: { command: "build:site" }
   test:
-    commands:
-      unit: { task: ship, ci: { python: ["3.14"] } }
-      wheel: { task: "test:wheel", consumes: { wheel: dist }, ci: { python: ["3.14"] },
+    tasks:
+      unit: { command: ship, ci: { python: ["3.14"] } }
+      wheel: { command: "test:wheel", consumes: { wheel: dist }, ci: { python: ["3.14"] },
                with: { argv: "app --help", expect: "usage" } }
-      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
+      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
                with: { argv: "app --help", expect: "usage" } }
-      system: { task: ship }
-      lab: { task: ship }
+      system: { command: ship }
+      lab: { command: ship }
       lab-all: { depends_on: [lab], ci: { gate: { label: needs-lab } }, help: l }
       nightly: { depends_on: [system], ci: { cadence: nightly }, help: n }
   release:
-    commands:
-      check: { task: "release:check" }
-      tag: { task: "release:tag" }
+    tasks:
+      check: { command: "release:check" }
+      tag: { command: "release:tag" }
       image:
-        task: "release:image"
+        command: "release:image"
         consumes: { image: app, archive: app-oci, evidence: [app-checked] }
         with: { also: [latest] }
       all: { depends_on: [check, tag], passes: [tag], produces: { release: app-release }, stop_on_failure: true,
@@ -71,8 +72,8 @@ workflows:
 """
 SELF_HOSTED = PRODUCT + "runner: { kind: self-hosted-debian, labels: ghr-9 }\n"
 #: A command that runs a pinned private image, which a job of ci.yml then keeps a login for (si#1130).
-PINNED = SELF_HOSTED.replace("      system: { task: ship }\n", "      system: { task: ship }\n"
-                             '      model: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/tool:v2" } }\n')
+PINNED = SELF_HOSTED.replace("      system: { command: ship }\n", "      system: { command: ship }\n"
+                             '      model: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/tool:v2" } }\n')
 #: The release itself runs that image, which its own pull step (si#1135) used to fetch after the first start.
 RELEASE_RUNS_IT = PINNED.replace("depends_on: [check, tag]", "depends_on: [release check, test model, release tag]")
 
@@ -187,8 +188,8 @@ def test_an_image_on_another_registry_is_not_asked_of_ghcr_io(tmp_path):
     assert [name for name, job, _ in _jobs(_texts(PRODUCT, "registry.example/firn:v1", tmp_path)) if _asks(job)] == []
 
 
-_DERIVED_CELLS = PRODUCT.replace("      system: { task: ship }\n", "      system: { task: ship }\n"
-                                 "      cells: { task: ship, ci: { platforms: [linux-x64, macos-arm64] } }\n")
+_DERIVED_CELLS = PRODUCT.replace("      system: { command: ship }\n", "      system: { command: ship }\n"
+                                 "      cells: { command: ship, ci: { platforms: [linux-x64, macos-arm64] } }\n")
 _WINDOWS = PRODUCT.replace("typed: { runs-on: ubuntu-latest", "typed: { runs-on: windows-latest")
 _OWN_MATRIX = PRODUCT.replace("typed: { runs-on: ubuntu-latest,", "typed: { runs-on: \"${{ matrix.os }}\", "
                               "strategy: { matrix: { os: [ubuntu-latest, macos-15-intel] } },")

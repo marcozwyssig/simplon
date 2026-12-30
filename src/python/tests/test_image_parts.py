@@ -23,6 +23,7 @@ INDEX = "application/vnd.oci.image.index.v1+json"
 MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/owner, repository: app, dockerfile: Dockerfile, context: ., tag: "1", platforms: [linux/amd64, linux/arm64] }
   app-oci: { kind: directory, path: build/oci }

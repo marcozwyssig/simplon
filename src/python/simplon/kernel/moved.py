@@ -13,7 +13,8 @@ AND A REMOVED PATH IS A TOMBSTONE, NOT A BARE MISS (si#473). In the same release
 `simplon.domain` into `simplon.model` and `simplon.manifest` with no alias window. So that a product
 bumping past both does not have to guess, every removed path - si#399's and `domain`'s - is in `GONE`:
 its import still fails, as a `GoneError` (a `ModuleNotFoundError`), and the message names the new home.
-The tombstones stand through the release `GONE_DUE_AFTER` names.
+Each entry says the release that removed the path; how long the tombstones stand is another number, and
+`GONE_DUE_AFTER` names it.
 
 AN ALIAS, NOT A STUB FILE, and the difference is a measured defect (Marco, 2026-10-13). The 0.4 tombstones
 were modules of their own that served attributes through `__getattr__`. Products patch the kernel by
@@ -35,7 +36,9 @@ import importlib.abc
 import importlib.machinery
 import sys
 import warnings
+from collections.abc import Mapping
 from types import ModuleType
+from typing import NamedTuple
 
 #: Old import path (relative to `simplon`) -> the module's new home. EMPTY SINCE 0.33.0 (si#470): the 65
 #: paths si#399 moved were promised through 0.32 and came out on that deadline. The record stays, empty,
@@ -56,24 +59,54 @@ DISSOLVED: frozenset[str] = frozenset()
 MOVED_DUE_AFTER = (0, 32)
 
 
+class Gone(NamedTuple):
+    """Where a removed module's contents live now, and since which release the old path is gone. `names` is what
+    the new module calls a name of the old one, for each name that changed."""
+
+    home: str
+    removed_in: str
+    names: Mapping[str, str] = {}
+
+
 #: Old import path (relative to `simplon`) -> where the module lives now: the TOMBSTONES (si#473). An old
 #: path here does not import, but its failure says where the module went instead of the bare "No module
-#: named". EMPTY SINCE 0.34.0 (si#485): si#399's 65 paths, `domain`'s split and `tasks.tasks` stood here
-#: through 0.33, the release that removed them, and came out on that deadline. An old path is now a plain
-#: `ModuleNotFoundError`; `with-what/surface.md` keeps the table of where each one went. The record stays,
-#: empty, for the next removal.
-GONE: dict[str, str] = {}
+#: named". si#399's 65 paths, `domain`'s split and `tasks.tasks` stood here through 0.33 and came out in
+#: 0.34.0 (si#485); `with-what/surface.md` keeps the table of where each one went.
+#:
+#: si#1422 swapped two words: a command is what simplon offers, a task is what a product has of it. So `Task` and
+#: `Command` both exist in `model.work` with the OTHER meaning, and an old import that found one would be wrong in
+#: silence. That is why the module has a new name, and why these two entries carry `names`.
+GONE: dict[str, Gone] = {
+    "model.command": Gone("simplon.model.work", "0.100.0", {
+        "Command": "TaskBase", "TaskCommand": "Task", "AggregateCommand": "AggregateTask",
+        "ReleaseCommand": "ReleaseTask"}),
+    "model.task": Gone("simplon.model.work", "0.100.0", {"Task": "Command", "task_class": "command_class"}),
+    # The catalogue's classes for the coordinates of `docs:`, which moved into the groups with them.
+    "tasks.docs_site": Gone("simplon.tasks.build_site", "0.100.0", {"DocsSite": "BuildSite"}),
+    "tasks.docs_reference": Gone("simplon.tasks.build_cli_reference", "0.100.0", {"DocsReference": "BuildCliReference"}),
+    "tasks.docs_acceptance": Gone("simplon.tasks.build_acceptance_page", "0.100.0", {"DocsAcceptance": "BuildAcceptancePage"}),
+    "tasks.docs_render": Gone("simplon.tasks.build_documents", "0.100.0", {"DocsRender": "BuildDocuments"}),
+    "tasks.docs_workflows_census": Gone("simplon.tasks.support_workflows_census", "0.100.0",
+                                        {"DocsWorkflowsCensus": "SupportWorkflowsCensus"}),
+    # Names and not modules: `kernel.plan` and `manifest.load` are still there and ask this table themselves.
+    "kernel.plan.CommandDecl": Gone("simplon.kernel.plan.TaskDecl", "0.100.0"),
+    # The loader imported these for itself, and products took them from there.
+    "manifest.load.TaskCommand": Gone("simplon.model.work.Task", "0.100.0"),
+    "manifest.load.AggregateCommand": Gone("simplon.model.work.AggregateTask", "0.100.0"),
+    "manifest.load.ReleaseCommand": Gone("simplon.model.work.ReleaseTask", "0.100.0"),
+    "manifest.load.Command": Gone("simplon.model.work.TaskBase", "0.100.0"),
+}
 
 #: Packages that no longer exist, and whose every old child is a tombstone above: importing one fails
 #: naming where each of its modules went. Empty since 0.34.0 with `GONE`; si#473's were `domain`,
 #: `orchestrator` and `orchestrator.model`.
 GONE_PACKAGES: frozenset[str] = frozenset()
 
-#: The (major, minor) after which the tombstones themselves go: they stood through 0.33, and 0.34.0 is the
-#: first release without them (Marco, 2026-10-16). That promise was kept (si#485); the pair stays as its
-#: record until the next removal names its own. `test_surface.py` turns red on the release run of the first
-#: minor past this pair while `GONE` is not empty.
-GONE_DUE_AFTER = (0, 33)
+#: The last (major, minor) that still carries the tombstones. Not the release that removed the paths: each entry of
+#: `GONE` says that itself. Ten minors, because a notice reaches only a product that runs a release carrying it, and
+#: products skip releases. `test_surface.py` turns red on the release run of the first minor past this pair while
+#: `GONE` is not empty.
+GONE_DUE_AFTER = (0, 110)
 
 
 class GoneError(ModuleNotFoundError):
@@ -84,12 +117,17 @@ class GoneError(ModuleNotFoundError):
 def gone_message(old: str) -> str:
     """The one wording a tombstone fails with. Single source, pinned by the tests."""
     rel = old.removeprefix("simplon.")
-    removed = "{}.{}.0".format(*GONE_DUE_AFTER)
     if rel in GONE:
-        return f"{old} has moved to {GONE[rel]}; import it from there. The old path was removed in {removed}."
-    children = ", ".join(f"simplon.{child} -> {GONE[child]}" for child in sorted(GONE)
-                         if child.startswith(rel + "."))
-    return f"{old} no longer exists; it was removed in {removed}. Its modules moved: {children}."
+        gone = GONE[rel]
+        names = ", ".join(f"`{before}` is `{after}`" for before, after in gone.names.items())
+        return (f"{old} has moved to {gone.home}; import it from there. The old path was removed in "
+                f"{gone.removed_in}." + (f" Names changed with it: {names}." if names else "")
+                + (" In a CLI module that `support tasks generate` wrote, `simplon manifest migrate` changes it, run at "
+                   "the product's root from the orchestrator's `.venv/bin/`." if rel.startswith("tasks.") else ""))
+    children = {child: GONE[child] for child in sorted(GONE) if child.startswith(rel + ".")}
+    removed = ", ".join(dict.fromkeys(gone.removed_in for gone in children.values()))
+    return (f"{old} no longer exists; it was removed in {removed}. Its modules moved: "
+            + ", ".join(f"simplon.{child} -> {gone.home}" for child, gone in children.items()) + ".")
 
 
 def moved_message(old: str, new: str) -> str:
@@ -147,7 +185,9 @@ class MovedFinder(importlib.abc.MetaPathFinder):
         if old in DISSOLVED:
             return importlib.machinery.ModuleSpec(fullname, _Dissolved(), is_package=True)
         if old in GONE or old in GONE_PACKAGES:
-            raise GoneError(gone_message(fullname), name=fullname)
+            # Without `name`: `from simplon.model import command` drops a ModuleNotFoundError whose `name` is the
+            # submodule it asked for, message and all, and says "cannot import name" instead.
+            raise GoneError(gone_message(fullname))
         return None
 
 

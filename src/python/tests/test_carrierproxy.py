@@ -799,7 +799,7 @@ def calls(monkeypatch, tmp_path):
 
     def write(proxy: object, carrier_proxy: bool = True) -> environments.Environment:
         document = _document(proxy, carrier_proxy)
-        (tmp_path / "p.yaml").write_text(json.dumps(document), encoding="utf-8")
+        (tmp_path / "p.yaml").write_text(json.dumps({"words": 2, **document}), encoding="utf-8")
         return environments.parse_data(document).environments["prod"]
 
     monkeypatch.setattr(context, "_current", context.ProductContext("p", tmp_path, tmp_path / "p.yaml"))
@@ -894,7 +894,7 @@ def ending(calls, monkeypatch, tmp_path):
             del prod["repository"]
             prod["compose"] = "compose.yml"
             (tmp_path / "compose.yml").write_text("services: {app: {image: 'ghcr.io/acme/app:1'}}", encoding="utf-8")
-        (tmp_path / "p.yaml").write_text(json.dumps(document), encoding="utf-8")
+        (tmp_path / "p.yaml").write_text(json.dumps({"words": 2, **document}), encoding="utf-8")
         env = environments.parse_data(document).environments["prod"]
         route = carrierproxy.of(env)
         proxy = Proxy(monkeypatch, [route])

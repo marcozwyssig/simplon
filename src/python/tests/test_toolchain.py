@@ -155,7 +155,7 @@ def test_the_executor_runs_the_assembled_line_and_returns_its_rc(monkeypatch, tm
     # The manifest is WRITTEN and not just named, because si#250 made the executor read it: the layout
     # says where inside the tree a containerised command runs, and a context pointing at a file that is
     # not there is not a product this command could ever have been reached through.
-    (tmp_path / "netctl.yaml").write_text("ci: {}\n", encoding="utf-8")
+    (tmp_path / "netctl.yaml").write_text("words: 2\nci: {}\n", encoding="utf-8")
     monkeypatch.setattr(context, "_current",
                         context.ProductContext("netctl", tmp_path, tmp_path / "netctl.yaml"))
     seen = []
@@ -185,7 +185,7 @@ def test_a_command_with_no_cache_never_asks_for_the_instance_section(monkeypatch
     # The manifest is WRITTEN and not just named, because si#250 made the executor read it: the layout
     # says where inside the tree a containerised command runs, and a context pointing at a file that is
     # not there is not a product this command could ever have been reached through.
-    (tmp_path / "netctl.yaml").write_text("ci: {}\n", encoding="utf-8")
+    (tmp_path / "netctl.yaml").write_text("words: 2\nci: {}\n", encoding="utf-8")
     monkeypatch.setattr(context, "_current",
                         context.ProductContext("netctl", tmp_path, tmp_path / "netctl.yaml"))
     monkeypatch.setattr(toolchain.docker, "user_args", lambda: [])
@@ -203,7 +203,7 @@ def test_a_command_WITH_a_cache_still_resolves_the_instance(monkeypatch, tmp_pat
     # The manifest is WRITTEN and not just named, because si#250 made the executor read it: the layout
     # says where inside the tree a containerised command runs, and a context pointing at a file that is
     # not there is not a product this command could ever have been reached through.
-    (tmp_path / "netctl.yaml").write_text("ci: {}\n", encoding="utf-8")
+    (tmp_path / "netctl.yaml").write_text("words: 2\nci: {}\n", encoding="utf-8")
     monkeypatch.setattr(context, "_current",
                         context.ProductContext("netctl", tmp_path, tmp_path / "netctl.yaml"))
     monkeypatch.setattr(toolchain.docker, "user_args", lambda: [])
@@ -227,7 +227,7 @@ def test_the_refusal_names_the_command_the_block_was_read_from(monkeypatch, tmp_
     # The manifest is WRITTEN and not just named, because si#250 made the executor read it: the layout
     # says where inside the tree a containerised command runs, and a context pointing at a file that is
     # not there is not a product this command could ever have been reached through.
-    (tmp_path / "netctl.yaml").write_text("ci: {}\n", encoding="utf-8")
+    (tmp_path / "netctl.yaml").write_text("words: 2\nci: {}\n", encoding="utf-8")
     monkeypatch.setattr(context, "_current",
                         context.ProductContext("netctl", tmp_path, tmp_path / "netctl.yaml"))
     monkeypatch.setattr(toolchain.log, "die", _boom)
@@ -288,7 +288,7 @@ def _run_line(monkeypatch, tmp_path, command_path, **with_):
     """The line `run_toolchain` hands docker for `command_path`, through the real `docker_argv`."""
     from simplon.manifest import context
     from simplon.kernel.run import Result
-    (tmp_path / "netctl.yaml").write_text("ci: {}\n", encoding="utf-8")
+    (tmp_path / "netctl.yaml").write_text("words: 2\nci: {}\n", encoding="utf-8")
     monkeypatch.setattr(context, "_current",
                         context.ProductContext("netctl", tmp_path, tmp_path / "netctl.yaml"))
     monkeypatch.setattr(toolchain.docker, "user_args", lambda: [])
@@ -575,7 +575,7 @@ def test_a_path_owned_by_someone_else_is_refused_before_any_mkdir(tmp_path):
 def test_invocation_returns_none_on_a_mount_fault(monkeypatch, tmp_path):
     # arrange
     from simplon.manifest import context
-    (tmp_path / "biz.yaml").write_text("ci: {}\n", encoding="utf-8")
+    (tmp_path / "biz.yaml").write_text("words: 2\nci: {}\n", encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext("biz", tmp_path, tmp_path / "biz.yaml"))
     (tmp_path / "build").mkdir()
     (tmp_path / "build/nm").write_text("x", encoding="utf-8")
@@ -604,7 +604,7 @@ def test_a_symlinked_source_out_of_the_tree_is_a_diagnosis_through_invocation(mo
     # arrange
     from simplon.manifest import context
     tree, outside = _tree_and_outside(tmp_path)
-    (tree / "biz.yaml").write_text("ci: {}\n", encoding="utf-8")
+    (tree / "biz.yaml").write_text("words: 2\nci: {}\n", encoding="utf-8")
     (tree / "lnk").symlink_to(outside)
     monkeypatch.setattr(context, "_current", context.ProductContext("biz", tree, tree / "biz.yaml"))
     errors = []

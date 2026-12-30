@@ -9,7 +9,7 @@ the merged-PR-name check (via gh) is the authoritative signal. `tag_verdict` (#3
 
 IT MOVED HERE FROM THE TOP LEVEL (#37). Nothing outside this directory ever imported it - measured
 across every repository that installs simplon, the importers are `simplon.tasks.vcs` and
-`simplon.tasks.release`, both neighbours - so it was the shared innards of two task bodies sitting where
+`simplon.tasks.release`, both neighbours - so it was the shared innards of two command bodies sitting where
 the kernel lives. It also carried the name `simplon.vcs`, one character of path away from
 `simplon.tasks.vcs`, the command body that calls it; `gitops` says which of the two is the mechanism
 without anybody having to open both. A tombstone at the old path says where it went (`simplon.cli.surface`).
@@ -78,7 +78,7 @@ def git(root: Path | str, *args: str, capture: bool = True, remote: bool = False
 
     `root` is explicit, never this module's `ROOT` by default: a caller that names no repository cannot
     run git in whatever the working directory is. The commands below pass `ROOT` (`configure()`); the
-    other tasks pass their own tree. What a failure MEANS stays with the caller: `releasenotes` raises
+    other commands pass their own tree. What a failure MEANS stays with the caller: `releasenotes` raises
     on one, `cli.bootstrap` reads one as "no answer", `generated` refuses an empty listing.
 
     `remote=True` for a call that talks to origin: it carries `remote_auth()`, and only it does.
@@ -147,7 +147,7 @@ def remote_auth() -> dict[str, str]:
     `http.<server>/.extraheader` for ONE git call; `{}` without one.
 
     Every generated job checks out with `persist-credentials: false` (si#622), so `.git/config` holds no token
-    for the build and test steps to read, and a task that talks to origin authenticates itself, the way
+    for the build and test steps to read, and a command that talks to origin authenticates itself, the way
     actions/checkout would have: `AUTHORIZATION: basic base64(x-access-token:<token>)`, scoped to the
     server's URL (`GITHUB_SERVER_URL`, github.com when unset). Through git's `GIT_CONFIG_*` environment
     (git 2.31) rather than `git -c`, so the token is in the child's environment and not in its argv,
@@ -253,7 +253,7 @@ def tag_verdict(*, carried_by_main: bool, local_tag_at: str, head: str) -> tuple
     the remote's to answer, and #3's whole mechanism rests on it - a tag is unique on the remote,
     whoever pushes first has the number, and the loser is told by `git push` rather than by a reviewer.
     A pre-flight `ls-remote` would move that decision here, where it would be raced anyway (the answer
-    can go stale between the check and the push) and where losing would look like this task's opinion
+    can go stale between the check and the push) and where losing would look like this command's opinion
     rather than a fact about the world.
 
     `release:check` (si#487) does ask origin about the tag, and that is not this pre-flight: it claims no

@@ -42,20 +42,18 @@ from simplon.adapters import githubpackages, portainer
 from simplon.adapters import library as lib
 from simplon.kernel import log, secrets
 from simplon.kernel.run import run
-from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform
+from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform, yamlwords
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema, carrierspec
 from simplon.tasks import artifact, image, kernelpins, librarycode
 
 SECTION = "artifacts"
 ENTRY = artifactschema.DirectoryEntry
-#: The kernel's tasks a library carries. The rest of `deploy:` starts from a checkout: a carrier's installation, a
+#: The kernel's commands a library carries. The rest of `deploy:` starts from a checkout: a carrier's installation, a
 #: compose stack, dev servers.
-TASKS = ("deploy:up", "deploy:down", "deploy:stop", "deploy:start", "deploy:version", "deploy:run",
+COMMANDS = ("deploy:up", "deploy:down", "deploy:stop", "deploy:start", "deploy:version", "deploy:run",
          "monitor:status", "monitor:collect-logs")
 AREAS = ("deploy", "monitor")
-#: The kernel's published image, without a tag: the tag is the simplon the product pins.
-KERNEL_REPOSITORY = "ghcr.io/marcozwyssig/simplon"
 
 _EXACT = re.compile(r"^[A-Za-z0-9][\w.-]*(\[[^\]]*\])?==[^\s*;,]+(\s*;.+)?$")
 #: `${NAME}`, `${NAME:-text}`, `${NAME:?text}` and `$NAME` of a compose document; `$$` is a plain dollar.
@@ -193,7 +191,7 @@ def _image(simplon: str) -> str:
     pin = os.environ.get("LAUNCH_IMAGE_PIN", "").strip()
     reference = context.first_reference(pin)
     if not reference:
-        return f"{KERNEL_REPOSITORY}:v{simplon}"
+        return f"{context.KERNEL_REPOSITORY}:v{simplon}"
     tagged = kernelpins.tagged_in(Path(pin))
     if tagged != simplon:
         raise context.TaskRefused(
@@ -212,7 +210,7 @@ def _cut(data: Mapping[str, Any], named: list[str], commands: list[str]) -> tupl
     kept = {name: _environment(name, matrix[name] or {}) for name in named}
     area = data.get("cd") or {}
     default = str(area.get("default") or "")
-    wanted, tasks = set(commands), data.get("tasks") or {}
+    wanted, bodies = set(commands), data.get(yamlwords.BODIES) or {}
     held: set[tuple[str, ...]] = set()
     modules: list[str] = []
     carried: dict[str, Any] = {}
@@ -220,20 +218,20 @@ def _cut(data: Mapping[str, Any], named: list[str], commands: list[str]) -> tupl
     _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
     for group, members in flat.items():
         way = tuple(part for part in group.split(".") if part != "cd")
-        for command, spec in (members or {}).items():
-            words = " ".join((*way, command))
+        for name, spec in (members or {}).items():
+            words = " ".join((*way, name))
             if way[0] not in AREAS or not isinstance(spec, Mapping):
                 continue
-            task = str(spec.get("task") or "")
+            command = str(spec.get(yamlwords.RUNS) or "")
             if words in wanted:
                 wanted.discard(words)
-                if isinstance(tasks.get(task), Mapping):
-                    carried[task] = tasks[task]
-                    modules.append(str(tasks[task].get("impl") or "").partition(":")[0])
-            elif task not in TASKS:
+                if isinstance(bodies.get(command), Mapping):
+                    carried[command] = bodies[command]
+                    modules.append(str(bodies[command].get("impl") or "").partition(":")[0])
+            elif command not in COMMANDS:
                 continue
-            deploys = deploys or task == "deploy:up"
-            held.add((*way, command))
+            deploys = deploys or command == "deploy:up"
+            held.add((*way, name))
     if wanted:
         raise context.TaskRefused(
             f"`commands:` names {', '.join(sorted(wanted))}, which is no command under `cd: deploy:` or "
@@ -252,12 +250,12 @@ def _cut(data: Mapping[str, Any], named: list[str], commands: list[str]) -> tupl
             "the manifest's `deploy: kind:` is client, which installs a version on the machine in front of "
             "you and reads no value of an estate")
     entry = data[SECTION][source.name]
-    packed = {"product": context.current().name, "deploy": data["deploy"], "cd": cd,
+    packed = {"product": context.current().name, yamlwords.KEY: yamlwords.VERSION, "deploy": data["deploy"], "cd": cd,
               SECTION: {source.name: {key: entry[key] for key in ("kind", "registry", "repository") if key in entry}}}
     if carriers:
         packed["carriers"] = carriers
     if carried:
-        packed["tasks"] = carried
+        packed[yamlwords.BODIES] = carried
     return packed, [module for module in dict.fromkeys(modules) if module and not module.startswith("simplon.")]
 
 
@@ -265,7 +263,7 @@ def _held(tree: Mapping[str, Any], held: set[tuple[str, ...]], at: tuple[str, ..
     """`tree` with the commands of `held` and the groups on the way to them; a group's own `help:` stays."""
     out: dict[str, Any] = {}
     for key, value in tree.items():
-        way = at if key in ("commands", "groups") else (*at, key)
+        way = at if key in (yamlwords.MEMBERS, "groups") else (*at, key)
         if way in held or not isinstance(value, Mapping):
             out[key] = value
         elif any(one[:len(way)] == way for one in held) and (inner := _held(value, held, way)):
@@ -341,7 +339,7 @@ def _composes(packed: Mapping[str, Any]) -> list[str]:
 
 def _roles(packed: Mapping[str, Any], hidden: list[str]) -> dict[str, str]:
     """Every name the library reads with its role; `hidden` says which ones of the packed commands are secret."""
-    passed = launcherenv.declared(packed, derive=lambda task: ())
+    passed = launcherenv.declared(packed, derive=lambda command: ())
     kernels = lib.roles(packed)
     wrong = sorted(name for name in hidden if name not in passed or name in kernels)
     if wrong:
@@ -359,7 +357,7 @@ def _described(packed: Mapping[str, Any], sentences: list[str], known: Mapping[s
         raise context.TaskRefused(f"`describe:` has {', '.join(strangers)}, and nothing that is packed reads it")
     declared = {name for env in environments.parse_data(packed).environments.values()
                 for name in (*env.required, *env.optional)}
-    declared |= set(launcherenv.declared(packed, derive=lambda task: ()))
+    declared |= set(launcherenv.declared(packed, derive=lambda command: ()))
     bare = sorted(name for name in declared if not given.get(name))
     if bare:
         raise context.TaskRefused(

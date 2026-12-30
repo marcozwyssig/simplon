@@ -8,15 +8,16 @@ from simplon.manifest import context
 from simplon.manifest.context import ProductContext
 
 _SAMPLE_MANIFEST = """product: sample
+words: 2
 artifacts:
   web: { kind: image, local: "sample:local" }
-tasks:
+commands:
   lint: { impl: "sample.cli:lint", help: "Lint the thing." }
 
 ci:
   test:
-    commands:
-      lint: { task: "lint" }
+    tasks:
+      lint: { command: "lint" }
 """
 
 
@@ -83,7 +84,7 @@ def test_manifest_parses_and_validates_the_command_taxonomy(tmp_path):
 def test_manifest_names_the_file_when_the_document_does_not_parse(tmp_path):
     # arrange: a manifest that stopped parsing - the file `load` is handed the TEXT of (si#222)
     manifest_path = tmp_path / "swi.yaml"
-    manifest_path.write_text("00# the header comment\n\nproduct: swi\n", encoding="utf-8")
+    manifest_path.write_text("00# the header comment\n\nproduct: swi\nwords: 2\n", encoding="utf-8")
     ctx = ProductContext("swi", tmp_path, manifest_path)
 
     # act / assert: the file is named, which the text alone cannot say - all every other command is
@@ -94,7 +95,7 @@ def test_manifest_names_the_file_when_the_document_does_not_parse(tmp_path):
     assert "line 3, column 8" in str(caught.value)
 
 
-_GROUPS_MANIFEST = "product: sample\ngroups:\n  test:\n    commands:\n      lint: { task: lint }\n"
+_GROUPS_MANIFEST = "product: sample\nwords: 2\ngroups:\n  test:\n    tasks:\n      lint: { command: lint }\n"
 
 
 def test_the_cut_message_names_the_launchers_real_paths(monkeypatch, tmp_path):
@@ -158,6 +159,29 @@ def test_a_placeholder_with_nothing_to_fill_it_is_left_rather_than_emptied(monke
     message = str(caught.value)
     assert "<orch-dir>/.venv/bin/simplon manifest migrate sample.yaml" in message
     assert "-w /src <kernel image> simplon manifest migrate" in message
+
+
+@pytest.mark.parametrize("pin, version, image", [
+    ("ghcr.io/x/pinned:v1\n", "0.100.0", "ghcr.io/x/pinned:v1"),
+    ("", "0.100.0", "ghcr.io/marcozwyssig/simplon:v0.100.0"),       # the product pins none: this simplon's own
+    ("", "0.100.0+dirty", "<kernel image>"),                         # and none was published for a checkout
+])
+def test_without_a_launcher_the_paths_are_read_from_the_products_files(monkeypatch, tmp_path, pin, version, image):
+    """`simplon manifest migrate` and `simplon init --launchers-only` run without one, and print the same way out."""
+    # arrange
+    monkeypatch.delenv("LAUNCH_ORCH_DIR", raising=False)
+    monkeypatch.delenv("LAUNCH_IMAGE_PIN", raising=False)
+    monkeypatch.setattr(context.simplon, "__version__", version)
+    (tmp_path / "other.sh").write_text("echo LAUNCH_ORCH_DIR\n", encoding="utf-8")
+    (tmp_path / "sample.sh").write_text('ROOT=x\nLAUNCH_ORCH_DIR="$ROOT/deploy/orchestrator"\n', encoding="utf-8")
+    if pin:
+        (tmp_path / "deploy/image").mkdir(parents=True)
+        (tmp_path / "deploy/image/image.pin").write_text(pin, encoding="utf-8")
+    # act
+    said = ProductContext("sample", tmp_path, tmp_path / "sample.yaml").with_the_launchers_paths(context._treeform.MIGRATE_MODEL)
+    # assert
+    assert "  venv:      deploy/orchestrator/.venv/bin/simplon manifest migrate\n" in said
+    assert said.endswith(f"{image} simplon manifest migrate")
 
 
 def test_manifest_data_fails_loudly_on_a_missing_file(tmp_path):
@@ -228,7 +252,7 @@ def test_a_manifest_refused_at_import_prints_the_diagnosis_without_a_traceback(t
 
 def test_every_manifest_diagnosis_at_import_drops_the_traceback_not_only_the_cut(tmp_path):
     # arrange: a manifest that does not parse - a diagnosis that is not the si#344 cut
-    (tmp_path / "sample.yaml").write_text("00# the header comment\n\nproduct: sample\n", encoding="utf-8")
+    (tmp_path / "sample.yaml").write_text("00# the header comment\n\nproduct: sample\nwords: 2\n", encoding="utf-8")
 
     # act
     done = _run_a_product_import(tmp_path, "_MANIFEST = ctx.manifest()")
@@ -256,7 +280,7 @@ def test_a_duplicate_key_read_raw_at_import_prints_the_diagnosis_without_a_trace
     # arrange: si#927 - biz-cockpit's `environments.py` reads `manifest_data()` at module level, before its
     # `cli.py` loads the manifest, so a key written twice reached the hook as a RuntimeError and got a traceback
     (tmp_path / "sample.yaml").write_text(
-        "product: sample\nservers:\n  web:\n    env: {}\n    env: {}\n", encoding="utf-8")
+        "product: sample\nwords: 2\nservers:\n  web:\n    env: {}\n    env: {}\n", encoding="utf-8")
 
     # act
     done = _run_a_product_import(tmp_path, "_DATA = ctx.manifest_data()")
@@ -265,15 +289,15 @@ def test_a_duplicate_key_read_raw_at_import_prints_the_diagnosis_without_a_trace
     assert done.returncode == 1
     assert "Traceback" not in done.stderr, done.stderr
     assert done.stderr.startswith(f"simplon: cannot read manifest {tmp_path / 'sample.yaml'}"), done.stderr
-    assert "found `env:` a second time (first on line 4)" in done.stderr, done.stderr
-    assert "line 5, column 5" in done.stderr, done.stderr
+    assert "found `env:` a second time (first on line 5)" in done.stderr, done.stderr
+    assert "line 6, column 5" in done.stderr, done.stderr
 
 
 def test_a_manifest_unreadable_raw_is_still_a_runtime_error_to_a_caller(tmp_path):
     # arrange: every caller that catches `manifest_data()`'s RuntimeError keeps catching it, and none that
     # catches a body's ValueError starts to (labinstance reads a ValueError as "invalid", this as "unknown")
     path = tmp_path / "sample.yaml"
-    path.write_text("product: sample\nproduct: sample\n", encoding="utf-8")
+    path.write_text("product: sample\nwords: 2\nproduct: sample\n", encoding="utf-8")
 
     # act
     with pytest.raises(RuntimeError) as caught:
@@ -311,8 +335,8 @@ def test_a_manifest_refused_while_the_cli_is_assembled_prints_the_diagnosis_with
     # arrange: si#585 - cleon-firn on 0.39.0 got si#578's refusal as 18 lines of traceback, because
     # assembly runs at import in every scaffolded cli.py and its refusals bypassed the load's hook
     (tmp_path / "sample.yaml").write_text(
-        "ci:\n  build:\n    commands:\n"
-        f"      binary: {{ task: \"build:model-binary\", with: {pin}, help: \"b\" }}\n", encoding="utf-8")
+        "words: 2\nci:\n  build:\n    tasks:\n"
+        f"      binary: {{ command: \"build:model-binary\", with: {pin}, help: \"b\" }}\n", encoding="utf-8")
 
     # act
     done = _run_a_product_import(tmp_path, _ASSEMBLE_AT_IMPORT)
@@ -362,14 +386,14 @@ def test_a_name_imported_from_a_generated_module_that_lacks_it_is_the_same_diagn
 
 
 def test_a_name_a_hand_written_model_module_lacks_is_a_defect_and_keeps_its_exception(monkeypatch, tmp_path):
-    # arrange: `simplon.model.task` is written by hand, not by firn - `build model` cannot add its names,
+    # arrange: `simplon.model.carrierspec` is written by hand, not by firn - `build model` cannot add its names,
     # so pointing at it would be a fake way out
     path = tmp_path / "sample.yaml"
     path.write_text(_SAMPLE_MANIFEST, encoding="utf-8")
 
     def a_load_with_a_defect():
-        from simplon.model import task
-        return task.NOT_THERE  # type: ignore[attr-defined]
+        from simplon.model import carrierspec
+        return carrierspec.NOT_THERE  # type: ignore[attr-defined]
 
     from simplon.manifest import catalogue
     monkeypatch.setattr(catalogue, "load", a_load_with_a_defect)

@@ -24,12 +24,13 @@ from simplon.tasks import buildcopy, image, packageserver, toolchain
 HTTPS, HTTP = "https://packages.example.org", "http://packages.example.org:8081"
 MANIFEST = """
 product: demo
+words: 2
 artifacts:
   app: { kind: image, local: "demo:dev", dockerfile: Dockerfile, context: . }
 ci:
   build:
-    commands:
-      made: { task: "toolchain:run", with: { image: "img:1", argv: [sh] } }
+    tasks:
+      made: { command: "toolchain:run", with: { image: "img:1", argv: [sh] } }
 """
 @pytest.fixture
 def product(tmp_path, monkeypatch):

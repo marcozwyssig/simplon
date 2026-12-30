@@ -51,7 +51,7 @@ from typing import NoReturn
 import typer
 import yaml
 
-from simplon.manifest import catalogue, context, deliverymodel, launcherenv, layout, outputs, yamllines
+from simplon.manifest import catalogue, context, deliverymodel, launcherenv, layout, outputs, yamllines, yamlwords
 from simplon.adapters import cachedir, docker, hostpath, labinstance, nexusclient
 from simplon.kernel import log
 from simplon.tasks import buildcopy, launchers, packageserver, profiles, uptodate
@@ -445,7 +445,7 @@ def _uv_environment(where: str) -> str:
     a host dev server (`deploy:dev-servers`) uses that same directory. The image's interpreter is not the
     host's, so each uv found the other's environment "linked to non-existent Python interpreter",
     removed it and rebuilt it, on every run (biz-cockpit#393). Pointing the image's uv under the build
-    cache ends that for every product, in every container this task starts; where uv does not run, the
+    cache ends that for every product, in every container this command starts; where uv does not run, the
     variable is inert, and a manifest that sets its own still wins.
 
     WHY ONE PER COMMAND AND NOT ONE PER PRODUCT. Measured with uv 0.13.13: an absolute value is taken as
@@ -555,7 +555,7 @@ def prepare_caches(cfg: Toolchain, product: str, instance: str, where: str,
 
 def prepare_cache_dirs(caches: Sequence[Cache | CacheDir], product: str, instance: str, where: str,
                        cache_root: Path | None = None) -> tuple[dict[str, Path], str]:
-    """`prepare_caches` over a list of caches rather than a Toolchain, for a task that runs a container
+    """`prepare_caches` over a list of caches rather than a Toolchain, for a command that runs a container
     without one: `test:image` (si#866)."""
     base = cache_root or cachedir.root()
     checked: dict[str, Path] = {}
@@ -572,7 +572,7 @@ def prepare_cache_dirs(caches: Sequence[Cache | CacheDir], product: str, instanc
 def cache_argv(caches: Sequence[Cache | CacheDir], product: str, instance: str,
                cache_dirs: Mapping[str, Path] | None = None) -> list[str]:
     """The `-v` arguments for `caches`. PURE. See `docker_argv` for the naming and `cache_dirs`; shared
-    with `test:image` (si#866), so one key names one volume and one directory whichever task mounts it."""
+    with `test:image` (si#866), so one key names one volume and one directory whichever command mounts it."""
     volumes: list[str] = []
     for cache in caches:
         if isinstance(cache, CacheDir):
@@ -693,7 +693,7 @@ def prepare_mounts(cfg: Toolchain, root: Path, where: str) -> str:
 
 def _manifest_path() -> Path:
     """The product's own manifest. A function rather than a constant, so a test can point it at a
-    tmp_path - the same seam `context.current()` gives every other task."""
+    tmp_path - the same seam `context.current()` gives every other command."""
     return context.current().manifest_path
 
 
@@ -758,11 +758,11 @@ def scaffold(language: str, version: str = "") -> int:
         if name in _declared_commands(text, phase):
             kept.append(label)
             continue
-        # A body that names its own catalogue task (si#522) is placed as that task; every other one is a
+        # A body that names its own catalogue command (si#522) is placed as that command; every other one is a
         # `toolchain:run`.
-        # `image: None` is a task that takes no image (si#1061).
-        pins = {k: v for k, v in {"image": prof.image, **body}.items() if k != "task" and v is not None}
-        by_phase.setdefault(phase, {})[name] = {"task": body.get("task", "toolchain:run"),
+        # `image: None` is a command that takes no image (si#1061).
+        pins = {k: v for k, v in {"image": prof.image, **body}.items() if k != yamlwords.RUNS and v is not None}
+        by_phase.setdefault(phase, {})[name] = {yamlwords.RUNS: body.get(yamlwords.RUNS, "toolchain:run"),
                                                 **({"with": pins} if pins else {})}
         written.append(label)
     if modelled and (by_phase or listed != text):
@@ -800,7 +800,7 @@ def _refuse_a_model(language: str, path: Path, listed: str, by_phase: Mapping[st
     """Print, as a firn model, what `support toolchain` would have added to a YAML manifest, and end red with the
     model's name (si#1346). `listed` is the manifest text whose `toolchains:` is the new list, "" when it is
     complete already."""
-    document: dict = {"product": context.current().name}
+    document: dict = {"product": context.current().name, yamlwords.KEY: yamlwords.VERSION}
     for phase, commands in by_phase.items():
         node = document
         for key in _path(phase):
@@ -833,7 +833,7 @@ def _toolchains_spliced(text: str, name: str, where: str) -> str:
     """`text` with `name` in its top-level `toolchains:` list, or `text` itself when it is there already.
 
     The si#110 splice again: the list is edited as text, so a comment on the line survives. Three shapes
-    are read - absent (a line goes in below `product:`), a flow list (`[a, b]`, the brackets are
+    are read - absent (a line goes in below `product:` and `words:`), a flow list (`[a, b]`, the brackets are
     rewritten) and a block list (an item goes below the last one) - and anything else is refused by name
     with nothing written. The result is parsed back, and what it names must be exactly what it named
     before plus `name`, so a shape that fooled the scanner ends as a diagnosis.
@@ -856,8 +856,8 @@ def _toolchains_spliced(text: str, name: str, where: str) -> str:
     lines = text.splitlines(keepends=True)
     at = next((i for i, line in enumerate(lines) if _TOOLCHAINS.match(line.rstrip("\r\n"))), None)
     if at is None:
-        product = next((i for i, line in enumerate(lines) if line.startswith("product:")), -1)
-        lines.insert(product + 1, f"toolchains: [{name}]\n")
+        above = max((i for i, line in enumerate(lines) if line.startswith(("product:", f"{yamlwords.KEY}:"))), default=-1)
+        lines.insert(above + 1, f"toolchains: [{name}]\n")
     else:
         head = _TOOLCHAINS.match(lines[at].rstrip("\r\n"))
         assert head is not None   # `at` was found by this very pattern
@@ -908,9 +908,9 @@ def _path(phase: str) -> tuple[str, ...]:
     """The keys down to a group's commands: a phase of `ci:`, or for a dotted name (`support.firn`, si#1061) the
     nested group it names from its own top-level section down."""
     if "." not in phase:
-        return (_AREA, phase, "commands")
+        return (_AREA, phase, yamlwords.MEMBERS)
     top, *nested = phase.split(".")
-    return (top, *(key for group in nested for key in ("groups", group)), "commands")
+    return (top, *(key for group in nested for key in ("groups", group)), yamlwords.MEMBERS)
 
 
 def _declared_commands(text: str, phase: str) -> Mapping[str, object]:
@@ -1012,7 +1012,7 @@ def _place(lines: list[str], phase: str = "build") -> tuple[int, bool, int, int]
     key_indent = yamllines.child_indent(lines, build[0] + 1, build_end)
     if key_indent is None:
         return None
-    commands = _find(lines, "commands", build[0] + 1, build_end, key_indent)
+    commands = _find(lines, yamlwords.MEMBERS, build[0] + 1, build_end, key_indent)
     if commands is None or commands[1] not in ("", "{}"):
         return None
     _, insert_at = yamllines.span(lines, commands[0], key_indent)

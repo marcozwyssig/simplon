@@ -13,17 +13,16 @@ import pytest
 
 from simplon.model import artifactschema
 from simplon.manifest import catalogue, signatures
-from simplon.model.task import mangle
-from simplon.model.task import Task
+from simplon.model.work import Command, mangle
 
 TASKS = Path(__file__).resolve().parents[1] / "simplon" / "tasks"
-COORDINATES = sorted(catalogue.load().tasks)
+COORDINATES = sorted(catalogue.load().commands)
 
 
-def _class_of(coordinate: str) -> type[Task]:
+def _class_of(coordinate: str) -> type[Command]:
     module = importlib.import_module(f"simplon.tasks.{mangle(coordinate)}")
     found = [v for v in vars(module).values()
-             if isinstance(v, type) and issubclass(v, Task) and v is not Task and v.__module__ == module.__name__]
+             if isinstance(v, type) and issubclass(v, Command) and v is not Command and v.__module__ == module.__name__]
     assert len(found) == 1, f"{module.__name__} defines {found}"
     return found[0]
 

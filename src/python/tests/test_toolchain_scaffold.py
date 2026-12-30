@@ -22,7 +22,7 @@ from simplon.tasks import toolchain
 def manifest(tmp_path, monkeypatch):
     """A product manifest with an empty build group, and the seam pointed at it."""
     path = tmp_path / "product.yaml"
-    path.write_text("product: demo\nci:\n  build:\n    commands: {}\n", encoding="utf-8")
+    path.write_text("product: demo\nwords: 2\nci:\n  build:\n    tasks: {}\n", encoding="utf-8")
     monkeypatch.setattr(toolchain, "_manifest_path", lambda: path)
     return path
 
@@ -33,9 +33,9 @@ def test_scaffolding_writes_the_expanded_form_into_the_manifest(manifest):
 
     # assert: the product reads its own build in its own file, which is what makes reviewing it possible
     data = yaml.safe_load(manifest.read_text())
-    compile_cmd = data["ci"]["build"]["commands"]["compile"]
+    compile_cmd = data["ci"]["build"]["tasks"]["compile"]
     assert rc == 0
-    assert compile_cmd["task"] == "toolchain:run"
+    assert compile_cmd["command"] == "toolchain:run"
     assert compile_cmd["with"]["image"] == "silkeh/clang:19"
     assert compile_cmd["with"]["argv"][0] == "cmake"
 
@@ -55,8 +55,8 @@ def test_scaffolding_twice_changes_nothing_the_second_time(manifest):
 def test_a_hand_edited_command_is_never_clobbered(manifest, capsys):
     # arrange: a scaffolder that silently overwrites an edited build is worse than no scaffolder
     data = yaml.safe_load(manifest.read_text())
-    data["ci"]["build"]["commands"]["compile"] = {
-        "task": "toolchain:run", "with": {"image": "gcc:14", "argv": ["make"]}}
+    data["ci"]["build"]["tasks"]["compile"] = {
+        "command": "toolchain:run", "with": {"image": "gcc:14", "argv": ["make"]}}
     manifest.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
     # act
@@ -64,7 +64,7 @@ def test_a_hand_edited_command_is_never_clobbered(manifest, capsys):
 
     # assert: the edit survives, the reader is TOLD which command was left alone, and the rest still lands
     after = yaml.safe_load(manifest.read_text())
-    commands = after["ci"]["build"]["commands"]
+    commands = after["ci"]["build"]["tasks"]
     assert commands["compile"]["with"]["image"] == "gcc:14"
     assert "unit" in commands
     assert "compile" in capsys.readouterr().out
@@ -126,7 +126,7 @@ def test_every_comment_in_the_manifest_survives_the_scaffolding(scaffolded):
 
 
 def test_the_scaffolder_only_inserts_and_never_rewrites_a_line(scaffolded):
-    # arrange: a round trip through safe_dump also expands every `{ task: x }` flow mapping, so the diff
+    # arrange: a round trip through safe_dump also expands every `{ command: x }` flow mapping, so the diff
     # of a scaffolded manifest is the whole file and a review of it says nothing
     before = scaffolded.read_text(encoding="utf-8").splitlines()
 
@@ -146,14 +146,14 @@ def test_the_spliced_block_still_loads_and_assembles(scaffolded):
     # assert: through the loader a real product goes through, catalogue and all
     mf = manifest_mod.load(scaffolded.read_text(encoding="utf-8"), catalogue=catalogue.load())
     assert {"configure", "compile", "unit", "analyse"} <= set(mf.groups["build"])
-    assert mf.commands["build"]["compile"].impl == "simplon.tasks.toolchain_run:ToolchainRun"   # si#400 4c
+    assert mf.tasks["build"]["compile"].impl == "simplon.tasks.toolchain_run:ToolchainRun"   # si#400 4c
 
 
 def test_a_shape_the_splice_cannot_place_is_refused_with_the_block_to_paste(tmp_path, monkeypatch,
                                                                             capsys):
     # arrange: `ci:` in flow style - legal YAML, and no line for the splice to insert after
     path = tmp_path / "product.yaml"
-    path.write_text("product: demo\nci: { build: { commands: {} } }\n", encoding="utf-8")
+    path.write_text("product: demo\nwords: 2\nci: { build: { tasks: {} } }\n", encoding="utf-8")
     monkeypatch.setattr(toolchain, "_manifest_path", lambda: path)
     monkeypatch.setattr(toolchain.log, "die",
                         lambda m, *a, **k: (_ for _ in ()).throw(RuntimeError(m)))
@@ -197,15 +197,15 @@ def test_the_literal_block_representer_moves_nothing_that_was_already_scaffolded
 def two_phases(tmp_path, monkeypatch):
     """A manifest with a build AND a test group, which is what a profile with a test command needs."""
     path = tmp_path / "product.yaml"
-    path.write_text("product: demo\n"
+    path.write_text("product: demo\nwords: 2\n"
                     "ci:\n"
                     "  # where things are made\n"
                     "  build:\n"
-                    "    commands:\n"
-                    "      wheel: { task: \"python:wheel\" }\n"
+                    "    tasks:\n"
+                    "      wheel: { command: \"python:wheel\" }\n"
                     "  # where things are checked\n"
                     "  test:\n"
-                    "    commands: {}\n", encoding="utf-8")
+                    "    tasks: {}\n", encoding="utf-8")
     monkeypatch.setattr(toolchain, "_manifest_path", lambda: path)
     return path
 
@@ -217,12 +217,12 @@ def test_firn_check_lands_under_test_and_gen_under_build(two_phases):
     # assert: `./<product>.sh test model` and `./<product>.sh build model`
     data = yaml.safe_load(two_phases.read_text())
     assert rc == 0
-    check = data["ci"]["test"]["commands"]["model"]
-    gen = data["ci"]["build"]["commands"]["model"]
-    assert check == {"task": "test:model", "with": {"image": "ghcr.io/marcozwyssig/firn:v0.2.0", "network": "none"}}
-    assert gen == {"task": "build:model", "with": {"image": "ghcr.io/marcozwyssig/firn:v0.2.0", "network": "none"}}
-    assert data["ci"]["test"]["commands"]["model-format"]["task"] == "test:model-format"
-    assert data["ci"]["build"]["commands"]["wheel"] == {"task": "python:wheel"}
+    check = data["ci"]["test"]["tasks"]["model"]
+    gen = data["ci"]["build"]["tasks"]["model"]
+    assert check == {"command": "test:model", "with": {"image": "ghcr.io/marcozwyssig/firn:v0.2.0", "network": "none"}}
+    assert gen == {"command": "build:model", "with": {"image": "ghcr.io/marcozwyssig/firn:v0.2.0", "network": "none"}}
+    assert data["ci"]["test"]["tasks"]["model-format"]["command"] == "test:model-format"
+    assert data["ci"]["build"]["tasks"]["wheel"] == {"command": "python:wheel"}
 
 
 def test_the_report_names_each_firn_command_with_its_phase(two_phases, capsys):
@@ -237,12 +237,12 @@ def test_the_report_names_each_firn_command_with_its_phase(two_phases, capsys):
 
 @pytest.mark.parametrize("support,kept", [
     ("", None),
-    ("support:\n  commands:\n    install: { task: \"support:install\" }  # the host\n", None),
-    ("support:\n  groups:\n    runner:\n      commands:\n        arm64: { task: \"runner:arm64\" }\n\n# the site\n"
+    ("support:\n  tasks:\n    install: { command: \"support:install\" }  # the host\n", None),
+    ("support:\n  groups:\n    runner:\n      tasks:\n        arm64: { command: \"runner:arm64\" }\n\n# the site\n"
      "site: { output: x }\n", None),
-    ("support:\n    groups:\n        firn:\n            commands:\n                fmt: { task: \"support:firn-fmt\" }\n",
+    ("support:\n    groups:\n        firn:\n            tasks:\n                fmt: { command: \"support:firn-fmt\" }\n",
      None),
-    ("support:\n  groups:\n    firn:\n      commands:\n        editor: { task: mine }\n", {"task": "mine"}),
+    ("support:\n  groups:\n    firn:\n      tasks:\n        editor: { command: mine }\n", {"command": "mine"}),
 ], ids=["no-support", "commands-only", "another-shelf", "the-shelf-at-another-indent", "its-own-editor"])
 def test_the_firn_scaffold_places_the_editor_command_wherever_the_manifest_stands(two_phases, support, kept):
     """si#1061: the catalogue no longer places `support:firn-editor`, so the profile writes it, with the keys the
@@ -258,17 +258,17 @@ def test_the_firn_scaffold_places_the_editor_command_wherever_the_manifest_stand
     after = two_phases.read_text()
     data = yaml.safe_load(after)
     assert rc == 0
-    assert data["support"]["groups"]["firn"]["commands"]["editor"] == (kept or {"task": "support:firn-editor"})
+    assert data["support"]["groups"]["firn"]["tasks"]["editor"] == (kept or {"command": "support:firn-editor"})
     left = iter(after.splitlines())
-    assert all(line in left for line in before.splitlines() if line != "    commands: {}")
+    assert all(line in left for line in before.splitlines() if line != "    tasks: {}")
     was = yaml.safe_load(before).get("support") or {}
-    assert data["support"].get("commands") == was.get("commands")
+    assert data["support"].get("tasks") == was.get("tasks")
     assert {*(was.get("groups") or {}), "firn"} == set(data["support"]["groups"])
 
 
 def test_a_support_section_in_flow_style_is_refused_with_the_lines_and_nothing_written(two_phases, capsys):
     # arrange
-    two_phases.write_text(two_phases.read_text() + "support: { commands: {} }\n")
+    two_phases.write_text(two_phases.read_text() + "support: { tasks: {} }\n")
     before = two_phases.read_text()
 
     # act
@@ -278,8 +278,8 @@ def test_a_support_section_in_flow_style_is_refused_with_the_lines_and_nothing_w
     # assert
     got = capsys.readouterr()
     assert two_phases.read_text() == before
-    assert "Paste this under `support: groups: firn: commands:`" in got.out + got.err
-    assert "task: support:firn-editor" in got.out
+    assert "Paste this under `support: groups: firn: tasks:`" in got.out + got.err
+    assert "command: support:firn-editor" in got.out
 
 
 def test_the_firn_scaffold_places_the_manifest_check(two_phases, capsys):
@@ -289,8 +289,8 @@ def test_the_firn_scaffold_places_the_manifest_check(two_phases, capsys):
     # assert
     data = yaml.safe_load(two_phases.read_text())
     assert rc == 0
-    assert data["ci"]["test"]["commands"]["manifest-model"] == {
-        "task": "test:manifest-model", "with": {"image": "ghcr.io/marcozwyssig/firn:v0.2.0"}}
+    assert data["ci"]["test"]["tasks"]["manifest-model"] == {
+        "command": "test:manifest-model", "with": {"image": "ghcr.io/marcozwyssig/firn:v0.2.0"}}
     assert "test manifest-model" in capsys.readouterr().out
 
 
@@ -298,7 +298,7 @@ def test_a_second_scaffold_adds_only_the_manifest_check(two_phases, capsys):
     # arrange: a product scaffolded before si#522 has `test model` and `build model` and nothing else
     toolchain.scaffold("firn", version="0.2.0")
     data = yaml.safe_load(two_phases.read_text())
-    before = (data["ci"]["test"]["commands"]["model"], data["ci"]["build"]["commands"]["model"])
+    before = (data["ci"]["test"]["tasks"]["model"], data["ci"]["build"]["tasks"]["model"])
     text = two_phases.read_text()
     start = text.index("      manifest-model:")
     end = text.index("\n", text.index("image:", start)) + 1
@@ -311,8 +311,8 @@ def test_a_second_scaffold_adds_only_the_manifest_check(two_phases, capsys):
 
     # assert
     data = yaml.safe_load(two_phases.read_text())
-    assert (data["ci"]["test"]["commands"]["model"], data["ci"]["build"]["commands"]["model"]) == before
-    assert data["ci"]["test"]["commands"]["manifest-model"]["task"] == "test:manifest-model"
+    assert (data["ci"]["test"]["tasks"]["model"], data["ci"]["build"]["tasks"]["model"]) == before
+    assert data["ci"]["test"]["tasks"]["manifest-model"]["command"] == "test:manifest-model"
     out = capsys.readouterr().out
     assert "wrote 1 command(s) - test manifest-model" in out and "kept your own 'test model'" in out
 
@@ -325,17 +325,17 @@ def test_scaffolding_into_two_phases_only_inserts(two_phases):
     toolchain.scaffold("firn", version="0.2.0")
 
     # assert: every original line survives, in order - comments included. The one exception is the
-    # splice's own documented edit: `commands: {}` loses its `{}`, because block entries cannot follow it
+    # splice's own documented edit: `tasks: {}` loses its `{}`, because block entries cannot follow it
     after = two_phases.read_text().splitlines()
-    before = [line.replace("commands: {}", "commands:") for line in before]
+    before = [line.replace("tasks: {}", "tasks:") for line in before]
     matcher = SequenceMatcher(a=before, b=after, autojunk=False)
     assert all(tag == "insert" for tag, *_ in matcher.get_opcodes() if tag != "equal")
 
 
 def test_a_kept_command_in_one_phase_does_not_stop_the_other(two_phases, capsys):
     # arrange: the product already has its own `test model`
-    text = two_phases.read_text().replace("  test:\n    commands: {}\n",
-                                          "  test:\n    commands:\n      model: { task: mine }\n")
+    text = two_phases.read_text().replace("  test:\n    tasks: {}\n",
+                                          "  test:\n    tasks:\n      model: { command: mine }\n")
     two_phases.write_text(text)
 
     # act
@@ -343,8 +343,8 @@ def test_a_kept_command_in_one_phase_does_not_stop_the_other(two_phases, capsys)
 
     # assert: never clobbers, and still writes what is missing
     data = yaml.safe_load(two_phases.read_text())
-    assert data["ci"]["test"]["commands"]["model"] == {"task": "mine"}
-    assert data["ci"]["build"]["commands"]["model"]["task"] == "build:model"
+    assert data["ci"]["test"]["tasks"]["model"] == {"command": "mine"}
+    assert data["ci"]["build"]["tasks"]["model"]["command"] == "build:model"
     assert "test model" in capsys.readouterr().out
 
 
@@ -359,12 +359,12 @@ def test_a_missing_phase_group_is_refused_and_nothing_is_written(manifest, monke
         toolchain.scaffold("firn", version="0.2.0")
     assert manifest.read_text() == before
     out = capsys.readouterr().out
-    assert "ci: test: commands:" in out and "task: test:model" in out
+    assert "ci: test: tasks:" in out and "command: test:model" in out
 
 
 @pytest.mark.parametrize("text", [
-    "product: demo\nci:\n# the build phase\n  build:\n    commands: {}\n",
-    "product: demo\nci:\n  build:\n# what it runs\n    commands: {}\n",
+    "product: demo\nwords: 2\nci:\n# the build phase\n  build:\n    tasks: {}\n",
+    "product: demo\nwords: 2\nci:\n  build:\n# what it runs\n    tasks: {}\n",
 ])
 def test_a_column_0_comment_inside_ci_does_not_end_it(tmp_path, monkeypatch, text):
     # arrange: si#670 item 11 - firn writes column-0 banners inside a section (si#406); migrate reads one
@@ -379,15 +379,15 @@ def test_a_column_0_comment_inside_ci_does_not_end_it(tmp_path, monkeypatch, tex
     # assert: placed, and the banner is still where it was written
     after = path.read_text(encoding="utf-8").replace("toolchains: [cpp]\n", "")
     assert rc == 0
-    assert "compile" in yaml.safe_load(after)["ci"]["build"]["commands"]
+    assert "compile" in yaml.safe_load(after)["ci"]["build"]["tasks"]
     assert after.startswith(text.replace(" {}", ""))
 
 
 def test_a_comment_between_commands_keeps_the_command_below_it(tmp_path, monkeypatch):
     # arrange: si#670 item 11 - the new commands go after the last one, not between `a:` and the column-0
     # comment that introduces `b:`
-    text = ("product: demo\nci:\n  build:\n    commands:\n      a: { task: wheel }\n# b is next\n"
-            "      b: { task: wheel }\n")
+    text = ("product: demo\nwords: 2\nci:\n  build:\n    tasks:\n      a: { command: wheel }\n# b is next\n"
+            "      b: { command: wheel }\n")
     path = tmp_path / "product.yaml"
     path.write_text(text, encoding="utf-8")
     monkeypatch.setattr(toolchain, "_manifest_path", lambda: path)
@@ -411,7 +411,7 @@ def test_host_toolchain_adds_only_the_list_entry(manifest, capsys):
     # assert: one line, below `product:`, and every other byte as it was
     after = manifest.read_text()
     assert rc == 0
-    assert after == before.replace("product: demo\n", "product: demo\ntoolchains: [claude]\n")
+    assert after == before.replace("product: demo\nwords: 2\n", "product: demo\nwords: 2\ntoolchains: [claude]\n")
     assert "claude: added to toolchains" in capsys.readouterr().out
 
 
@@ -425,7 +425,7 @@ def test_language_adds_commands_and_the_list_entry(manifest, monkeypatch):
     # assert
     data = yaml.safe_load(manifest.read_text())
     assert data["toolchains"] == ["python"]
-    assert data["ci"]["build"]["commands"], "the language's commands are still written"
+    assert data["ci"]["build"]["tasks"], "the language's commands are still written"
 
 
 def test_second_run_changes_nothing(manifest, capsys):
@@ -443,8 +443,8 @@ def test_second_run_changes_nothing(manifest, capsys):
 
 def test_appends_to_an_existing_flow_list(manifest):
     # arrange
-    manifest.write_text("product: demo\ntoolchains: [python]  # what we build with\nci:\n  build:\n"
-                        "    commands: {}\n", encoding="utf-8")
+    manifest.write_text("product: demo\nwords: 2\ntoolchains: [python]  # what we build with\nci:\n  build:\n"
+                        "    tasks: {}\n", encoding="utf-8")
 
     # act
     toolchain.scaffold("gh")
@@ -455,7 +455,7 @@ def test_appends_to_an_existing_flow_list(manifest):
 
 def test_a_block_list_is_appended_in_block_style(manifest):
     # arrange
-    manifest.write_text("product: demo\ntoolchains:\n  - python\nci:\n  build:\n    commands: {}\n",
+    manifest.write_text("product: demo\nwords: 2\ntoolchains:\n  - python\nci:\n  build:\n    tasks: {}\n",
                         encoding="utf-8")
 
     # act
@@ -468,20 +468,20 @@ def test_a_block_list_is_appended_in_block_style(manifest):
 def test_a_block_list_at_the_keys_own_column_is_a_list_and_is_appended(manifest):
     # arrange: PyYAML's dump style - the items stand at the key's column, which YAML reads as its value
     # (si#662: the splice said "has no list under it" for a list that was there)
-    manifest.write_text("product: demo\ntoolchains:\n- python\nci:\n  build:\n    commands: {}\n",
+    manifest.write_text("product: demo\nwords: 2\ntoolchains:\n- python\nci:\n  build:\n    tasks: {}\n",
                         encoding="utf-8")
 
     # act
     toolchain.scaffold("gh")
 
     # assert: the new item at the column the list is written at, every other byte as it was
-    assert manifest.read_text() == "product: demo\ntoolchains:\n- python\n- gh\nci:\n  build:\n    commands: {}\n"
+    assert manifest.read_text() == "product: demo\nwords: 2\ntoolchains:\n- python\n- gh\nci:\n  build:\n    tasks: {}\n"
 
 
 def test_a_comment_between_items_does_not_end_the_list(manifest):
     # arrange: migrate's block rule reads past a comment inside the block, so the item goes after the LAST
-    manifest.write_text("product: demo\ntoolchains:\n  - python\n  # agents\n  - claude\nci:\n  build:\n"
-                        "    commands: {}\n", encoding="utf-8")
+    manifest.write_text("product: demo\nwords: 2\ntoolchains:\n  - python\n  # agents\n  - claude\nci:\n  build:\n"
+                        "    tasks: {}\n", encoding="utf-8")
 
     # act
     toolchain.scaffold("gh")
@@ -492,7 +492,7 @@ def test_a_comment_between_items_does_not_end_the_list(manifest):
 
 def test_a_toolchains_key_with_no_list_under_it_is_still_refused(manifest, capsys):
     # arrange: the diagnosis stands where it is true - `toolchains:` with nothing under it is null
-    text = "product: demo\ntoolchains:\nci:\n  build:\n    commands: {}\n"
+    text = "product: demo\nwords: 2\ntoolchains:\nci:\n  build:\n    tasks: {}\n"
     manifest.write_text(text, encoding="utf-8")
 
     # act / assert
@@ -504,7 +504,7 @@ def test_a_toolchains_key_with_no_list_under_it_is_still_refused(manifest, capsy
 
 def test_a_shape_the_splice_cannot_read_is_refused_and_nothing_is_written(manifest):
     # arrange
-    text = "product: demo\ntoolchains: !!python/tuple [python]\nci:\n  build:\n    commands: {}\n"
+    text = "product: demo\nwords: 2\ntoolchains: !!python/tuple [python]\nci:\n  build:\n    tasks: {}\n"
     manifest.write_text(text, encoding="utf-8")
 
     # act / assert
@@ -525,11 +525,11 @@ def test_a_product_scaffolded_before_si568_keeps_its_lines_and_gains_the_format_
     and gets only what it lacks; the written manifest still loads."""
     # arrange: the shape `support toolchain firn` wrote before si#568
     text = two_phases.read_text()
-    old = ("      model:\n        task: toolchain:run\n        with:\n          image: ghcr.io/marcozwyssig/firn:v0.2.0\n"
+    old = ("      model:\n        command: toolchain:run\n        with:\n          image: ghcr.io/marcozwyssig/firn:v0.2.0\n"
            "          workdir: /workspace\n          network: none\n          argv:\n          - {argv}\n")
-    text = text.replace("      wheel: { task: \"python:wheel\" }\n",
-                        "      wheel: { task: \"python:wheel\" }\n" + old.format(argv="gen"))
-    text = text.replace("    commands: {}\n", "    commands:\n" + old.format(argv="validate"))
+    text = text.replace("      wheel: { command: \"python:wheel\" }\n",
+                        "      wheel: { command: \"python:wheel\" }\n" + old.format(argv="gen"))
+    text = text.replace("    tasks: {}\n", "    tasks:\n" + old.format(argv="validate"))
     two_phases.write_text(text)
     capsys.readouterr()
 
@@ -539,9 +539,9 @@ def test_a_product_scaffolded_before_si568_keeps_its_lines_and_gains_the_format_
     # assert
     data = yaml.safe_load(two_phases.read_text())
     assert rc == 0
-    assert data["ci"]["build"]["commands"]["model"]["task"] == "toolchain:run"
-    assert data["ci"]["test"]["commands"]["model"]["task"] == "toolchain:run"
-    assert data["ci"]["test"]["commands"]["model-format"]["task"] == "test:model-format"
+    assert data["ci"]["build"]["tasks"]["model"]["command"] == "toolchain:run"
+    assert data["ci"]["test"]["tasks"]["model"]["command"] == "toolchain:run"
+    assert data["ci"]["test"]["tasks"]["model-format"]["command"] == "test:model-format"
     out = capsys.readouterr().out
     assert "kept your own 'test model'" in out and "test model-format" in out
 
@@ -605,5 +605,5 @@ def test_the_python_type_check_excludes_the_block_the_launcher_names(tmp_path, m
     rc = toolchain.scaffold("python", version="3.12")
 
     # assert
-    argv = yaml.safe_load((tmp_path / "demo.yaml").read_text())["ci"]["build"]["commands"]["analyse"]["with"]["argv"]
+    argv = yaml.safe_load((tmp_path / "demo.yaml").read_text())["ci"]["build"]["tasks"]["analyse"]["with"]["argv"]
     assert rc == 0 and argv[argv.index("--exclude") + 1] == f"^{block}/"

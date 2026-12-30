@@ -103,14 +103,14 @@ groups:
       deploy: { help: "Put them into an environment." }
   support:
     help: "Host preflight, environment introspection and host tooling."
-    commands:
-      doctor: { task: "support:doctor" }
+    tasks:
+      doctor: { command: "support:doctor" }
     groups:
       git:
         help: "Version-control helpers."
-        commands:
-          push: { task: "vcs:push" }
-tasks:
+        tasks:
+          push: { command: "vcs:push" }
+commands:
   build:wheel: { impl: "blurb_impls:wheel", help: "Build the wheel." }
   support:doctor: { impl: "blurb_impls:doctor", help: "Check the host." }
   vcs:push: { impl: "blurb_impls:push", help: "Push." }
@@ -121,23 +121,24 @@ tasks:
 #: the catalogue's own placements, which is how the kernel's own nested group gets there too.
 _MANIFEST = """
 product: sample
-tasks:
+words: 2
+commands:
   up: { impl: "blurb_impls:up", help: "Bring it up." }
   fmt: { impl: "blurb_impls:fmt", help: "Format." }
 ci:
   build:
-    commands:
-      wheel: { task: "build:wheel" }
+    tasks:
+      wheel: { command: "build:wheel" }
   code:
-    commands:
-      fmt: { task: "fmt" }
+    tasks:
+      fmt: { command: "fmt" }
 cd:
   default: dev
   environments:
     dev: { backend: local }
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
 """
 
 #: group path -> the description its node declares. Read off the two source files by the loader itself,

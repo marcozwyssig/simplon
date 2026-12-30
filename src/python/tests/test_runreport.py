@@ -24,20 +24,21 @@ RED = '<testsuite name="x"><testcase classname="demo.CalcTest" name="adds"><fail
 
 MANIFEST = textwrap.dedent("""\
     product: demo
+    words: 2
     layout: { template: 1 }
     suites:
       gates:
         - { name: system, suite: tests/system, results: clear, junit: system.xml }
     ci:
       build:
-        commands:
-          unit: { task: "toolchain:run", with: { image: "x:1", argv: [gradle, test] } }
-          app: { task: "toolchain:run", with: { image: "x:1", argv: [gradle, build] } }
+        tasks:
+          unit: { command: "toolchain:run", with: { image: "x:1", argv: [gradle, test] } }
+          app: { command: "toolchain:run", with: { image: "x:1", argv: [gradle, build] } }
       test:
-        commands:
-          unit: { task: "toolchain:run", with: { image: "x:1", argv: [gradle, test] } }
-          system: { task: "test:gate", with: { name: system } }
-          report: { task: "test:report" }
+        tasks:
+          unit: { command: "toolchain:run", with: { image: "x:1", argv: [gradle, test] } }
+          system: { command: "test:gate", with: { name: system } }
+          report: { command: "test:report" }
     """)
 
 

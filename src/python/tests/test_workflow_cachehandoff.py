@@ -1134,11 +1134,12 @@ def test_the_cache_action_is_pinned_by_commit_with_its_version_beside_it():
 
 _UNIT_ON_TWO = """
 product: app
+words: 2
 ci:
   test:
-    commands:
-      unit: { task: "test:unit", with: { paths: [t], requirements: r.txt }, unattended: true, ci: { python: ["3.12", "3.13"] } }
-      report: { task: "test:report" }
+    tasks:
+      unit: { command: "test:unit", with: { paths: [t], requirements: r.txt }, unattended: true, ci: { python: ["3.12", "3.13"] } }
+      report: { command: "test:report" }
 """
 
 

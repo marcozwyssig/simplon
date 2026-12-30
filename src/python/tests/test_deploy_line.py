@@ -14,6 +14,7 @@ from simplon.manifest.context import ProductContext
 from simplon.tasks import deploy
 
 _SERVER = """
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/acme, repository: demo-app, dockerfile: Dockerfile }
 deploy:

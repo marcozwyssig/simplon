@@ -17,8 +17,8 @@ import yaml
 import ownmanifest
 import realmanifests
 from simplon.manifest import catalogue, manifestmodel
-from simplon.model.task import mangle
-from simplon.model import command
+from simplon.model.work import mangle
+from simplon.model import work
 from simplon.manifest.environments import matrix_section
 from simplon.manifest import load as manifest_mod
 from simplon.tasks.migrate import migrate_text
@@ -27,11 +27,12 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "manifests"
 
 DEMO = """\
 product: demo
+words: 2
 ci:
   build:
-    commands:
-      image: { task: "build:image" }
-      nuget-config: { task: "build:nuget-config" }
+    tasks:
+      image: { command: "build:image" }
+      nuget-config: { command: "build:nuget-config" }
       all: { depends_on: [image], help: "Build everything." }
 cd:
   default: dev
@@ -81,28 +82,28 @@ def test_a_name_that_is_not_a_firn_name_keeps_its_original_in_key():
     out = _export()
 
     # assert
-    assert 'key = "nuget-config"' in _block(out, "command nuget_config typeOf simplon.pipeline.TaskCommand {")
+    assert 'key = "nuget-config"' in _block(out, "task nuget_config typeOf simplon.pipeline.Task {")
 
 
 def test_a_command_runs_the_task_its_task_names_and_the_task_carries_the_impl():
     # arrange: a product task, which no catalogue model carries (since si#400 4a every catalogue task is
     # referenced instead - `test_a_command_on_a_modelled_catalogue_task_references_it...`)
-    text = DEMO.replace("cd:\n", 'tasks:\n  wheel: { impl: "orchestrator.cli:build_wheel", help: "Build." }\n'
-                        "cd:\n").replace("      all:", "      wheel: { task: wheel }\n      all:")
+    text = DEMO.replace("cd:\n", 'commands:\n  wheel: { impl: "orchestrator.cli:build_wheel", help: "Build." }\n'
+                        "cd:\n").replace("      all:", "      wheel: { command: wheel }\n      all:")
     assert _load(text).spec_for("build", "wheel").impl == "orchestrator.cli:build_wheel"
 
     # act
     out = _export(text)
 
     # assert
-    assert "task = product.demo.demo.t_wheel" in _block(out, "command wheel typeOf simplon.pipeline.TaskCommand {")
-    task = _block(out, "tasks t_wheel typeOf simplon.pipeline.ProductTask {")
+    assert "command = product.demo.demo.t_wheel" in _block(out, "task wheel typeOf simplon.pipeline.Task {")
+    task = _block(out, "commands t_wheel typeOf simplon.pipeline.ProductCommand {")
     assert 'key = "wheel"' in task and 'body = "orchestrator.cli:build_wheel"' in task
 
 
 def test_an_aggregate_names_its_members_and_runs_no_task():
     # act
-    block = _block(_export(), "command all typeOf simplon.pipeline.AggregateCommand {")
+    block = _block(_export(), "task all typeOf simplon.pipeline.AggregateTask {")
 
     # assert
     assert "depends_on = product.demo.demo.build.image" in block
@@ -164,9 +165,9 @@ def test_a_test_result_is_exported_as_a_test_result():
 def test_the_release_aggregate_is_exported_with_its_bundle_inside():
     # act
     text = _own()
-    command = text.split("command all typeOf simplon.pipeline.ReleaseCommand {", 1)[1]
+    command = text.split("task all typeOf simplon.pipeline.ReleaseTask {", 1)[1]
 
-    # assert: the bundle is composed in its aggregate (ReleaseCommand.release), and nowhere else - firn would
+    # assert: the bundle is composed in its aggregate (ReleaseTask.release), and nowhere else - firn would
     # otherwise hold two resources for one manifest entry
     assert command.lstrip().startswith('key = "all"')
     bundle = _block(command, "release a_kernel_release typeOf simplon.vocabulary.Release {")
@@ -255,7 +256,7 @@ def test_a_group_and_a_section_of_one_name_are_two_resources():
 
 def test_names_that_mangle_alike_are_refused_naming_both():
     # arrange
-    text = DEMO.replace("      all: {", "      nuget_config: { task: \"build:image\" }\n      all: {")
+    text = DEMO.replace("      all: {", "      nuget_config: { command: \"build:image\" }\n      all: {")
 
     # act / assert
     with pytest.raises(manifestmodel.ModelExportError) as e:
@@ -286,8 +287,8 @@ def test_the_guard_holds_the_owner_not_the_property():
 def test_a_member_that_resolves_nowhere_is_refused():
     # arrange: load() cannot produce this, so the manifest is edited after it
     mf = _load()
-    spec = dataclasses.replace(mf.commands["build"]["all"], depends_on=("nowhere",))
-    mf = mf._replace(commands={**mf.commands, "build": {**mf.commands["build"], "all": spec}})
+    spec = dataclasses.replace(mf.tasks["build"]["all"], depends_on=("nowhere",))
+    mf = mf._replace(tasks={**mf.tasks, "build": {**mf.tasks["build"], "all": spec}})
 
     # act / assert
     with pytest.raises(manifestmodel.ModelExportError, match="'nowhere'"):
@@ -344,7 +345,7 @@ def test_a_platform_group_named_like_a_prefixed_child_is_refused():
     real = catalogue.load()
     groups = copy.deepcopy(real.groups)
     groups["ci"]["groups"]["e_dev"] = {"help": "a platform group named like an environment"}
-    text = ("product: demo\nci:\n  e_dev:\n    commands:\n      site: { task: \"docs:site\" }\n"
+    text = ("product: demo\nwords: 2\nci:\n  e_dev:\n    tasks:\n      site: { command: \"toolchain:run\" }\n"
             "cd:\n  default: dev\n  environments:\n    dev: {}\n")
     loaded = manifest_mod.load(text, catalogue=real._replace(groups=groups))
     assert "e_dev" in loaded.groups
@@ -356,7 +357,7 @@ def test_a_platform_group_named_like_a_prefixed_child_is_refused():
 
 def test_a_product_cannot_name_a_top_level_group_at_all():
     # the other half of the docstring's claim: what makes the refusal above platform-only
-    text = "product: demo\nci:\n  e_dev:\n    commands:\n      site: { task: \"docs:site\" }\n"
+    text = "product: demo\nwords: 2\nci:\n  e_dev:\n    tasks:\n      site: { command: \"build:site\" }\n"
 
     with pytest.raises(ValueError, match="names a group the platform's tree does not declare"):
         _load(text)
@@ -371,13 +372,13 @@ def _source(name: str) -> tuple[manifest_mod.Manifest, str]:
 
 
 def _placed_product_tasks(mf: manifest_mod.Manifest) -> set[str]:
-    """The product tasks a command places, keyed by the `task:` name, not by its impl (si#420)."""
+    """The product tasks a command places, keyed by the `command:` name, not by its impl (si#420)."""
     from simplon.model.artifactschema import BODIES
     # `name`, not `command`: the loop variable must not shadow the `command` module the next line reads. On
     # the hosted release runner (si#491 dry runs 39111627509, 39112044199) it did, as UnboundLocalError;
     # it never reproduced on ghr-8 or in a container, so the name is changed rather than the cause chased.
     specs = [mf.spec_for(group, name) for group, members in mf.groups.items() for name in members]
-    return {s.task for s in specs if isinstance(s, command.TaskCommand) and s.task not in BODIES}
+    return {s.command for s in specs if isinstance(s, work.Task) and s.command not in BODIES}
 
 
 def _count(out: str, pattern: str) -> int:
@@ -397,9 +398,9 @@ def test_the_export_drops_nothing(name):
     document = yaml.safe_load(text)
     matrix = matrix_section(document)
     envs = matrix["environments"] or {}
-    structure = {"product", "ci", "cd", "support", "tasks", "artifacts"}
+    structure = {"product", "words", "ci", "cd", "support", "commands", "artifacts"}
     # Not exported, by decision and stated in manifestmodel's docstring - so "drops nothing" is true of
-    # everything else: a `tasks:` entry no command places (one Task per impl a command USES, R9). It is
+    # everything else: a `commands:` entry no command places (one Task per impl a command USES, R9). It is
     # left out of every count below on purpose.
     specs = [mf.spec_for(group, name) for group, members in mf.groups.items() for name in members]
     placed = _placed_product_tasks(mf)
@@ -409,17 +410,17 @@ def test_the_export_drops_nothing(name):
 
     # assert
     assert sum(len(members) for members in mf.groups.values()) > 0
-    assert _count(out, r"command \w+") == sum(len(members) for members in mf.groups.values())
+    assert _count(out, r"task \w+") == sum(len(members) for members in mf.groups.values())
     assert len(re.findall(r"typeOf simplon\.pipeline\.Group \{$", out, re.MULTILINE)) == len(mf.groups)
     assert _count(out, r"environments \w+") == len(envs)
     assert len(re.findall(r"^  default = ", out, re.MULTILINE)) == (matrix["default"] is not None)
     # since si#400 4a a command on a catalogue task references the catalogue's instance; the demo places none
     assert placed or name == "demo"
-    assert _count(out, r"tasks \w+") == len(placed)
+    assert _count(out, r"commands \w+") == len(placed)
     assert _values(out, "produces") == sum(
-        len(names) for s in specs if isinstance(s, command.TaskCommand) for names in s.produces.values())
+        len(names) for s in specs if isinstance(s, work.Task) for names in s.produces.values())
     assert _values(out, "consumes") == sum(
-        len(names) for s in specs if isinstance(s, command.TaskCommand) for names in s.consumes.values())
+        len(names) for s in specs if isinstance(s, work.Task) for names in s.consumes.values())
     assert _count(out, r"artifacts \w+") == len(document.get("artifacts") or {})
     # since si#1021 a kernel section is written as its own class, `section_class` of its key
     sections = {manifestmodel.section_class(key) for key in manifestmodel.KERNEL_SECTIONS}
@@ -427,8 +428,8 @@ def test_the_export_drops_nothing(name):
         [key for key in document if key not in structure])
 
 
-BOUND = DEMO.replace('image: { task: "build:image" }',
-                     'image: { task: "build:image", produces: { image: kernel } }')
+BOUND = DEMO.replace('image: { command: "build:image" }',
+                     'image: { command: "build:image", produces: { image: kernel } }')
 
 
 def test_a_command_on_a_modelled_catalogue_task_references_it_and_declares_no_task_of_its_own():
@@ -436,20 +437,20 @@ def test_a_command_on_a_modelled_catalogue_task_references_it_and_declares_no_ta
     out = _export(BOUND)
 
     # assert: si#344 C.2 - the catalogue task is the one source of its ports
-    command = _block(out, "command image typeOf simplon.pipeline.TaskCommand {")
-    assert "task = simplon.catalogue.build_image" in command
+    command = _block(out, "task image typeOf simplon.pipeline.Task {")
+    assert "command = simplon.catalogue.build_image" in command
     assert "t_simplon_tasks_image_build" not in out
 
 
 def test_a_command_on_a_portless_catalogue_task_references_the_catalogue_instance():
     # arrange: vcs:push has no port, so before si#400 4a the export re-declared it as a product task
-    text = DEMO.replace("      all:", '      push: { task: "vcs:push" }\n      all:')
+    text = DEMO.replace("      all:", '      push: { command: "vcs:push" }\n      all:')
 
     # act
     out = _export(text)
 
     # assert
-    assert "task = simplon.catalogue.vcs_push" in _block(out, "command push typeOf simplon.pipeline.TaskCommand {")
+    assert "command = simplon.catalogue.vcs_push" in _block(out, "task push typeOf simplon.pipeline.Task {")
     assert "simplon.tasks.vcs:push" not in out
 
 
@@ -462,24 +463,24 @@ def test_the_export_declares_no_task_on_a_catalogue_coordinate():
         out = manifestmodel.export(mf, yaml.safe_load(text), name, manifestmodel.KERNEL_SECTIONS)
 
         # assert
-        keys = re.findall(r'^\s+tasks \w+ typeOf simplon\.pipeline\.ProductTask \{\n\s+key = "([^"]+)"', out, re.MULTILINE)
+        keys = re.findall(r'^\s+commands \w+ typeOf simplon\.pipeline\.ProductCommand \{\n\s+key = "([^"]+)"', out, re.MULTILINE)
         assert keys or name == "demo", name   # a pattern that matched nothing would pass on nothing
         assert [k for k in keys if ":" in k] == [], name
 
 
 def test_the_export_counts_two_product_tasks_on_one_impl_as_two_tasks():
     # arrange: si#420 - one body, two declarations; "drops nothing" must count tasks, not impls
-    text = DEMO.replace("cd:\n", "tasks:\n"
+    text = DEMO.replace("cd:\n", "commands:\n"
                         '  pack-a: { impl: "orchestrator.cli:pack", help: "A." }\n'
                         '  pack-b: { impl: "orchestrator.cli:pack", help: "B." }\n'
-                        "cd:\n").replace("      all:", "      pa: { task: pack-a }\n      pb: { task: pack-b }\n"
+                        "cd:\n").replace("      all:", "      pa: { command: pack-a }\n      pb: { command: pack-b }\n"
                                          "      all:")
 
     # act
     out = _export(text)
 
     # assert
-    assert _count(out, r"tasks \w+") == len(_placed_product_tasks(_load(text))) == 2
+    assert _count(out, r"commands \w+") == len(_placed_product_tasks(_load(text))) == 2
 
 
 def test_a_binding_is_exported_as_a_reference_to_the_artifact():
@@ -488,40 +489,40 @@ def test_a_binding_is_exported_as_a_reference_to_the_artifact():
 
     # assert
     assert "produces = product.demo.demo.a_kernel" in _block(
-        out, "command image typeOf simplon.pipeline.TaskCommand {")
+        out, "task image typeOf simplon.pipeline.Task {")
 
 
 def test_a_product_tasks_ports_are_exported_on_its_task():
     # arrange
-    text = BOUND.replace("cd:\n", 'tasks:\n  pack:\n    impl: "orchestrator.cli:pack"\n    help: "Pack."\n'
+    text = BOUND.replace("cd:\n", 'commands:\n  pack:\n    impl: "orchestrator.cli:pack"\n    help: "Pack."\n'
                          "    output:\n      bundle: { accepts: directory, param: name }\n"
-                         "cd:\n").replace("      all:", "      pack: { task: pack }\n      all:")
+                         "cd:\n").replace("      all:", "      pack: { command: pack }\n      all:")
 
     # act
     out = _export(text)
 
     # assert
-    task = _block(out, "tasks t_pack typeOf simplon.pipeline.ProductTask {")
+    task = _block(out, "commands t_pack typeOf simplon.pipeline.ProductCommand {")
     assert "output bundle typeOf simplon.pipeline.Port {" in task
     assert "accepts = simplon.vocabulary.Directory" in task and 'param = "name"' in task
 
 
 def test_two_product_tasks_on_one_impl_are_two_tasks_with_their_own_ports():
     # arrange: si#420 item 5 - one body, two declarations; keyed by impl, the second's ports were dropped
-    text = DEMO.replace("cd:\n", "tasks:\n"
+    text = DEMO.replace("cd:\n", "commands:\n"
                         '  pack-a: { impl: "orchestrator.cli:pack", help: "A.",'
                         " output: { a: { accepts: directory } } }\n"
                         '  pack-b: { impl: "orchestrator.cli:pack", help: "B.",'
                         " output: { b: { accepts: image } } }\n"
-                        "cd:\n").replace("      all:", "      pa: { task: pack-a }\n      pb: { task: pack-b }\n"
+                        "cd:\n").replace("      all:", "      pa: { command: pack-a }\n      pb: { command: pack-b }\n"
                                          "      all:")
 
     # act
     out = _export(text)
 
     # assert
-    a = _block(out, "tasks t_pack_a typeOf simplon.pipeline.ProductTask {")
-    b = _block(out, "tasks t_pack_b typeOf simplon.pipeline.ProductTask {")
+    a = _block(out, "commands t_pack_a typeOf simplon.pipeline.ProductCommand {")
+    b = _block(out, "commands t_pack_b typeOf simplon.pipeline.ProductCommand {")
     assert 'key = "pack-a"' in a and 'body = "orchestrator.cli:pack"' in a and "output a typeOf" in a
     assert 'key = "pack-b"' in b and 'body = "orchestrator.cli:pack"' in b and "output b typeOf" in b
-    assert "task = product.demo.demo.t_pack_b" in _block(out, "command pb typeOf simplon.pipeline.TaskCommand {")
+    assert "command = product.demo.demo.t_pack_b" in _block(out, "task pb typeOf simplon.pipeline.Task {")

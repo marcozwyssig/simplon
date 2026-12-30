@@ -22,7 +22,7 @@ from test_homebrew_build import _release, pypi  # noqa: F401 - `pypi` is a fixtu
 from test_homebrew_render import make_wheel
 
 WHEEL = "simplon-0.36.0-py3-none-any.whl"
-MANIFEST = ("product: sample\nartifacts:\n"
+MANIFEST = ("product: sample\nwords: 2\nartifacts:\n"
             "  dist: { kind: directory, path: dist }\n"
             "  formula: { kind: homebrew-formula, path: build/homebrew/simplon.rb }\n"
             "  checked: { kind: test-result, path: build/results/homebrew.json }\n")

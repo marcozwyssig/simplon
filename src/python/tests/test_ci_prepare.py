@@ -18,25 +18,26 @@ import ownmanifest
 
 _HEAD = """
 product: demo
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
   substrate: { impl: "simplon.test_impls:nullary", help: "Install the lab substrate." }
 toolchains: [python]
 support:
-  commands:
-    install: { task: substrate, override: true, help: "Install the host prerequisites." }
-    warm: { task: ship }
+  tasks:
+    install: { command: substrate, override: true, help: "Install the host prerequisites." }
+    warm: { command: ship }
 """
 
 _LEAVES = """
 ci:
   {prepare}
   build:
-    commands:
-      one: { task: ship, unattended: true }
+    tasks:
+      one: { command: ship, unattended: true }
   test:
-    commands:
-      two: { task: ship, unattended: true, ci: { python: ["3.12"] } }
+    tasks:
+      two: { command: ship, unattended: true, ci: { python: ["3.12"] } }
 """
 
 
@@ -99,7 +100,7 @@ def test_a_value_that_is_not_a_non_empty_list_of_command_words_is_refused(value)
 
 def _catalogue_install(text: str) -> str:
     """`text` with the product's override of `support install` removed, so the catalogue's own body is placed."""
-    return text.replace('    install: { task: substrate, override: true, help: "Install the host prerequisites." }\n',
+    return text.replace('    install: { command: substrate, override: true, help: "Install the host prerequisites." }\n',
                         "")
 
 
@@ -160,8 +161,8 @@ def test_a_route_cell_job_runs_every_named_command_too():
 
 def test_a_cadence_job_runs_the_named_commands_too():
     text = _text("prepare: [support install]").replace(
-        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
-        "two: { task: ship, unattended: true }\n      three: { task: ship, unattended: true, ci: { cadence: nightly } }")
+        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
+        "two: { command: ship, unattended: true }\n      three: { command: ship, unattended: true, ci: { cadence: nightly } }")
     loaded = _load(text)
     data = yaml.safe_load(text)
     files = {wf.path: wf for wf in cipipeline.workflows(loaded, data, product="demo")}
@@ -175,8 +176,8 @@ def test_a_cadence_job_runs_the_named_commands_too():
 def test_a_gate_job_runs_the_named_commands_too_and_its_later_members_wait_for_them():
     """A gate's file (si#861): the gated job runs the preparation before its members, the decide job does not."""
     text = _text("prepare: [support install]").replace(
-        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
-        "x: { task: ship, unattended: true }\n      y: { task: ship, unattended: true }\n"
+        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
+        "x: { command: ship, unattended: true }\n      y: { command: ship, unattended: true }\n"
         '      lab: { depends_on: [x, y], help: "Lab.", ci: { gate: { label: lab } } }')
     loaded = _load(text)
     data = yaml.safe_load(text)
@@ -207,9 +208,9 @@ def _file(text: str, name: str) -> dict:
                                              source="demo.yaml", artifacts={}, reports="tests/reports"))
 
 
-_HOSTED = """two: { task: ship, unattended: true }
-      host-a: { task: ship, unattended: true }
-      host-b: { task: ship, unattended: true }
+_HOSTED = """two: { command: ship, unattended: true }
+      host-a: { command: ship, unattended: true }
+      host-b: { command: ship, unattended: true }
       native: { depends_on: [host-a, host-b], stop_on_failure: true, help: "Native.", ci: { cadence: manual, runner: RUNNER } }"""
 
 
@@ -220,7 +221,7 @@ def test_a_scheduled_aggregate_on_a_platform_runner_kind_runs_no_named_command(r
     which has no docker, and every leaf waited for it. A job on a runner kind that is a platform cell runs none of
     the commands `ci: prepare:` names, its first member waits for nothing, and the file says why."""
     text = _text("prepare: [support warm, support install]").replace(
-        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }', _HOSTED.replace("RUNNER", runner))
+        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }', _HOSTED.replace("RUNNER", runner))
     (job,) = _file(text, "ci-test-native.yml")["jobs"].values()
     assert _installs(job) == []
     assert not any(step.get("run", "").endswith(("support warm", "support install")) for step in job["steps"])
@@ -239,7 +240,7 @@ def test_a_scheduled_aggregate_on_a_platform_runner_kind_runs_no_named_command(r
 def test_a_scheduled_aggregate_on_a_linux_runner_kind_still_runs_the_named_commands():
     """The machine decides, not the `ci: runner:` key: a Linux kind is no platform cell, and prepares."""
     text = _text("prepare: [support install]").replace(
-        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }', _HOSTED.replace("RUNNER", "github-ubuntu"))
+        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }', _HOSTED.replace("RUNNER", "github-ubuntu"))
     (job,) = _file(text, "ci-test-native.yml")["jobs"].values()
     assert _installs(job) == ["prepare_install"]
 
@@ -249,9 +250,9 @@ def test_a_platform_cell_job_names_the_missing_preparation_only_where_ci_prepare
     """si#1247 review: "no `ci: prepare:`, no note". A platform cell job of a product that writes no `ci: prepare:`
     has nothing left out, so its file says nothing about a preparation (si#1003's rule for the absent key)."""
     text = _text(prepare).replace(
-        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
-        "two: { task: ship, unattended: true, ci: { platforms: [macos-arm64] } }\n"
-        + "      " + _HOSTED.replace("RUNNER", "github-macos-arm64").replace("two: { task: ship, unattended: true }\n      ", ""))
+        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
+        "two: { command: ship, unattended: true, ci: { platforms: [macos-arm64] } }\n"
+        + "      " + _HOSTED.replace("RUNNER", "github-macos-arm64").replace("two: { command: ship, unattended: true }\n      ", ""))
     loaded, data = _load(text), yaml.safe_load(text)
     rendered = "".join(workflowgen.render(wf, manifest=loaded, product="demo", source="demo.yaml", artifacts={},
                                           reports="tests/reports")
@@ -264,7 +265,7 @@ def test_a_gated_aggregate_on_a_platform_runner_kind_runs_no_named_command():
     """si#1247 review: a gate's file (si#861) with `ci: runner: github-macos-arm64`: the gated job runs on the
     platform cell and runs none of them; the decide job runs on the product's machine and never prepared."""
     text = _text("prepare: [support install]").replace(
-        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
+        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
         _HOSTED.replace("cadence: manual, runner: RUNNER", "gate: { label: native }, runner: github-macos-arm64"))
     jobs = _file(text, "ci-test-native.yml")["jobs"]
     assert set(jobs) == {"decide", "test-native"}
@@ -277,9 +278,9 @@ def test_a_platforms_cell_job_runs_no_named_command_and_a_python_cell_still_does
     """si#1247 C1: every `ci: platforms:` cell, a Linux one included, runs none of them; a `python:` cell runs on
     GitHub-hosted Ubuntu as the product's stand-in and keeps them."""
     text = _text("prepare: [support install]").replace(
-        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
-        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }\n'
-        "      three: { task: ship, unattended: true, ci: { platforms: [linux-x64, macos-arm64] } }")
+        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
+        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }\n'
+        "      three: { command: ship, unattended: true, ci: { platforms: [linux-x64, macos-arm64] } }")
     jobs, out = _jobs(text)
     assert _installs(jobs["test-two-python"]) == ["prepare_install"]
     assert _installs(jobs["test-three-platforms"]) == []
@@ -291,9 +292,9 @@ def test_a_platforms_cell_job_runs_no_named_command_and_a_python_cell_still_does
 def test_an_aggregate_platforms_cell_job_runs_no_named_command():
     """si#993's matrix job of an aggregate, on platform cells: the same rule as a leaf's."""
     text = _text("prepare: [support install]").replace(
-        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
-        "two: { task: ship, unattended: true }\n      x: { task: ship, unattended: true }\n"
-        "      y: { task: ship, unattended: true }\n"
+        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
+        "two: { command: ship, unattended: true }\n      x: { command: ship, unattended: true }\n"
+        "      y: { command: ship, unattended: true }\n"
         '      cells: { depends_on: [x, y], help: "Cells.", ci: { platforms: [linux-x64, windows-x64] } }')
     jobs, _ = _jobs(text)
     cells = next(job for key, job in jobs.items() if key != "ci")
@@ -328,10 +329,10 @@ def test_an_aggregates_matrix_job_runs_every_named_command_and_its_members_wait_
     waits for each preparation step's success (review of #1025: the merge kept only the first). A `python:` axis:
     a `platforms:` one runs none of them since si#1247 (`test_an_aggregate_platforms_cell_job_runs_no_named_command`)."""
     text = _text("prepare: [support install, support warm]").replace(
-        "      one: { task: ship, unattended: true }\n",
-        "      one: { task: ship, unattended: true }\n      also: { task: ship, unattended: true }\n"
+        "      one: { command: ship, unattended: true }\n",
+        "      one: { command: ship, unattended: true }\n      also: { command: ship, unattended: true }\n"
         "      chain: { depends_on: [one, also], help: \"The chain.\", ci: { python: [\"3.12\"] } }\n").replace(
-        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }', "two: { task: ship, unattended: true }")
+        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }', "two: { command: ship, unattended: true }")
     jobs, _ = _jobs(text)
     job = jobs["build-chain-python"]
     assert [(step["id"], step["run"]) for step in job["steps"]
@@ -466,9 +467,9 @@ _A, _B = "${{ secrets.A_TOKEN }}", "${{ secrets.B_TOKEN }}"
 
 def _passing(text: str, *, warm: str = "env: { pass: [A_TOKEN] }", more: str = "") -> str:
     """`text` with `support warm` declaring `warm`, and the commands `more` beside it."""
-    line = "    warm: { task: ship }\n"
+    line = "    warm: { command: ship }\n"
     assert line in text
-    return text.replace(line, f"    warm: {{ task: ship, {warm} }}\n{more}")
+    return text.replace(line, f"    warm: {{ command: ship, {warm} }}\n{more}")
 
 
 def _prepare_envs(jobs: dict, words: str) -> dict[str, object]:
@@ -487,8 +488,8 @@ def test_the_step_carries_the_commands_secrets_in_the_main_job_and_a_cell(runner
 
 def test_the_step_carries_them_in_a_cadence_file_and_a_gates_file():
     text = _passing(_text("prepare: [support warm]")).replace(
-        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
-        "x: { task: ship, unattended: true }\n      y: { task: ship, unattended: true, ci: { cadence: nightly } }\n"
+        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
+        "x: { command: ship, unattended: true }\n      y: { command: ship, unattended: true, ci: { cadence: nightly } }\n"
         '      lab: { depends_on: [x], help: "Lab.", ci: { gate: { label: lab } } }')
     for name in ("ci-nightly.yml", "ci-test-lab.yml"):
         envs = _prepare_envs(_file(text, name)["jobs"], "support warm")
@@ -497,7 +498,7 @@ def test_the_step_carries_them_in_a_cadence_file_and_a_gates_file():
 
 def test_a_prepared_aggregate_carries_the_secrets_of_every_leaf():
     text = _passing(_text("prepare: [support both]"), more=(
-        "    cool: { task: ship, env: { pass: [B_TOKEN, A_TOKEN] } }\n"
+        "    cool: { command: ship, env: { pass: [B_TOKEN, A_TOKEN] } }\n"
         '    both: { depends_on: [warm, cool], help: "Both." }\n'))
     assert _prepare_envs(_jobs(text)[0], "support both")["ci"] == {"A_TOKEN": _A, "B_TOKEN": _B}
 
@@ -505,22 +506,22 @@ def test_a_prepared_aggregate_carries_the_secrets_of_every_leaf():
 def test_a_prepared_leaf_that_plans_runs_its_whole_plan_with_the_secrets_of_all_of_it():
     """No `DELIVERY_PLANNED` (si#1126): nothing ran its dependencies before it, so it is no step of a plan."""
     text = _passing(_text("prepare: [support cool]"),
-                    more="    cool: { task: ship, depends_on: [warm], env: { pass: [B_TOKEN] } }\n")
+                    more="    cool: { command: ship, depends_on: [warm], env: { pass: [B_TOKEN] } }\n")
     assert _prepare_envs(_jobs(text)[0], "support cool")["ci"] == {"A_TOKEN": _A, "B_TOKEN": _B}
 
 
 def test_the_step_carries_the_leafs_ci_env_literals_as_its_derived_step_does():
     text = _text("prepare: [build one]").replace(
-        "one: { task: ship, unattended: true }", "one: { task: ship, unattended: true, ci: { env: { MODE: fast } } }")
+        "one: { command: ship, unattended: true }", "one: { command: ship, unattended: true, ci: { env: { MODE: fast } } }")
     steps = [step for step in _jobs(text)[0]["ci"]["steps"] if str(step.get("run", "")).endswith(" build one")]
     assert [step["env"] for step in steps] == [{"MODE": "fast"}] * 2
 
 
 def test_two_leaves_that_want_one_name_with_two_values_are_refused_naming_the_key():
     text = _text("prepare: [build both]").replace(
-        "one: { task: ship, unattended: true }",
-        "one: { task: ship, unattended: true, ci: { env: { MODE: fast } } }\n"
-        "      also: { task: ship, unattended: true, ci: { env: { MODE: slow } } }\n"
+        "one: { command: ship, unattended: true }",
+        "one: { command: ship, unattended: true, ci: { env: { MODE: fast } } }\n"
+        "      also: { command: ship, unattended: true, ci: { env: { MODE: slow } } }\n"
         '      both: { depends_on: [one, also], help: "Both." }')
     with pytest.raises(ValueError, match=r"`ci: prepare:` names `build both`.* MODE .*one step"):
         _jobs(text)
@@ -534,8 +535,8 @@ def test_a_secret_no_workflow_could_fill_is_refused_naming_the_key():
 
 def _promotion_passing(name: str = "A_TOKEN") -> str:
     data = yaml.safe_load(_promotion_text())
-    data["tasks"] = {**data.get("tasks", {}), "warmer": {"impl": "simplon.test_impls:nullary", "help": "Warm."}}
-    data.setdefault("support", {}).setdefault("commands", {})["warm"] = {"task": "warmer", "env": {"pass": [name]}}
+    data["commands"] = {**data.get("commands", {}), "warmer": {"impl": "simplon.test_impls:nullary", "help": "Warm."}}
+    data.setdefault("support", {}).setdefault("tasks", {})["warm"] = {"command": "warmer", "env": {"pass": [name]}}
     data["ci"]["prepare"] = ["support warm"]
     return yaml.safe_dump(data, sort_keys=False)
 
@@ -558,7 +559,7 @@ def test_a_release_per_platform_carries_and_checks_them_too():
     """`releasecells`: the job after the cells prepares; the check stands in `plan`, before a cell costs a minute."""
     import test_release_cells
     text = test_release_cells._text().replace("\nci:\n", (
-        "\nsupport:\n  commands:\n    warm: { task: make, env: { pass: [A_TOKEN] } }\nci:\n  prepare: [support warm]\n"), 1)
+        "\nsupport:\n  tasks:\n    warm: { command: make, env: { pass: [A_TOKEN] } }\nci:\n  prepare: [support warm]\n"), 1)
     jobs = test_release_cells._release(text)["jobs"]
     envs = _prepare_envs(jobs, "support warm")
     assert envs and all(env == {"A_TOKEN": _A} for env in envs.values())

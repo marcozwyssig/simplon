@@ -28,14 +28,14 @@ needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daem
 #: that it is written in full and needs one import less.
 _COMMAND = """ci:
   build:
-    commands:
-      pack: { task: pack }
-tasks:
+    tasks:
+      pack: { command: pack }
+commands:
   pack: { impl: "simplon.cli.placeholder:build", help: "Pack" }
 """
 SMALL = {
-    "web": f"product: web\nartifacts:\n  page: {{ kind: site, path: build/site }}\n{_COMMAND}",
-    "Product": "product: Product\n" + _COMMAND,
+    "web": f"product: web\nwords: 2\nartifacts:\n  page: {{ kind: site, path: build/site }}\n{_COMMAND}",
+    "Product": "product: Product\nwords: 2\n" + _COMMAND,
 }
 
 
@@ -69,7 +69,7 @@ def _generated(root: Path, model: str) -> str:
 @pytest.mark.parametrize("name", ["simplon", "shapes", *SMALL])
 def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, name):
     # arrange
-    text = {"shapes": SHAPES, **SMALL}.get(name) or ownmanifest.FROZEN.read_text(encoding="utf-8")
+    text = {"shapes": SHAPES, **SMALL}.get(name) or ownmanifest.FROZEN
     source = _product(monkeypatch, tmp_path, name, text)
 
     # act
@@ -185,7 +185,7 @@ def test_a_product_with_a_model_is_not_migrated_again(tmp_path, monkeypatch, cap
 
 
 def test_a_manifest_the_kernel_refuses_is_not_migrated(tmp_path, monkeypatch, capfd):
-    source = _product(monkeypatch, tmp_path, "shapes", SHAPES.replace("task: pack\n", "task: gone\n"))
+    source = _product(monkeypatch, tmp_path, "shapes", SHAPES.replace("command: pack\n", "command: gone\n"))
 
     assert _migrate() == 1
     assert "gone" in "".join(capfd.readouterr()) and source.exists() and not (tmp_path / "src").exists()
@@ -236,7 +236,7 @@ def test_every_key_of_every_kind_goes_through_the_model(tmp_path):
     # arrange: one artifact per kind with all of its keys, so a kind or a key the template forgets is a difference here
     artifacts = {kind: {"kind": kind, **{key: OF_SHAPE[shape] for key, shape in schema.SHAPES.items() if key != "kind"}}
                  for kind in artifactschema.REFINES for schema in (artifactschema.validate(kind, {"kind": kind}),)}
-    text = yaml.safe_dump({"product": "demo", "artifacts": artifacts}, sort_keys=False)
+    text = yaml.safe_dump({"product": "demo", "words": 2, "artifacts": artifacts}, sort_keys=False)
 
     # act
     exported = deliverymodel.export(text, yaml.safe_load(text), catalogue.load())
@@ -256,18 +256,18 @@ demo typeOf simplon.manifest.Product {
   }
   artifacts notes typeOf simplon.vocabulary.File {}
   artifacts formula typeOf simplon.vocabulary.HomebrewFormula {}
-  tasks pack {
+  commands pack {
     input file { accepts = simplon.vocabulary.File }
     output image { accepts = simplon.vocabulary.Image }
   }
   ci build {
     run pack {
-      task = product.demo.demo.pack
+      command = product.demo.demo.pack
       input file { artifact = product.demo.demo.formula }
       output image { artifact = product.demo.demo.app }
     }
     run image {
-      task = simplon.catalogue.build_image
+      command = simplon.catalogue.build_image
       output image { artifact = product.demo.demo.app }
     }
   }
@@ -277,7 +277,7 @@ demo typeOf simplon.manifest.Product {
 
 @needs_docker
 def test_a_port_takes_the_kind_it_accepts_and_every_kind_below_it(tmp_path):
-    assert yaml.safe_load(_generated(tmp_path, KINDS_DEMO))["ci"]["build"]["commands"]["pack"]["consumes"] == {
+    assert yaml.safe_load(_generated(tmp_path, KINDS_DEMO))["ci"]["build"]["tasks"]["pack"]["consumes"] == {
         "file": "formula"}
 
 
@@ -289,7 +289,7 @@ def test_a_port_takes_the_kind_it_accepts_and_every_kind_below_it(tmp_path):
     ('dockerfile = "Dockerfile"', 'build_args = "a"', "E009", "build_args"),                 # a text for a mapping
     ("notes typeOf simplon.vocabulary.File {}", "notes {}", "E202", "product.demo.demo.notes"),       # no kind
     ("vocabulary.File {}", "vocabulary.Fil {}", "E200", "simplon.vocabulary.Fil"),           # a kind there is none of
-    ("accepts = simplon.vocabulary.Image", "accepts = simplon.pipeline.Task", "E003", "ArtifactKind"),
+    ("accepts = simplon.vocabulary.Image", "accepts = simplon.pipeline.CommandBase", "E003", "ArtifactKind"),
     ("artifact = product.demo.demo.formula", "artifact = product.demo.demo.app", "E025",
      "port 'file' of 'product.demo.demo.build.pack' takes the kind File, and 'app' is of the kind Image"),
     ("build_image\n      output image { artifact = product.demo.demo.app }",
@@ -324,7 +324,7 @@ def test_a_port_is_one_name_and_a_list_for_evidence_or_several(tmp_path):
              f"    output evidence {{ artifact = product.demo.demo.b }} }} }}\n}}\n")
 
     # act
-    command = yaml.safe_load(_generated(tmp_path, model))["ci"]["build"]["commands"]["go"]
+    command = yaml.safe_load(_generated(tmp_path, model))["ci"]["build"]["tasks"]["go"]
 
     # assert
     assert command == {"produces": {"one": "a", "two": ["a", "b"], "evidence": ["b"]}}
@@ -360,7 +360,7 @@ def test_the_pages_example_is_a_manifest(tmp_path):
     manifest = load.load(_generated(tmp_path, model), catalogue=catalogue.load())
 
     # assert
-    assert manifest.spec_by_name("wheel").task == "pack" and manifest.plan_for("all", group="build") == ("wheel",)
+    assert manifest.spec_by_name("wheel").command == "pack" and manifest.plan_for("all", group="build") == ("wheel",)
 
 
 @needs_docker

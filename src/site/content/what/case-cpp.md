@@ -7,7 +7,7 @@ aliases:
 
 ## The commands, in order
 
-This chapter is the delivery loop on a C++ product whose manifest declares **no task body at all**.
+This chapter is the delivery loop on a C++ product whose manifest declares **no command body at all**.
 Here is what a person types, in order:
 
 ```text
@@ -39,7 +39,7 @@ it. The [Java chapter](../case-java/) walks the same loop with no Python in the 
 product still writes a build body of its own, a Python function ending in a `docker run`, because when it
 was written there was nothing else to write.
 
-This one is the same loop again with **no task body at all**. cppdemo's manifest has no `tasks:` block:
+This one is the same loop again with **no command body of its own at all**. cppdemo's manifest has no `commands:` block:
 every command in it is an instance of a catalogue coordinate, and the four that build the product are the
 *same* coordinate, `toolchain:run`, differing only in the argv they hand a pinned `silkeh/clang:19`.
 
@@ -64,7 +64,7 @@ in this checkout rather than a released wheel. That is not a detail: `simplon in
 small as a C++ product gets:
 
 ```text
-cppdemo.yaml                           the manifest - and there is no `tasks:` block in it
+cppdemo.yaml                           the manifest - and there is no `commands:` block in it
 CMakeLists.txt                         the CMake project, three targets
 src/calculator.h  src/calculator.cpp   three functions
 src/main.cpp                           what `deploy up` runs
@@ -88,7 +88,7 @@ inventing.
 {{< callout type="info" >}}
 **run** - somebody executed it. The evidence names where and when.
 
-**derived** - read out of a manifest, a task body or the catalogue, and not executed for this page. It is
+**derived** - read out of a manifest, a command body or the catalogue, and not executed for this page. It is
 a statement about what is declared, not about what was observed.
 
 **does not exist yet** - the step is named because leaving it out would make the loop look complete.
@@ -113,7 +113,7 @@ Every such row carries the ticket where the decision is still open.
 | 14 | Publish the binary or a container image | `release:artifact`, `release:image` | derived | they read an `artifacts:` entry of `kind: directory` and one of `kind: image`, and cppdemo declares neither |
 | 15 | Deploy to the local host | `./cppdemo.sh dev deploy up` | run | 2026-09-09 06:41:18, rc 0; output below |
 | 16 | Deploy past the local host - Proxmox, Portainer, a cloud | - | does not exist yet | [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) |
-| 17 | Render the documentation | `docs:render`, `docs:site` | derived | neither reads anything C++; the Java chapter drove `docs:render` and cppdemo declares no `site:` section |
+| 17 | Render the documentation | `build:documents`, `build:site` | derived | neither reads anything C++; the Java chapter drove `build:documents` and cppdemo declares no `site:` section |
 
 Of the 17 steps above, 11 are **run**, 3 are **derived** and 3 **does not exist yet**.
 
@@ -155,7 +155,7 @@ product writes about compiling C++:
 
 ```yaml
       compile:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Compile the product in the containerised toolchain."
         with:
           body:
@@ -169,11 +169,11 @@ product writes about compiling C++:
 Compiler and version are manifest data, so moving to clang 20 is a one-line diff in a file a reviewer
 reads, not an edit to a script. And the same coordinate is filed under a different group further down,
 which is what makes `toolchain:run` a *family* rather than a placement - the binary this product ships is
-run by the same task that compiled it:
+run by the same command that compiled it:
 
 ```yaml
       up:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Run the compiled binary on this host (si#5: there is no further target)."
         with:
           body:
@@ -208,7 +208,7 @@ scaffolder does its job and writes four commands in the design's own shape:
 
 ```text
       compile:
-        task: toolchain:run
+        command: toolchain:run
         with:
           image: silkeh/clang:19
           workdir: /src
@@ -309,8 +309,8 @@ Written as `silkeh/clang:latest` and run, that manifest line answers:
 ```
 
 `docker.pinned_image` is the gate the kernel puts its own images through - the Hugo image a `site:`
-section declares, the docToolchain tag `docs:render` reads. The difference from the Java chapter is
-where the product stands relative to it: javademo *chose* to call the gate from its own task body, and
+section declares, the docToolchain tag `build:documents` reads. The difference from the Java chapter is
+where the product stands relative to it: javademo *chose* to call the gate from its own command body, and
 cppdemo cannot avoid it, because the image reference is a manifest key the kernel reads. The rule reaches
 the declaration, so nobody has to remember to keep it.
 
@@ -584,17 +584,17 @@ cared would name a runtime image in the `deploy up` body, and the manifest is wh
 be visible.
 
 What does not exist is everything past that host. `deploy` is the rib the catalogue draws all but
-empty: the group name, the env-first gate, and two tasks that say which version goes out.
+empty: the group name, the env-first gate, and two commands that say which version goes out.
 [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) is where that decision is open, and
 [the empty rib](../../with-what/phases/#the-empty-rib) is why leaving the rest of it empty is the
 expensive choice rather than the lazy one.
 
 ## docs
 
-Both documentation commands are language-agnostic, and this chapter drove neither. `docs:render` runs
+Both documentation commands are language-agnostic, and this chapter drove neither. `build:documents` runs
 docToolchain in Docker and produces HTML and PDF from AsciiDoc; the [Java chapter](../case-java/) drove
 it and its transcript is there, including the ownership trap that makes the order of `build` and `docs`
-matter on a fresh tree. `docs:site` reads a `site:` section cppdemo does not declare. Row 17 says
+matter on a fresh tree. `build:site` reads a `site:` section cppdemo does not declare. Row 17 says
 *derived* for both, and repeating a run that has nothing C++ about it would have been a third copy of
 the same evidence.
 

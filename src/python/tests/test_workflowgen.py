@@ -40,19 +40,20 @@ from conftest import ROOT
 #: rather than one of the catalogue's own git verbs, for the reason test_tasks_tasks.py gives: the
 #: catalogue PLACES commit/push there, and a second body under a placed name is refused by design.
 _MANIFEST = """
-tasks:
+words: 2
+commands:
   stamp: { impl: "simplon.test_impls:nullary", help: "Stamp the tree." }
   suite: { impl: "simplon.test_impls:nullary", help: "Run every test." }
 
 ci:
   test:
-    commands:
-      all: { task: suite }
+    tasks:
+      all: { command: suite }
 support:
   groups:
     git:
-      commands:
-        stamp: { task: "stamp" }
+      tasks:
+        stamp: { command: "stamp" }
 """
 
 
@@ -86,6 +87,7 @@ def _render(manifest, body: str, key: str = "ci") -> str:
 
 
 _MINIMAL = """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -127,6 +129,7 @@ def test_a_quoted_on_key_is_read_as_the_trigger_too(manifest):
     not be punished for knowing."""
     # Arrange / Act
     workflows = workflowgen.parse(_section("""
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -146,6 +149,7 @@ def test_declaring_the_trigger_under_both_spellings_is_refused():
     # Arrange / Act / Assert
     with pytest.raises(ValueError, match="declares the trigger twice"):
         workflowgen.parse(_section("""
+        words: 2
         workflows:
           ci:
             exception: "a test fixture"
@@ -260,6 +264,7 @@ def test_a_nested_group_is_addressed_by_its_path(manifest):
     dotted path would put a string in the file that nobody can run."""
     # Arrange / Act
     doc = yaml.safe_load(_render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -282,6 +287,7 @@ def test_a_command_the_manifest_does_not_declare_stops_generation(manifest):
     # Arrange / Act / Assert
     with pytest.raises(ValueError, match="names no command in group 'test'"):
         _render(manifest, """
+        words: 2
         workflows:
           ci:
             exception: "a test fixture"
@@ -386,6 +392,7 @@ def test_a_job_may_decline_the_checkout(manifest):
     else says so; it does not get it by a default nobody wrote down."""
     # Arrange / Act
     doc = yaml.safe_load(_render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -411,6 +418,7 @@ def test_the_interpreter_version_stays_a_string(manifest):
     mechanism."""
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -447,6 +455,7 @@ def test_the_product_keys_the_kernel_does_not_understand_are_carried_through(man
     """
     # Arrange / Act
     doc = yaml.safe_load(_render(manifest, """
+    words: 2
     workflows:
       release:
         exception: "a test fixture"
@@ -485,6 +494,7 @@ def test_a_verbatim_step_keeps_a_multi_line_script_intact(manifest):
 
     # Act
     doc = yaml.safe_load(_render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -513,6 +523,7 @@ def test_the_declared_order_of_a_trigger_survives(manifest):
     the declaration it came from, for no reason, in a diff somebody has to read."""
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -540,6 +551,7 @@ def test_prose_is_carried_at_every_level_it_can_be_declared(manifest):
     """
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -570,6 +582,7 @@ def test_a_paragraph_break_inside_a_note_survives_as_one(manifest):
     which is how carried prose quietly becomes unreadable prose."""
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -591,6 +604,7 @@ def test_the_step_a_note_belongs_to_is_the_one_it_sits_above(manifest):
     worse than no note, because it would be believed."""
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -621,6 +635,7 @@ def test_a_product_may_declare_a_workflow_the_kernel_knows_nothing_about(manifes
     """
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       nightly:
         exception: "a test fixture"
@@ -721,6 +736,7 @@ def test_two_workflows_may_not_write_one_file():
     # Arrange / Act / Assert
     with pytest.raises(ValueError, match="both declare"):
         workflowgen.parse(_section("""
+        words: 2
         workflows:
           ci:
             exception: "a test fixture"
@@ -741,6 +757,7 @@ def test_a_workflow_declaring_no_trigger_gets_the_ci_default(manifest):
     one head). The trigger reads back under the boolean key, so it is a trigger GitHub sees, not text."""
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -785,6 +802,7 @@ def test_a_job_declaring_no_runner_is_refused():
     # Arrange / Act / Assert
     with pytest.raises(ValueError, match="declares no `runs-on:`"):
         workflowgen.parse(_section("""
+        words: 2
         workflows:
           ci:
             exception: "a test fixture"
@@ -807,6 +825,7 @@ def test_a_step_must_be_one_thing_or_the_other(steps, complaint):
     # Arrange / Act / Assert
     with pytest.raises(ValueError, match=complaint):
         workflowgen.parse(_section(f"""
+        words: 2
         workflows:
           ci:
             exception: "a test fixture"
@@ -821,6 +840,7 @@ def test_a_non_boolean_checkout_is_refused():
     # Arrange / Act / Assert
     with pytest.raises(ValueError, match="`checkout:` is true or false"):
         workflowgen.parse(_section("""
+        words: 2
         workflows:
           ci:
             exception: "a test fixture"
@@ -837,6 +857,7 @@ def test_a_workflow_may_declare_itself_hand_written():
     are hand-work; the honest thing is to say so where the manifest can see it."""
     # Arrange / Act
     workflows = workflowgen.parse(_section("""
+    words: 2
     workflows:
       release:
         exception: two shell scripts and a great deal of reasoning
@@ -854,6 +875,7 @@ def test_a_decline_must_say_why():
     # Arrange / Act / Assert
     with pytest.raises(ValueError, match="must say why"):
         workflowgen.parse(_section("""
+        words: 2
         workflows:
           release:
             exception: ""
@@ -865,6 +887,7 @@ def test_a_decline_may_not_also_declare_the_workflow():
     # Arrange / Act / Assert
     with pytest.raises(ValueError, match="cannot also declare"):
         workflowgen.parse(_section("""
+        words: 2
         workflows:
           release:
             exception: hand-written
@@ -883,7 +906,7 @@ def test_an_entry_that_writes_its_own_workflow_without_an_exception_is_refused(b
     Exception or nothing. The message names both ways out, so the fix never needs this source."""
     # act / assert: a TaskRefused (si#1166), so the launcher prints it as the diagnosis alone
     with pytest.raises(TaskRefused) as refused:
-        workflowgen.parse(_section(f"workflows:\n ci:\n  {body}\n"))
+        workflowgen.parse(_section(f"words: 2\nworkflows:\n ci:\n  {body}\n"))
     said = str(refused.value)
     assert f"workflow 'ci': writes {written} and is no Exception (si#864)" in said
     assert 'exception: "<why>"' in said and "so the kernel derives the file" in said
@@ -894,6 +917,7 @@ def test_an_exception_with_jobs_is_rendered_as_written_and_counted(manifest):
     Exception the verb reports and `exceptions` counts."""
     # arrange
     workflows = workflowgen.parse(_section("""
+    words: 2
     workflows:
       ci:
         exception: the lab gate is no datum yet (si#1)
@@ -920,7 +944,7 @@ def test_the_retired_handwritten_is_refused_by_name_with_or_without_a_reason(val
     # act / assert
     # si#1166: a TaskRefused, so the launcher prints it as the diagnosis alone and not inside a traceback
     with pytest.raises(TaskRefused, match=r"`handwritten:` is retired \(si#864\).*write `exception: "):
-        workflowgen.parse(_section(f"workflows:\n release:\n  handwritten: {value}\n"))
+        workflowgen.parse(_section(f"words: 2\nworkflows:\n release:\n  handwritten: {value}\n"))
 
 
 @pytest.mark.parametrize("value", ['""', "'   '", "~"], ids=["empty", "blank", "null"])
@@ -928,7 +952,7 @@ def test_an_empty_exception_is_refused(value):
     """An Exception with no reason reads as accounted for and says nothing - the reason is what decays."""
     # act / assert
     with pytest.raises(ValueError, match="`exception:` must say why no datum expresses this workflow yet"):
-        workflowgen.parse(_section(f"workflows:\n ci:\n  exception: {value}\n  jobs: {{ a: {{ runs-on: x }} }}\n"))
+        workflowgen.parse(_section(f"words: 2\nworkflows:\n ci:\n  exception: {value}\n  jobs: {{ a: {{ runs-on: x }} }}\n"))
 
 
 @pytest.mark.parametrize("value, kind", [("true", "bool"), ("[a]", "list"), ("42", "int")],
@@ -937,7 +961,7 @@ def test_an_exception_that_is_no_string_is_refused_as_no_sentence(value, kind):
     """si#864 review F3: `exception: true` is no reason, and the message says what it got instead of "empty"."""
     # act / assert
     with pytest.raises(ValueError, match=f"`exception:` must be a sentence saying why .* got {kind}$"):
-        workflowgen.parse(_section(f"workflows:\n ci:\n  exception: {value}\n  jobs: {{ a: {{ runs-on: x }} }}\n"))
+        workflowgen.parse(_section(f"words: 2\nworkflows:\n ci:\n  exception: {value}\n  jobs: {{ a: {{ runs-on: x }} }}\n"))
 
 
 @pytest.mark.parametrize("extra, named", [
@@ -952,13 +976,13 @@ def test_a_declining_exception_refuses_every_key_nothing_would_read(extra, named
     `jobs:` above all - would be dropped without a word, and under `release` would switch release.yml off."""
     # act / assert
     with pytest.raises(ValueError, match=f"so it cannot also declare {re.escape(named)}, which nothing would read"):
-        workflowgen.parse(_section(f"workflows:\n publish:\n  exception: ours\n  {extra}\n"))
+        workflowgen.parse(_section(f"words: 2\nworkflows:\n publish:\n  exception: ours\n  {extra}\n"))
 
 
 def test_a_declining_exception_may_name_its_path():
     # act
     (declined,) = workflowgen.parse(_section(
-        "workflows:\n release:\n  exception: ours\n  path: .github/workflows/rel.yml\n"))
+        "words: 2\nworkflows:\n release:\n  exception: ours\n  path: .github/workflows/rel.yml\n"))
 
     # assert
     assert not declined.generated and declined.path == ".github/workflows/rel.yml"
@@ -969,6 +993,7 @@ def test_rendering_a_hand_written_workflow_is_refused(manifest):
     written over somebody's work."""
     # Arrange
     workflows = workflowgen.parse(_section("""
+    words: 2
     workflows:
       release:
         exception: hand-written on purpose
@@ -1115,6 +1140,7 @@ def test_a_declared_hand_written_file_is_not_unmanaged(manifest, tree):
     # Arrange
     (tree / ".github/workflows/release.yml").write_text("name: release\n", encoding="utf-8")
     workflows = workflowgen.parse(_section("""
+    words: 2
     workflows:
       release:
         exception: two shell scripts and a great deal of reasoning
@@ -1137,6 +1163,7 @@ def test_a_hand_written_workflow_is_never_written_to(manifest, tree):
     target = tree / ".github/workflows/release.yml"
     target.write_text("name: release\n", encoding="utf-8")
     workflows = workflowgen.parse(_section("""
+    words: 2
     workflows:
       release:
         exception: hand-written on purpose
@@ -1186,6 +1213,7 @@ def test_a_workflow_level_key_the_kernel_does_not_know_is_carried(manifest, key,
     """
     # Arrange / Act
     doc = yaml.safe_load(_render(manifest, f"""
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -1210,6 +1238,7 @@ def test_the_shell_default_that_keeps_a_pipeline_honest_survives(manifest):
     """
     # Arrange / Act
     doc = yaml.safe_load(_render(manifest, """
+    words: 2
     workflows:
       nightly:
         exception: "a test fixture"
@@ -1229,6 +1258,7 @@ def test_the_workflow_level_keys_sit_between_the_trigger_and_the_jobs(manifest):
     """Where GitHub's own documentation puts them, and in the order the manifest declared them."""
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -1276,6 +1306,7 @@ def test_a_command_step_carries_the_modifiers_a_real_workflow_needs(manifest, ke
     """The command is the step's BODY, not the whole step."""
     # Arrange / Act
     doc = yaml.safe_load(_render(manifest, f"""
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -1299,6 +1330,7 @@ def test_a_named_command_step_puts_the_name_first(manifest):
     afterthought in every diff it appears in."""
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -1338,6 +1370,7 @@ def test_a_command_step_with_no_name_shows_the_command_itself(manifest):
 def _launcher_run(manifest, *, workflow_defaults: str = "", job_defaults: str = "", step_shell: str = "") -> str:
     """The `run:` of the one command step in a workflow whose shell is declared at the given levels."""
     text = _render(manifest, f"""
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -1423,6 +1456,7 @@ def test_a_command_step_may_not_carry_a_second_body(manifest):
     for second in ("uses: actions/checkout@v4", "run: pytest -q"):
         with pytest.raises(ValueError, match="already gives this step its body"):
             workflowgen.parse(_section(f"""
+            words: 2
             workflows:
               ci:
                 exception: "a test fixture"
@@ -1442,6 +1476,7 @@ def test_a_conditional_command_step_is_still_resolved_against_the_manifest(manif
     # Arrange / Act / Assert
     with pytest.raises(ValueError, match="names no command in group 'test'"):
         _render(manifest, """
+        words: 2
         workflows:
           ci:
             exception: "a test fixture"
@@ -1468,6 +1503,7 @@ def test_a_multi_line_script_is_written_as_a_literal_block(manifest):
     """
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -1499,6 +1535,7 @@ def test_a_single_line_run_stays_a_plain_scalar(manifest):
     `run: echo hi` reads better as itself."""
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -1523,6 +1560,7 @@ def test_a_hand_written_declaration_whose_file_is_gone_is_red(manifest, tree):
     """
     # Arrange: declared hand-written, and the file is not there
     workflows = workflowgen.parse(_section("""
+    words: 2
     workflows:
       release:
         exception: two shell scripts and a great deal of reasoning
@@ -1543,6 +1581,7 @@ def test_a_hand_written_declaration_whose_file_exists_stays_green(manifest, tree
     # Arrange
     (tree / ".github/workflows/release.yml").write_text("name: release\n", encoding="utf-8")
     workflows = workflowgen.parse(_section("""
+    words: 2
     workflows:
       release:
         exception: two shell scripts and a great deal of reasoning
@@ -1572,6 +1611,7 @@ def test_a_product_may_declare_the_nightly_agile_cockpit_actually_has(manifest):
     """
     # Arrange / Act
     text = _render(manifest, """
+    words: 2
     workflows:
       nightly:
         exception: "a test fixture"
@@ -1634,6 +1674,7 @@ def test_the_three_levels_agree_about_a_key_they_do_not_know():
     """
     # Arrange
     carried = """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -1655,6 +1696,7 @@ def test_the_three_levels_agree_about_a_key_they_do_not_know():
     # and the step refuses, loudly, rather than dropping it
     with pytest.raises(ValueError, match="needs `uses:` or `run:`"):
         workflowgen.parse(_section("""
+        words: 2
         workflows:
           ci:
             exception: "a test fixture"
@@ -1667,6 +1709,7 @@ def test_the_three_levels_agree_about_a_key_they_do_not_know():
 # --- si#266: `runs-on` carries a type, and `str()` threw it away --------------------------------------
 
 _LABEL_LIST = """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -1766,23 +1809,25 @@ def test_an_absent_runs_on_is_still_refused_by_its_own_name():
 #: needs a person (the catalogue's own `test:walk`, so the flag is read through the real coordinate and
 #: not through a fixture's idea of it), and an aggregate over them.
 _DERIVE_MANIFEST = """
-tasks:
+words: 2
+commands:
   suite:   { impl: "simplon.test_impls:nullary", help: "Run every test.", unattended: true }
   wheel:   { impl: "simplon.test_impls:nullary", help: "Build the wheel.", unattended: true }
   ask:     { impl: "simplon.test_impls:nullary", help: "Ask somebody." }
 
 ci:
   build:
-    commands:
-      wheel: { task: wheel }
+    tasks:
+      wheel: { command: wheel }
   test:
-    commands:
-      suite: { task: suite }
-      walk:  { task: "test:walk" }
+    tasks:
+      suite: { command: suite }
+      walk:  { command: "test:walk" }
       all:   { depends_on: [suite], help: "Every gate." }
 """
 
 _DERIVED = """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -1851,7 +1896,7 @@ def test_a_leaf_that_says_nothing_about_running_unwatched_is_refused_by_name():
     # puts a command that wants a person on a runner.
     quiet = manifest_mod.load(
         _DERIVE_MANIFEST.replace('      all:   { depends_on: [suite], help: "Every gate." }',
-                                 '      ask:   { task: ask, help: "Ask." }'),
+                                 '      ask:   { command: ask, help: "Ask." }'),
         catalogue=catalogue_mod.load())
 
     with pytest.raises(ValueError) as exc:
@@ -1868,6 +1913,7 @@ def test_a_derived_step_cannot_also_be_a_step_of_its_own():
     forbidding it costs a product the whole file."""
     with pytest.raises(ValueError) as exc:
         workflowgen.parse(_section("""
+            words: 2
             workflows:
               ci:
                 exception: "a test fixture"
@@ -1890,6 +1936,7 @@ def test_a_derived_block_sits_beside_a_products_own_steps_in_the_order_it_wrote_
     a Check Run reporter, a submodule checkout. Here the derived pipeline and that thing stand side by
     side, and where the seam falls is the product's decision, not the kernel's."""
     text = _render(derive_manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -1928,6 +1975,7 @@ def test_one_group_may_be_named_as_a_string(derive_manifest):
 def test_a_derive_that_does_not_name_groups_is_refused(value):
     with pytest.raises(ValueError) as exc:
         workflowgen.parse(_section(f"""
+            words: 2
             workflows:
               ci:
                 exception: "a test fixture"
@@ -1946,12 +1994,13 @@ def test_a_group_whose_every_leaf_needs_a_person_is_refused_rather_than_rendered
     # The recurring defect, at this seam: a job with no steps is a green tick over nothing, and green
     # over nothing is indistinguishable from green over everything in the Actions UI.
     only_attended = manifest_mod.load("""
-tasks:
+words: 2
+commands:
   suite: { impl: "simplon.test_impls:nullary", help: "x", unattended: true }
 ci:
   test:
-    commands:
-      walk: { task: "test:walk" }
+    tasks:
+      walk: { command: "test:walk" }
 """, catalogue=catalogue_mod.load())
 
     with pytest.raises(ValueError) as exc:
@@ -1968,19 +2017,21 @@ ci:
 # the version out of the flow and the order out of the matrix.
 
 _ROLLOUT_PRODUCT = """
-tasks:
+words: 2
+commands:
   gate: { impl: "simplon.test_impls:nullary", help: "Gate.", unattended: true }
 ci:
   test:
-    commands:
-      gate: { task: gate }
+    tasks:
+      gate: { command: gate }
 cd:
   deploy:
-    commands:
-      up: { task: "deploy:up" }
+    tasks:
+      up: { command: "deploy:up" }
 """
 
 _ROLLOUT_SECTION = """
+    words: 2
     carriers:
       hausportainer: { portainer: { url_from: PORTAINER } }
     cd:
@@ -2159,22 +2210,24 @@ def test_a_parameter_the_command_does_not_declare_is_refused(rollout_manifest):
 #: A product that wrote the two in-job coordinates itself, as every product had to before the kernel placed them
 #: (si#1437; `test_runner_placement.py` holds the product that writes neither).
 _WITH_DISK_COMMANDS = """
-tasks:
+words: 2
+commands:
   suite: { impl: "simplon.test_impls:nullary", help: "Run every test." }
 
 ci:
   test:
-    commands:
-      all: { task: suite }
+    tasks:
+      all: { command: suite }
 support:
   groups:
     runner:
-      commands:
-        disk-preflight: { task: "runner:disk-preflight" }
-        disk-cleanup: { task: "runner:disk-cleanup" }
+      tasks:
+        disk-preflight: { command: "runner:disk-preflight" }
+        disk-cleanup: { command: "runner:disk-cleanup" }
 """
 
 _SELF_HOSTED = """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -2219,6 +2272,7 @@ def test_the_cleanup_step_runs_whatever_the_job_decided_and_cannot_turn_it_red(d
 def test_a_github_hosted_job_gets_no_disk_steps(disk_manifest):
     # arrange: the machine is destroyed after the job, so nothing it leaves can hurt anybody
     doc = yaml.safe_load(_render(disk_manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -2253,6 +2307,7 @@ def test_a_github_hosted_jobs_note_names_setup_python_only_where_a_step_runs_it(
     # arrange: si#997 - the kind's note announced `actions/setup-python` above jobs that have no such step
     python = f"\n            python: {pin}" if pin else ""
     out = _render(disk_manifest, f"""
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -2278,6 +2333,7 @@ def test_a_job_that_names_its_own_machine_gets_no_disk_steps(disk_manifest):
     # no table entry, so the kernel has nothing to reason from - and this is the documented way out for a
     # self-hosted product that does not want the kernel's opinion.
     doc = yaml.safe_load(_render(disk_manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -2301,7 +2357,7 @@ def test_a_product_that_put_its_own_body_under_the_kernels_name_is_told_so_in_th
     # not write a step calling a command that does something else, and it will not silently drop the protection either.
     # It says so, in the file, where the reader is standing.
     manifest = manifest_mod.load(_WITH_DISK_COMMANDS.replace(
-        'disk-cleanup: { task: "runner:disk-cleanup" }', "disk-cleanup: { task: suite, override: true }"),
+        'disk-cleanup: { command: "runner:disk-cleanup" }', "disk-cleanup: { command: suite, override: true }"),
         catalogue=catalogue_mod.load())
     text = _render(manifest, _SELF_HOSTED)
     doc = yaml.safe_load(text)
@@ -2331,7 +2387,7 @@ def test_the_note_about_the_disk_steps_says_which_machine_it_is_about(disk_manif
 @pytest.fixture(scope="module")
 def docker_manifest():
     """A product that placed the disk coordinates and the docker probe."""
-    return manifest_mod.load(_WITH_DISK_COMMANDS + '        docker-preflight: { task: "runner:docker-preflight" }\n',
+    return manifest_mod.load(_WITH_DISK_COMMANDS + '        docker-preflight: { command: "runner:docker-preflight" }\n',
                              catalogue=catalogue_mod.load())
 
 
@@ -2348,6 +2404,7 @@ def test_a_self_hosted_job_probes_docker_before_anything_else(docker_manifest):
 def test_a_github_hosted_job_gets_no_docker_probe(docker_manifest):
     # arrange: a machine this account does not operate and that no runner update of ours can break
     doc = yaml.safe_load(_render(docker_manifest, """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -2368,14 +2425,14 @@ def test_a_github_hosted_job_gets_no_docker_probe(docker_manifest):
 
 def test_a_product_that_put_its_own_body_under_the_probes_name_keeps_its_disk_steps_and_is_told():
     # arrange / act: the kernel places the probe too (si#1437), and this product replaced it on purpose
-    manifest = manifest_mod.load(_WITH_DISK_COMMANDS + "        docker-probe: { task: suite, override: true }\n",
+    manifest = manifest_mod.load(_WITH_DISK_COMMANDS + "        docker-probe: { command: suite, override: true }\n",
                                  catalogue=catalogue_mod.load())
     text = _render(manifest, _SELF_HOSTED)
     runs = [s.get("run") for s in yaml.safe_load(text)["jobs"]["build"]["steps"] if "run" in s and not _reaps(s)]
 
     # assert
     assert runs[0] == "exec ./sample.sh support runner disk-preflight"
-    assert 'task: "runner:docker-preflight"' in text
+    assert 'command: "runner:docker-preflight"' in text
 
 
 # --- a manifest step's params: (si#368) ------------------------------------------------------------------
@@ -2388,6 +2445,7 @@ def kernel_manifest():
 
 
 _PARAMS = """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -2425,6 +2483,7 @@ def test_a_manifest_step_naming_a_parameter_the_command_lacks_is_refused(kernel_
 
 
 _RELEASE_TAG = """
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -2441,14 +2500,15 @@ _RELEASE_TAG = """
 
 
 _FLAG = """
-tasks:
+words: 2
+commands:
   aim:
     impl: "simplon.test_impls:aim_with_a_flag"
     help: "Aim."
 ci:
   test:
-    commands:
-      aim: { task: aim }
+    tasks:
+      aim: { command: aim }
 """
 
 
@@ -2467,7 +2527,7 @@ def test_a_bool_parameter_renders_as_the_flag_the_cli_reads(value, rendered):
 
     # arrange
     loaded = manifest_mod.load(_FLAG, catalogue=catalogue_mod.load())
-    spec = loaded.commands["test"]["aim"]
+    spec = loaded.tasks["test"]["aim"]
     app = typer.Typer(add_completion=False)
     app.command("leaf")(cli._bound(manifest_mod.resolve_impl(spec), spec, where="argv"))
 
@@ -2496,13 +2556,13 @@ def test_false_for_a_flag_that_defaults_to_true_is_refused_rather_than_dropped()
     default; `true` still renders the flag."""
     import types
 
-    from simplon.model.command import ParamPresentation, TaskCommand
+    from simplon.model.work import ParamPresentation, Task
 
     # arrange: the real catalogue coordinate, so the real body's signature decides
-    entry = catalogue_mod.load().tasks["test:image"]
-    spec = TaskCommand(impl=entry["impl"], task="test:image",
+    entry = catalogue_mod.load().commands["test:image"]
+    spec = Task(impl=entry["impl"], command="test:image",
                        params={k: ParamPresentation(**(v or {})) for k, v in entry["params"].items()})
-    placed = types.SimpleNamespace(commands={"test": {"image": spec}})
+    placed = types.SimpleNamespace(tasks={"test": {"image": spec}})
 
     # act / assert
     with pytest.raises(ValueError) as refused:
@@ -2534,7 +2594,7 @@ def test_a_bool_parameter_says_false_the_way_the_cli_reads_it(impl, value, rende
 
     # arrange
     loaded = manifest_mod.load(_FLAG.replace("aim_with_a_flag", impl), catalogue=catalogue_mod.load())
-    spec = loaded.commands["test"]["aim"]
+    spec = loaded.tasks["test"]["aim"]
     app = typer.Typer(add_completion=False)
     app.command("leaf")(cli._bound(manifest_mod.resolve_impl(spec), spec, where="argv"))
 
@@ -2558,15 +2618,16 @@ def test_simplons_own_release_tag_step_renders_the_tag_as_the_positional_the_cli
 
 
 _POSITIONAL_AND_OPTION = """
-tasks:
+words: 2
+commands:
   aim:
     impl: "simplon.test_impls:target_and_mode"
     help: "Aim."
     params: { target: { help: "what to aim at" }, mode: { help: "how" } }
 ci:
   test:
-    commands:
-      aim: { task: aim }
+    tasks:
+      aim: { command: aim }
 """
 
 
@@ -2576,6 +2637,7 @@ def test_a_required_parameter_is_a_positional_and_a_defaulted_one_an_option():
 
     # act
     text = _render(loaded, """
+        words: 2
         workflows:
           ci:
             exception: "a test fixture"
@@ -2609,12 +2671,12 @@ def _cli_reads_positionally(spec) -> dict[str, bool]:
 
 def _catalogue_leaves():
     """Every catalogue coordinate that declares `params:`, as the leaf a product placing it would get."""
-    from simplon.model.command import ParamPresentation, TaskCommand
+    from simplon.model.work import ParamPresentation, Task
 
-    for coordinate, entry in sorted(catalogue_mod.load().tasks.items()):
+    for coordinate, entry in sorted(catalogue_mod.load().commands.items()):
         if entry.get("params"):
-            yield coordinate, TaskCommand(
-                impl=entry["impl"], task=coordinate,
+            yield coordinate, Task(
+                impl=entry["impl"], command=coordinate,
                 params={k: ParamPresentation(**(v or {})) for k, v in entry["params"].items()})
 
 
@@ -2630,12 +2692,12 @@ def test_every_catalogue_parameter_renders_the_way_the_cli_reads_it(coordinate, 
     import types
 
     from simplon.manifest import signatures
-    from simplon.model import task
+    from simplon.model import work
 
-    placed = types.SimpleNamespace(commands={"g": {"leaf": spec}})
+    placed = types.SimpleNamespace(tasks={"g": {"leaf": spec}})
     reads = _cli_reads_positionally(spec)
     # si#789: a bool is a flag, handed `true` rather than a value
-    flags = {p.name for p in signatures.bindable(task.body_of(spec, where="sweep"))
+    flags = {p.name for p in signatures.bindable(work.body_of(spec, where="sweep"))
              if signatures.annotation(p) == "bool"}
     for key in spec.params:
         value = "true" if key in flags else "x"
@@ -2647,7 +2709,7 @@ def test_every_catalogue_parameter_renders_the_way_the_cli_reads_it(coordinate, 
 
 def test_the_synthetic_body_renders_the_way_the_cli_reads_it():
     loaded = manifest_mod.load(_POSITIONAL_AND_OPTION, catalogue=catalogue_mod.load())
-    spec = loaded.commands["test"]["aim"]
+    spec = loaded.tasks["test"]["aim"]
     reads = _cli_reads_positionally(spec)
 
     assert reads == {"target": True, "mode": False}
@@ -2671,7 +2733,7 @@ def test_a_positional_value_that_looks_like_an_option_still_reaches_the_position
 
     # arrange
     loaded = manifest_mod.load(_POSITIONAL_AND_OPTION, catalogue=catalogue_mod.load())
-    spec = loaded.commands["test"]["aim"]
+    spec = loaded.tasks["test"]["aim"]
     app = typer.Typer(add_completion=False)
     app.command("leaf")(cli._bound(manifest_mod.resolve_impl(spec), spec, where="argv"))
 
@@ -2691,6 +2753,7 @@ def test_a_positional_value_that_looks_like_an_option_still_reaches_the_position
 
 def _env_steps(step: str, job_env: str = "", workflow_env: str = "") -> str:
     return f"""
+    words: 2
     workflows:
       ci:
         exception: "a test fixture"
@@ -2851,7 +2914,7 @@ def test_a_value_that_is_not_a_scalar_or_a_variable_name_is_refused(kernel_manif
             job_env=_JOB_ENV))
 
 
-# --- si#490, si#862: the dispatch release, derived from the ReleaseCommand ----------------------------------
+# --- si#490, si#862: the dispatch release, derived from the ReleaseTask ----------------------------------
 
 def _release_derived(extra: str = "") -> "workflowgen.Workflow":
     """si#862: the release workflow as `cipipeline.workflows` hands it to the renderer, derived through the model,
@@ -2931,7 +2994,7 @@ def test_the_derived_release_job_has_the_default_time_limit_not_githubs():
 
 
 def test_timeout_minutes_on_the_release_aggregate_renders_onto_the_derived_job():
-    """si#720, si#862: the key is the product's, on the ReleaseCommand; it reaches the derived job and not the
+    """si#720, si#862: the key is the product's, on the ReleaseTask; it reaches the derived job and not the
     workflow."""
     doc = yaml.safe_load(_release_text(_release_ci("{ timeout_minutes: 45 }")))
     assert doc["jobs"]["release"]["timeout-minutes"] == 45
@@ -2945,9 +3008,10 @@ def test_a_product_job_may_stand_beside_the_release():
 
 def test_a_workflow_without_release_is_not_given_the_release_trigger():
     """si#787 gave a jobs-only workflow without `on:` a trigger; it is not the release's dispatch with a
-    version, which only the ReleaseCommand derives."""
+    version, which only the ReleaseTask derives."""
     # Arrange / Act
     parsed = workflowgen.parse(_section("""
+        words: 2
         workflows:
           ci:
             exception: "a test fixture"
@@ -2962,6 +3026,7 @@ def test_a_workflow_without_release_is_not_given_the_release_trigger():
 
 _RELEASE_PRODUCT = """
 product: app
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/o, repository: app, dockerfile: Dockerfile, context: . }
   app-checked: { kind: test-result, path: build/test/app.json }
@@ -2971,21 +3036,21 @@ artifacts:
   app-release: { kind: release }
 ci:
   build:
-    commands:
-      build-image: { task: "build:image", produces: { image: app }, with: { tag: "" } }
+    tasks:
+      build-image: { command: "build:image", produces: { image: app }, with: { tag: "" } }
   test:
-    commands:
-      test-image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
+    tasks:
+      test-image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
                     with: { tag: "" } }
   release:
-    commands:
-      check: { task: "release:check" }
-      unpublished: { task: "release:github-unpublished" }
-      notes: { task: "release:notes", produces: { release-notes: app-notes } }
-      draft: { task: "release:github-draft", consumes: { release-notes: app-notes } }
-      publish: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }
-      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
-      gh-publish: { task: "release:github-publish", produces: { github-release: app-gh } }
+    tasks:
+      check: { command: "release:check" }
+      unpublished: { command: "release:github-unpublished" }
+      notes: { command: "release:notes", produces: { release-notes: app-notes } }
+      draft: { command: "release:github-draft", consumes: { release-notes: app-notes } }
+      publish: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
+      tag: { command: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+      gh-publish: { command: "release:github-publish", produces: { github-release: app-gh } }
       all:
         depends_on: [check, unpublished, notes, draft, build-image, test-image, publish, tag, gh-publish]
         passes: [tag]
@@ -2996,6 +3061,7 @@ ci:
 
 #: si#862: the release entry adds a job beside the derived one; it names no aggregate and no machine.
 _RELEASE_WORKFLOWS = """
+words: 2
 workflows:
   release:
     exception: "a test fixture"
@@ -3113,7 +3179,7 @@ def test_the_version_goes_to_the_leaves_that_take_it_unpinned():
 _REPORTING_PRODUCT = (_RELEASE_PRODUCT
                       .replace("                    with: { tag: \"\" } }\n",
                                "                    with: { tag: \"\" } }\n"
-                               "      report: { task: \"test:report\" }\n")
+                               "      report: { command: \"test:report\" }\n")
                       .replace("publish, tag, gh-publish]", "publish, tag, gh-publish, report]")
                       + "suites:\n  reports: build/reports\n  gates:\n    - { name: unit, command: test test-image,"
                         " results: clear }\n")
@@ -3168,9 +3234,9 @@ def test_a_product_with_no_report_leaf_is_told_its_release_archives_nothing():
 
 def test_without_a_notes_leaf_the_tail_prints_only_its_line():
     product = (_RELEASE_PRODUCT.replace("[check, unpublished, notes, draft,", "[check, unpublished,")
-               .replace('      draft: { task: "release:github-draft", consumes: { release-notes: app-notes } }\n', "")
-               .replace("tag: { task: \"release:tag\", consumes: { release-notes: app-notes }, ",
-                        "tag: { task: \"release:tag\", "))
+               .replace('      draft: { command: "release:github-draft", consumes: { release-notes: app-notes } }\n', "")
+               .replace("tag: { command: \"release:tag\", consumes: { release-notes: app-notes }, ",
+                        "tag: { command: \"release:tag\", "))
     tail = _release_steps(_release_text(product))[-1]["run"]
     assert "cat" not in tail and "nothing published" in tail
 
@@ -3203,12 +3269,12 @@ def test_the_check_runs_before_the_cut():
 
 def test_without_the_check_first_the_cut_still_comes_first(monkeypatch):
     """The lift is of `release:check` only, not of whatever member happens to come first. Since si#862 the load
-    holds every ReleaseCommand to start with the check (`ports._check_release_first`), so the rule is switched
+    holds every ReleaseTask to start with the check (`ports._check_release_first`), so the rule is switched
     off here to reach the derivation's own branch."""
     # arrange
     from simplon.manifest import ports
     monkeypatch.setattr(ports, "_check_release_first", lambda *_: None)
-    product = (_RELEASE_PRODUCT.replace('      check: { task: "release:check" }\n', "")
+    product = (_RELEASE_PRODUCT.replace('      check: { command: "release:check" }\n', "")
                .replace("depends_on: [check, unpublished,", "depends_on: [unpublished,"))
 
     # act
@@ -3224,8 +3290,8 @@ def test_without_the_check_first_the_cut_still_comes_first(monkeypatch):
 
 
 def test_a_leaf_that_cannot_run_unattended_is_refused():
-    product = _RELEASE_PRODUCT.replace('unpublished: { task: "release:github-unpublished" }',
-                                       'unpublished: { task: "release:github-unpublished", unattended: false }')
+    product = _RELEASE_PRODUCT.replace('unpublished: { command: "release:github-unpublished" }',
+                                       'unpublished: { command: "release:github-unpublished", unattended: false }')
     with pytest.raises(ValueError, match="cannot run in the release job unattended"):
         _release_text(product)
 
@@ -3289,9 +3355,9 @@ def test_a_leaf_whose_body_takes_tag_gets_the_version_as_the_cli_hands_it():
     """Final review of si#490, Important 3: the takers are read off the BODY's signature, as
     `cli.receivers` reads them - not off `params:`, a presentation a product task may leave out. Before,
     `release all --tag v1` handed `ship` the version and the workflow ran it with none, green."""
-    product = (_RELEASE_PRODUCT.replace("ci:\n", 'tasks:\n  ship: { impl: "simplon.test_impls:pinned_rc", help: "Ship.", '
+    product = (_RELEASE_PRODUCT.replace("ci:\n", 'commands:\n  ship: { impl: "simplon.test_impls:pinned_rc", help: "Ship.", '
                                         "unattended: true }\nci:\n", 1)
-               .replace("      all:\n", "      ship: { task: ship }\n      all:\n")
+               .replace("      all:\n", "      ship: { command: ship }\n      all:\n")
                .replace("tag, gh-publish]", "tag, ship, gh-publish]"))
     assert _leaf_steps(_release_text(product))["release ship"]["run"].endswith('"$RELEASE_VERSION"')
 
@@ -3309,10 +3375,10 @@ def test_a_release_job_on_a_self_hosted_runner_keeps_the_runners_disk_steps():
 _SUPPORT_PROBES = """support:
   groups:
     runner:
-      commands:
-        docker-preflight: { task: "runner:docker-preflight" }
-        disk-preflight: { task: "runner:disk-preflight" }
-        disk-cleanup: { task: "runner:disk-cleanup" }
+      tasks:
+        docker-preflight: { command: "runner:docker-preflight" }
+        disk-preflight: { command: "runner:disk-preflight" }
+        disk-cleanup: { command: "runner:disk-cleanup" }
 """
 
 
@@ -3388,17 +3454,18 @@ def test_an_aggregate_step_lists_a_leaf_its_plan_names_by_its_group_path():
     # arrange: si#580 - `toolchain` is owned by `build` and `support`, and `all` depends on build's by its
     # group path, so the plan word is `build toolchain` and no member is called that
     text = """
-tasks:
+words: 2
+commands:
   t: { impl: "m:t", help: "Build the toolchain image." }
   p: { impl: "m:p", help: "Pin the toolchain." }
 ci:
   build:
-    commands:
-      toolchain: { task: t }
+    tasks:
+      toolchain: { command: t }
       all: { help: "All.", depends_on: ["build toolchain"] }
 support:
-  commands:
-    toolchain: { task: p }
+  tasks:
+    toolchain: { command: p }
 """
     mf = manifest_mod.load(text)
 

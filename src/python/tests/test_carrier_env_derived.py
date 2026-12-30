@@ -53,20 +53,21 @@ CARRIER = ("HAUS_PASSWORD", "COCKPIT_RUNNER_TOKEN", "PVE_API_TOKEN",
 def _document(commands: str = "", environments: str = _PROD, carriers: str = _CARRIER) -> dict:
     return yaml.safe_load(f"""\
 product: demo
-tasks:
+words: 2
+commands:
   smoke: {{ impl: "test_carrier_env_derived:smoke", help: "Look." }}
 ci:
   build:
-    commands:
-      smoke: {{ task: smoke }}
+    tasks:
+      smoke: {{ command: smoke }}
 cd:
   default: dev
   environments:
     dev: {{ backend: local }}
 {environments}
   deploy:
-    commands:
-      machine: {{ task: "deploy:carrier" }}
+    tasks:
+      machine: {{ command: "deploy:carrier" }}
 {commands}
 {carriers}""")
 
@@ -160,7 +161,7 @@ def test_the_launchers_list_carries_the_carriers_names():
 def test_a_manifest_that_binds_no_carrier_command_derives_nothing_for_its_launcher():
     # arrange: the same carrier, and no command bound to deploy:carrier
     document = _document()
-    document["cd"]["deploy"]["commands"] = {"status": {"task": "toolchain:run"}}
+    document["cd"]["deploy"]["tasks"] = {"status": {"command": "toolchain:run"}}
 
     # act / assert
     assert launcherenv.declared(document, derive=_derive(document)) == ()
@@ -173,10 +174,10 @@ def _rendered(tmp_path):
     path = root / "democtl.yaml"
     text = path.read_text(encoding="utf-8")
     environments = "    dev: { backend: local, description: \"Local development environment (the default).\" }\n"
-    commands = "      up:   { task: up }\n"
+    commands = "      up:   { command: up }\n"
     assert text.count(environments) == 1 and text.count(commands) == 1
     text = (text.replace(environments, environments + _PROD)
-                .replace(commands, commands + "      machine: { task: \"deploy:carrier\" }\n")
+                .replace(commands, commands + "      machine: { command: \"deploy:carrier\" }\n")
             + _CARRIER)
     path.write_text(text, encoding="utf-8")
     assert bootstrap.main(["init", "democtl", "--dir", str(root), "--launchers-only"]) == 0

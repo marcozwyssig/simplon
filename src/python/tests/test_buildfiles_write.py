@@ -26,7 +26,7 @@ def _product(monkeypatch, tmp_path, manifest, *sources):
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("// x\n", encoding="utf-8")
-    (tmp_path / "demo.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    (tmp_path / "demo.yaml").write_text(yaml.safe_dump({"words": 2, **manifest}), encoding="utf-8")
     monkeypatch.setattr(context, "_current",
                         ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
     return tmp_path

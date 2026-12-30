@@ -91,7 +91,7 @@ def _recorded(tmp_path, gate: str, rc: int = 0) -> None:
 
 def _product(monkeypatch, tmp_path, gates: str):
     (tmp_path / "demo.yaml").write_text(
-        f"suites:\n  reports: {REPORTS}\n  gates:\n{textwrap.indent(gates, '    ')}", encoding="utf-8")
+        f"words: 2\nsuites:\n  reports: {REPORTS}\n  gates:\n{textwrap.indent(gates, '    ')}", encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     # si#1112: a derived workflow's step sets it; a test that wants check runs sets it itself.
@@ -318,8 +318,8 @@ def test_a_mark_pinned_with_with_reaches_the_body_through_the_generated_command(
     _real_junit(tmp_path, "system.xml", GREEN)
     manifest = manifest_mod.load(
         f"product: demo\n{(tmp_path / 'demo.yaml').read_text(encoding='utf-8')}\n"
-        "ci:\n  test:\n    commands:\n"
-        "      failures: { task: \"test:failures\", with: { not_started: \"#1935: suite budget\" } }\n",
+        "ci:\n  test:\n    tasks:\n"
+        "      failures: { command: \"test:failures\", with: { not_started: \"#1935: suite budget\" } }\n",
         catalogue=catalogue_mod.load())
     path = tmp_path / "_generated_cli.py"
     path.write_text(taskgen.render(manifest, source="demo.yaml", product="demo"), encoding="utf-8")
@@ -466,7 +466,7 @@ def test_trx_is_not_read_and_says_so_without_going_red(monkeypatch, tmp_path, ca
 
 
 def test_a_run_in_which_no_gate_leaves_a_junit_is_not_read_not_passed_and_not_red(monkeypatch, tmp_path, capsys):
-    # arrange: nothing here is missing, there is only nothing this task reads. Red would fail every run of
+    # arrange: nothing here is missing, there is only nothing this command reads. Red would fail every run of
     # such a product for a reason it cannot fix (a .NET product whose gates write TRX); PASSED would claim
     # what was never read.
     _product(monkeypatch, tmp_path, """\
@@ -482,7 +482,7 @@ def test_a_run_in_which_no_gate_leaves_a_junit_is_not_read_not_passed_and_not_re
     out = _listed(capsys)
     assert rc == 0
     assert "== unit: NOT READ - an 'impl' gate without 'results_from' leaves no junit" in out
-    assert out.endswith("== overall: NOT READ (no gate in 'suites:' left a junit report this task reads)\n")
+    assert out.endswith("== overall: NOT READ (no gate in 'suites:' left a junit report this command reads)\n")
 
 
 def test_a_product_whose_every_gate_writes_trx_is_not_red(monkeypatch, tmp_path, capsys):
@@ -497,7 +497,7 @@ def test_a_product_whose_every_gate_writes_trx_is_not_red(monkeypatch, tmp_path,
     # assert
     assert rc == 0
     assert _listed(capsys).endswith(
-        "== overall: NOT READ (no gate in 'suites:' left a junit report this task reads)\n")
+        "== overall: NOT READ (no gate in 'suites:' left a junit report this command reads)\n")
 
 
 def test_a_missing_pytest_junit_beside_an_unread_gate_stays_no_verdict(monkeypatch, tmp_path, capsys):
@@ -523,7 +523,7 @@ def test_a_missing_pytest_junit_beside_an_unread_gate_stays_no_verdict(monkeypat
 def test_the_catalogue_runs_it_after_every_other_leaf():
     # `after_all` is what makes the derived job run it last and `if: always()`: a list that ran only on a
     # green run would have nothing to list.
-    assert catalogue_mod.load().tasks["test:failures"]["after_all"] is True
+    assert catalogue_mod.load().commands["test:failures"]["after_all"] is True
 
 
 def test_an_xml_file_that_is_not_junit_is_not_read_as_an_empty_one(monkeypatch, tmp_path, capsys):

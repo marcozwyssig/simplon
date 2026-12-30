@@ -2,7 +2,7 @@
 
 The junit files were durable and nobody read them: a red run named a count, and attributing it meant
 downloading the report artifact and scraping XML. netctl wrote a script for it beside its own workflow
-(`.github/scripts/junit_failures.py`); this is that capability as a kernel task over the `suites:`
+(`.github/scripts/junit_failures.py`); this is that capability as a kernel command over the `suites:`
 section, so the population of reports it reads is the one the manifest declares rather than a list of
 paths typed into a workflow.
 
@@ -53,7 +53,7 @@ evidence that anything passed.
 A GATE THIS TASK CANNOT READ IS NOT READ, AND NOT RED: an `impl`/`command` gate without `results_from`, or
 one whose results are in another format. Nothing is missing there, and red would fail every run of a product
 whose runners do not write JUnit, for a reason it cannot fix. That holds when EVERY gate is such a gate too:
-the overall line then says NOT READ, never PASSED, and the task exits 0.
+the overall line then says NOT READ, never PASSED, and the command exits 0.
 
 WHAT IT DOES NOT KNOW, said rather than discovered. There is no cutoff: a report left by an earlier run on
 the same checkout is read as this run's. In CI every run starts from a fresh checkout, so the reports are
@@ -70,7 +70,7 @@ token (`token: github`, `checks: write` on that job alone): PASSED is `success`,
 per-level verdict on the pull request's checks tab and the list in the log are one reading, not two tools that
 could disagree. A suite with NO VERDICT gets NO check run
 (netctl#1380: a check run for a suite that never ran was published green, "No test results found!"; absence is
-the safe direction, and this task is red for it anyway); neither does one NOT READ. Both are said in the log. A
+the safe direction, and this command is red for it anyway); neither does one NOT READ. Both are said in the log. A
 check run that could not be written is red: the verdict did not reach the pull request, and nothing else says so.
 Without the variable - a workstation, a hand-written workflow that did not ask - no check run is written, and the
 log says that too. A filtered run writes none: it is partial by definition.
@@ -216,7 +216,7 @@ def _harvested_suite(name: str, directory: Path, shown: str, mark: str) -> Suite
             _read(suite, root, mark)
             read += 1
     if not read:
-        # Results ARE there, in a format this task does not read (a TRX). Not NO VERDICT: the gate has one,
+        # Results ARE there, in a format this command does not read (a TRX). Not NO VERDICT: the gate has one,
         # its own step said it, and red here would fail every run of a product whose runner is not JUnit.
         kinds = ", ".join(sorted({path.suffix or path.name for path in files}))
         suite.verdict, suite.why = NOT_READ, f"{shown} holds no JUnit XML (found: {kinds})"
@@ -305,7 +305,7 @@ def render(suites: list[Suite]) -> str:
 
 
 def no_verdict(suites: list[Suite]) -> bool:
-    """A suite without a report: the one red outcome. A gate this task cannot read is not one - a run in
+    """A suite without a report: the one red outcome. A gate this command cannot read is not one - a run in
     which EVERY gate is NOT READ (a .NET product whose runners write TRX) has nothing missing, and red there
     would fail every run for a reason the product cannot fix."""
     return any(suite.verdict == NO_VERDICT for suite in suites)
@@ -315,7 +315,7 @@ def overall(suites: list[Suite]) -> str:
     """Every finding of the run, worst first; PASSED only when every gate was read and none had one. A gate
     not read is named last and is not red; a run of nothing but such gates says so rather than PASSED."""
     if all(suite.verdict == NOT_READ for suite in suites):
-        return f"{NOT_READ} (no gate in 'suites:' left a junit report this task reads)"
+        return f"{NOT_READ} (no gate in 'suites:' left a junit report this command reads)"
     parts = []
     missing = [suite.name for suite in suites if suite.verdict == NO_VERDICT]
     if missing:

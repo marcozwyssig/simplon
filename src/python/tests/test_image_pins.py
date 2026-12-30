@@ -1,11 +1,11 @@
 """Every container image the KERNEL itself names, held to the pin rule the kernel demands of a product
 (si#47).
 
-WHY THIS FILE EXISTS. `docs:site` refuses a product's manifest image when it names no version, and says
+WHY THIS FILE EXISTS. `build:site` refuses a product's manifest image when it names no version, and says
 why at length: an untagged reference is ':latest', and ':latest' means the same command runs something
 else tomorrow. Meanwhile the kernel handed docker two references of exactly that shape - a bare
 `frankescobar/allure-docker-service` in the report render and a bare `tonistiigi/binfmt` in the colima
-amd64 setup - and `docs:render` asked only that a tag be DECLARED, so `doctoolchain_version: latest`
+amd64 setup - and `build:documents` asked only that a tag be DECLARED, so `doctoolchain_version: latest`
 came through. Neither was risky on the day it was found; both were a rule with the author standing
 outside it, and that costs the next rule its credibility.
 
@@ -201,7 +201,7 @@ def test_no_module_types_an_image_straight_into_a_docker_run_argv():
                                    "doctoolchain/doctoolchain:latest", "hugomods/hugo:"])
 def test_the_gate_refuses_the_forms_the_kernel_was_using(image):
     """The refusals seen red, at the exact references si#47 measured: two untagged images the kernel
-    handed docker, and the `latest` that `docs:render` used to accept."""
+    handed docker, and the `latest` that `build:documents` used to accept."""
     # act / assert
     with pytest.raises(ValueError, match="image"):
         docker.pinned_image(image, "test")

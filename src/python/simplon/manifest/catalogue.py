@@ -1,4 +1,4 @@
-"""The delivery kernel's task catalogue: the coordinate space between the platform and a *ctl product
+"""The delivery kernel's command catalogue: the coordinate space between the platform and a *ctl product
 (netctl#1437).
 
 Today a product's manifest points `impl:` at a kernel MODULE PATH, so moving a body inside the kernel
@@ -13,7 +13,7 @@ root, correct only while vendored and silently wrong once installed. Nobody had 
 nobody had ever run the kernel the way a consumer does. A tool never used in its own house rots unseen.
 
 Deliberately small. It is a dict of coordinates with two lookups and four rejections, not a second
-manifest loader: the value shape is `_CommandSpecModel`, the very model the manifest already validates a
+manifest loader: the value shape is `_TaskSpecModel`, the very model the manifest already validates a
 command declaration with, so a coordinate cannot come to mean something a manifest entry could not.
 """
 from __future__ import annotations
@@ -21,9 +21,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import NamedTuple
 
-from simplon.model import task
-from simplon.manifest import yamlkeys
-from simplon.manifest.load import _CommandSpecModel
+from simplon.model import work
+from simplon.manifest import yamlkeys, yamlwords
+from simplon.manifest.load import _TaskSpecModel
 
 # The catalogue file belongs to the kernel, so it travels INSIDE the package. This used to read
 # parents[5] -- a reach five levels up to the repo root, correct only as long as the code was
@@ -32,11 +32,11 @@ DEFAULT_PATH = Path(__file__).resolve().parents[1] / "catalogue.yaml"  # the pac
 
 
 class Catalogue(NamedTuple):
-    """What the platform offers a product: the task coordinates, keyed `<namespace>:<name>`, and the
+    """What the platform offers a product: its commands, each by its coordinate, keyed `<namespace>:<name>`, and the
     shape of the command tree they live in.
     """
 
-    tasks: dict[str, dict]
+    commands: dict[str, dict]
     # `taxonomy` is `groups`'s predecessor (netctl#1444, spec step 7, superseded by netctl#1469). It
     # survives only for a catalogue that has not yet moved to a command tree; the two never both carry
     # a group.
@@ -53,29 +53,29 @@ class Catalogue(NamedTuple):
 
     def resolve(self, coordinate: str) -> dict:
         """The declaration a coordinate names, or a ValueError listing what the namespace does offer."""
-        if coordinate in self.tasks:
-            return self.tasks[coordinate]
+        if coordinate in self.commands:
+            return self.commands[coordinate]
         namespace = coordinate.split(":", 1)[0]
         offered = sorted(self.namespace(namespace)) if self._has(namespace) else []
         raise ValueError(
-            f"the catalogue offers no task '{coordinate}'" +
+            f"the catalogue offers no command '{coordinate}'" +
             (f" - namespace '{namespace}' offers: {', '.join(offered)}" if offered else ""))
 
     def namespace(self, name: str) -> dict[str, dict]:
-        """Every task in one namespace, keyed by its bare name. A namespace the catalogue does not have
+        """Every command in one namespace, keyed by its bare name. A namespace the catalogue does not have
         is a ValueError rather than an empty map: a namespace typo would otherwise offer nothing at all
-        and read, at the point of use, as if the platform simply had no such tasks."""
+        and read, at the point of use, as if the platform simply had no such commands."""
         if not self._has(name):
             raise ValueError(f"the catalogue has no namespace '{name}' "
                              f"- it offers: {', '.join(self.namespaces())}")
         prefix = f"{name}:"
-        return {key[len(prefix):]: spec for key, spec in self.tasks.items() if key.startswith(prefix)}
+        return {key[len(prefix):]: spec for key, spec in self.commands.items() if key.startswith(prefix)}
 
     def namespaces(self) -> list[str]:
-        return sorted({key.split(":", 1)[0] for key in self.tasks})
+        return sorted({key.split(":", 1)[0] for key in self.commands})
 
     def _has(self, name: str) -> bool:
-        return any(key.startswith(f"{name}:") for key in self.tasks)
+        return any(key.startswith(f"{name}:") for key in self.commands)
 
 
 def _kinds(data: dict) -> dict[str, str]:
@@ -118,11 +118,11 @@ def loads(text: str) -> Catalogue:
     # si#670: `yamlkeys`, so a coordinate written twice is refused rather than the first copy dropped.
     data = yamlkeys.load(text) or {}
     if not isinstance(data, dict):
-        raise ValueError(f"a catalogue is a mapping with 'tasks', 'taxonomy' and 'groups', not a "
+        raise ValueError(f"a catalogue is a mapping with '{yamlwords.BODIES}', 'taxonomy' and 'groups', not a "
                          f"{type(data).__name__}")
-    tasks = data.get("tasks") or {}
-    if not isinstance(tasks, dict):
-        raise ValueError("catalogue 'tasks' must be a mapping of '<namespace>:<name>' to a declaration")
+    commands = data.get(yamlwords.BODIES) or {}
+    if not isinstance(commands, dict):
+        raise ValueError(f"catalogue '{yamlwords.BODIES}' must be a mapping of '<namespace>:<name>' to a declaration")
     taxonomy = data.get("taxonomy") or {}
     if not isinstance(taxonomy, dict):
         raise ValueError("catalogue 'taxonomy' must be a mapping of group name to its declaration")
@@ -131,42 +131,42 @@ def loads(text: str) -> Catalogue:
         raise ValueError("catalogue 'groups' must be a mapping of group name to its declaration")
     kinds = _kinds(data)
     out: dict[str, dict] = {}
-    for coordinate, spec in tasks.items():
+    for coordinate, spec in commands.items():
         # A bare `commit:` has no coordinate space, so two namespaces could not both offer one and a
         # product could not say which it meant.
         if ":" not in str(coordinate) or str(coordinate).count(":") != 1:
-            raise ValueError(f"catalogue task '{coordinate}' is not a '<namespace>:<name>' coordinate")
+            raise ValueError(f"catalogue command '{coordinate}' is not a '<namespace>:<name>' coordinate")
         namespace, name = str(coordinate).split(":", 1)
         if not namespace or not name:
-            raise ValueError(f"catalogue task '{coordinate}' is not a '<namespace>:<name>' coordinate")
+            raise ValueError(f"catalogue command '{coordinate}' is not a '<namespace>:<name>' coordinate")
         # si#400 4c: a coordinate that writes no `impl:` names its generated class (simplon/tasks/<task>.py),
-        # which is every task of the shipped catalogue - `load()` refuses a written one there. A catalogue
+        # which is every command of the shipped catalogue - `load()` refuses a written one there. A catalogue
         # built from text keeps the `impl:` it writes: test catalogues name bodies no model generates.
         derived = dict(spec or {})
-        derived.setdefault("impl", task.class_ref(str(coordinate)))
-        model = _CommandSpecModel.model_validate(derived)
+        derived.setdefault("impl", work.class_ref(str(coordinate)))
+        model = _TaskSpecModel.model_validate(derived)
         if not model.impl:
-            raise ValueError(f"catalogue task '{coordinate}' declares no impl")
+            raise ValueError(f"catalogue command '{coordinate}' declares no impl")
         out[str(coordinate)] = derived
-    return Catalogue(tasks=out, taxonomy=taxonomy, groups=groups, kinds=kinds)
+    return Catalogue(commands=out, taxonomy=taxonomy, groups=groups, kinds=kinds)
 
 
 def load(path: Path | str = DEFAULT_PATH) -> Catalogue:
     """Read the catalogue from disk."""
     text = Path(path).read_text(encoding="utf-8")
     cat = loads(text)
-    # si#400 4c, here and not in loads() for the reason below: in a catalogue FILE each task's body lives in
+    # si#400 4c, here and not in loads() for the reason below: in a catalogue FILE each command's body lives in
     # its generated class, seeded by the model's `body`, and an `impl:` written beside it would be a second
     # source of that body - which one runs?
     data = yamlkeys.load(text)
-    declared = (data.get("tasks") if isinstance(data, dict) else None) or {}   # loads() refused any other shape
+    declared = (data.get(yamlwords.BODIES) if isinstance(data, dict) else None) or {}   # loads() refused any other shape
     written = sorted(c for c, spec in declared.items() if isinstance(spec, dict) and "impl" in spec)
     if written:
-        raise ValueError(f"catalogue {path}: `impl:` is written on {', '.join(written)}; a task's body lives in "
-                         f"its task class ({task.class_ref(written[0])}, ...), so delete the line")
-    # Here and not in loads(): the hazard is the shipped file (firn leaves it task-less with rc 0 when a
+        raise ValueError(f"catalogue {path}: `impl:` is written on {', '.join(written)}; a command's body lives in "
+                         f"its command class ({work.class_ref(written[0])}, ...), so delete the line")
+    # Here and not in loads(): the hazard is the shipped file (firn leaves it command-less with rc 0 when a
     # region marker goes missing); group-only stubs built through loads() are legitimate test catalogues.
-    if not cat.tasks:
-        raise ValueError(f"catalogue {path} declares no tasks - a catalogue that offers nothing is a broken "
+    if not cat.commands:
+        raise ValueError(f"catalogue {path} declares no commands - a catalogue that offers nothing is a broken "
                          "file, not an empty platform")
     return cat

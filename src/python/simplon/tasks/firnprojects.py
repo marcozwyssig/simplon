@@ -29,8 +29,8 @@ from simplon.kernel import log
 from simplon.manifest import context
 from simplon.tasks import firnaggregate, firneditor, firngen, toolchain
 
-BUILD_TASK = "build:model-projects"
-TEST_TASK = "test:model-projects"
+BUILD_COMMAND = "build:model-projects"
+TEST_COMMAND = "test:model-projects"
 #: The steps of `firn projects run` (firn v0.28.1), which firn runs in the order given.
 STEPS = ("binary", "validate", "verify", "gen", "fmt")
 #: The one that writes the generated files.
@@ -51,17 +51,17 @@ _CODES = {
 def build(ctx: typer.Context, image: str = "", steps: list[str] | None = None, network: str | None = None,
           jobs: int = 0, timeout: int = firngen.FIRN_TIMEOUT) -> int:
     """`build:model-projects`: `steps` in every firn project of the product."""
-    return _run(ctx.command_path or BUILD_TASK, image, steps, STEPS, network, jobs, timeout)
+    return _run(ctx.command_path or BUILD_COMMAND, image, steps, STEPS, network, jobs, timeout)
 
 
 def check(ctx: typer.Context, image: str = "", steps: list[str] | None = None, network: str | None = None,
           jobs: int = 0, timeout: int = firngen.FIRN_TIMEOUT) -> int:
     """`test:model-projects`: `steps`, all but `gen`, in every firn project of the product."""
     if WRITES in (steps or ()):
-        log.error(f"{ctx.command_path or TEST_TASK}: `{WRITES}` writes the files this command is to judge, so it would find "
-                  f"them in order whatever was committed; place `{BUILD_TASK}` for it (simplon's verdict, rc 1)")
+        log.error(f"{ctx.command_path or TEST_COMMAND}: `{WRITES}` writes the files this command is to judge, so it would find "
+                  f"them in order whatever was committed; place `{BUILD_COMMAND}` for it (simplon's verdict, rc 1)")
         return 1
-    return _run(ctx.command_path or TEST_TASK, image, steps, tuple(step for step in STEPS if step != WRITES), network,
+    return _run(ctx.command_path or TEST_COMMAND, image, steps, tuple(step for step in STEPS if step != WRITES), network,
                 jobs, timeout)
 
 

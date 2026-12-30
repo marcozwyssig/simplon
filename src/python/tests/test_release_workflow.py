@@ -369,7 +369,7 @@ def test_the_command_the_workflow_runs_is_a_real_command_that_plans_the_whole_bu
     _, _, group, name = command.split()
 
     # Assert
-    assert (group, name) in [(g, n) for g, members in product.commands.items() for n in members]
+    assert (group, name) in [(g, n) for g, members in product.tasks.items() for n in members]
     assert product.plan_for(name, group=group) == EXPECTED_PLAN
 
 
@@ -667,7 +667,7 @@ def test_in_the_release_job_only_a_token_github_step_can_reach_the_token(workflo
         handed = "GITHUB_TOKEN" in (step.get("env") or {})
         if run.startswith("exec ./simplon.sh "):
             words = list(itertools.takewhile(lambda w: not w.startswith(("-", '"')), run.split()[2:]))
-            declares = product.commands[".".join(words[:-1])][words[-1]].token == "github"
+            declares = product.tasks[".".join(words[:-1])][words[-1]].token == "github"
             seen.append((run, handed))
             wanted.append((run, declares))
         else:
@@ -868,14 +868,14 @@ def test_no_aggregate_runs_homebrew(product):
     """si#537: a developer's `test all` must not pull the 3.2 GB brew image, and `release all` typed in a
     checkout must not commit to the tap. Over every aggregate, not a named list."""
     # Arrange
-    aggregates = [(group, name) for group, commands in product.commands.items()
+    aggregates = [(group, name) for group, commands in product.tasks.items()
                   for name, spec in commands.items() if getattr(spec, "depends_on", None)]
 
     # Act
     planned = {(group, name): product.plan_for(name, group=group) for group, name in aggregates}
 
     # Assert: the homebrew leaves exist, and no aggregate plans one
-    assert {"homebrew-formula", "homebrew-tap"} <= {n for commands in product.commands.values() for n in commands}
+    assert {"homebrew-formula", "homebrew-tap"} <= {n for commands in product.tasks.values() for n in commands}
     assert ("release", "all") in planned and ("test", "all") in planned
     assert {key: plan for key, plan in planned.items() if any("homebrew" in leaf for leaf in plan)} == {}
 

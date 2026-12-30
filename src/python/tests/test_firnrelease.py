@@ -17,13 +17,13 @@ FIRN = "ghcr.io/marcozwyssig/firn"
 
 
 def _command(task, image):
-    return {"task": task, "with": {"image": image}}
+    return {"command": task, "with": {"image": image}}
 
 
 def _manifest(test_image, build_image):
-    """The real shape: `ci: <phase group>: commands: <name>: {task, with: {image}}`."""
-    return {"ci": {"test": {"commands": {"model": _command("test:model", test_image)}},
-                   "build": {"commands": {
+    """The real shape: `ci: <phase group>: tasks: <name>: {task, with: {image}}`."""
+    return {"ci": {"test": {"tasks": {"model": _command("test:model", test_image)}},
+                   "build": {"tasks": {
                        "model": _command("build:model", build_image),
                        "model-binary": _command("build:model-binary",
                                                 "ghcr.io/marcozwyssig/firn-builder:v0.18.0")}}}}
@@ -38,7 +38,7 @@ def test_pinned_tag_is_the_one_firn_image_tag():
 
 
 def test_pinned_tag_reads_a_support_command_too():
-    data = {"support": {"commands": {"lint": _command("test:model", f"{FIRN}:v0.19.0")}}}
+    data = {"support": {"tasks": {"lint": _command("test:model", f"{FIRN}:v0.19.0")}}}
     assert firnrelease.pinned_tag(data, "x.yaml") == "v0.19.0"
 
 
@@ -51,7 +51,7 @@ def test_pinned_tag_refuses_two_tags_naming_both():
 
 
 def test_pinned_tag_refuses_no_firn_image():
-    data = {"ci": {"build": {"commands": {
+    data = {"ci": {"build": {"tasks": {
         "model-binary": _command("build:model-binary", "ghcr.io/marcozwyssig/firn-builder:v0.18.0")}}}}
     with pytest.raises(ValueError, match="no command runs ghcr.io/marcozwyssig/firn"):
         firnrelease.pinned_tag(data, "x.yaml")
@@ -66,7 +66,7 @@ def test_pinned_tag_refuses_a_firn_image_with_no_tag():
 def test_pinned_tag_refuses_a_firn_command_whose_cwd_is_no_folder_name():
     # a refusal decided on the manifest alone, so it is on the path the census walks (no disk, no git)
     data = _manifest(f"{FIRN}:v0.19.0", f"{FIRN}:v0.19.0")
-    data["ci"]["build"]["commands"]["model"]["with"]["cwd"] = ["src"]
+    data["ci"]["build"]["tasks"]["model"]["with"]["cwd"] = ["src"]
     with pytest.raises(ValueError, match=r"build model.*cwd: \['src'\].*not a folder name"):
         firnrelease.pinned_tag(data, "x.yaml")
 
@@ -74,7 +74,7 @@ def test_pinned_tag_refuses_a_firn_command_whose_cwd_is_no_folder_name():
 def test_pinned_tag_reads_a_null_cwd_as_the_mount_itself():
     # `cwd: null` is what toolchain._cwd reads as "the mount itself": the pin must not refuse what the build runs
     data = _manifest(f"{FIRN}:v0.19.0", f"{FIRN}:v0.19.0")
-    data["ci"]["build"]["commands"]["model"]["with"]["cwd"] = None
+    data["ci"]["build"]["tasks"]["model"]["with"]["cwd"] = None
     assert firnrelease.pinned_tag(data, "x.yaml") == "v0.19.0"
 
 

@@ -182,7 +182,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "cli.product": (),
     # si#1149: hands the document on, to the environments and to the task that asks for values
     "cli.library": (),
-    # it copies `tasks:`, a key of the tree that `manifest.load` reads, for the commands it packs
+    # it copies `commands:`, a key of the tree that `manifest.load` reads, for the commands it packs
     "tasks.library": ("cd", "artifacts"),
     "tasks.artifact": ("artifacts",),
     "tasks.asset": ("assets",),
@@ -382,8 +382,8 @@ DRIVERS: dict[str, tuple[dict, object]] = {
     "tracker": ({"tracker": {"title": "Refused: {scenario}"}}, tracker.declared),
     # si#858: driven the way `support github workflows` reads it, so the document carries a CI leaf for the
     # derivation to reach the machine with; a mistyped `runner:` is then the only thing that can go wrong.
-    "runner": ({"tasks": {"suite": {"impl": "simplon.test_impls:nullary", "help": "Run every test."}},
-                "ci": {"test": {"commands": {"all": {"task": "suite", "unattended": True}}}},
+    "runner": ({"commands": {"suite": {"impl": "simplon.test_impls:nullary", "help": "Run every test."}},
+                "ci": {"test": {"tasks": {"all": {"command": "suite", "unattended": True}}}},
                 "runner": "github-ubuntu"},
                lambda: cipipeline.workflows(context.current().manifest(), context.current().manifest_data(),
                                                product=context.current().name)),
@@ -419,7 +419,7 @@ def _register(monkeypatch, tmp_path, document: dict):
     attribute it patched; it reverts nothing a setter did.
     """
     path = tmp_path / "sample.yaml"
-    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    path.write_text(yaml.safe_dump({"words": 2, **document}), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext("sample", tmp_path, path))
     return path
 

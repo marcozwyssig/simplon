@@ -32,8 +32,8 @@ from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARI
                                    on_tag_alone)
 from simplon.model import automerge as merge_policy
 from simplon.model import artifactschema, workflowschema
-from simplon.model.command import AggregateCommand, CiMatrix, CiVariant, Deploy, EnvValue, TaskCommand
-from simplon.model.task import body_of, class_ref, task_class
+from simplon.model.work import (AggregateTask, CiMatrix, CiVariant, Deploy, EnvValue, Task, body_of, class_ref,
+                                command_class)
 from simplon.tasks import generated as generated_section
 from simplon.tasks import cachehandoff, handoff, runreport, takeover, workflowgen
 
@@ -97,16 +97,16 @@ def skipped_because(ci: CiVariant) -> str:
     """Why every ci file leaves a `ci: { skip: }` leaf out: the reason as written, and where it runs instead."""
     return f"{ci.skip}; {ON_TAG_ALONE}" if on_tag_alone(ci) else ci.skip
 
-#: The catalogue task that regenerates every `generated:` entry and compares it with the committed tree (si#746).
-STALENESS_TASK = "test:generated"
+#: The catalogue command that regenerates every `generated:` entry and compares it with the committed tree (si#746).
+STALENESS_COMMAND = "test:generated"
 
-#: The catalogue task that compares the committed firn output with its model (si#1242), and the one that rewrites it.
-VERIFY_TASK, GENERATE_TASK = "test:model-verify", "build:model"
+#: The catalogue command that compares the committed firn output with its model (si#1242), and the one that rewrites it.
+VERIFY_COMMAND, GENERATE_COMMAND = "test:model-verify", "build:model"
 #: The two that do so in every firn project, with the step `verify` and the step `gen` among their `steps:` (si#692).
-VERIFY_ALL_TASK, GENERATE_ALL_TASK = "test:model-projects", "build:model-projects"
+VERIFY_ALL_COMMAND, GENERATE_ALL_COMMAND = "test:model-projects", "build:model-projects"
 
 #: Why a `generated:` producer is not in a run that holds the staleness gate (si#886); `{gate}` is its words.
-REGENERATED = ("it is the `by:` of a `generated:` entry, which `{gate}` (`" + STALENESS_TASK + "`) regenerates and "
+REGENERATED = ("it is the `by:` of a `generated:` entry, which `{gate}` (`" + STALENESS_COMMAND + "`) regenerates and "
                "compares with the committed tree itself; run before it in the same job, it would leave that gate "
                "comparing the regenerated tree with itself (si#886)")
 
@@ -116,7 +116,7 @@ class Leaf(NamedTuple):
     nested group), `spec` the command's resolved spec."""
 
     words: str
-    spec: TaskCommand
+    spec: Task
 
 
 class Skipped(NamedTuple):
@@ -148,7 +148,7 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
            cadence: str = "") -> Selection:
     """The leaves a derived CI runs, in an order every consumer can be run in (si#858, spec section 4).
 
-    A leaf is a `TaskCommand` in a `build` or `test` group (nested groups included) of the CI area, in the
+    A leaf is a `Task` in a `build` or `test` group (nested groups included) of the CI area, in the
     manifest's own order; an aggregate is passed over because its members are leaves in their own right, and
     a job stops at its first red step, so an aggregate would fold several verdicts into one. A leaf that
     nobody has ruled on is refused (`workflowgen.require_unattended`, one wording for both derivations);
@@ -186,11 +186,11 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
     chosen: list[Leaf] = []
     skipped: list[Skipped] = []
     walked: list[str] = []
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         if group.split(".", 1)[0] not in CI_PHASES or manifest.area_of(group) != "ci":
             continue
         for name, spec in members.items():
-            if not isinstance(spec, TaskCommand):
+            if not isinstance(spec, Task):
                 continue
             words = _words(group, name)
             walked.append(words)
@@ -227,13 +227,13 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
 def _without_producers_of_compared(chosen: list[Leaf], data: Mapping[str, object]
                                    ) -> tuple[list[Leaf], list[Skipped]]:
     """`chosen` less every `generated:` producer, and those producers as skipped, where a chosen leaf instantiates
-    `test:generated` (si#886). The leaf is matched by its task, not its word (biz-cockpit names it
+    `test:generated` (si#886). The leaf is matched by its command, not its word (biz-cockpit names it
     `check-contract`); a `by:` is matched on its leading words, so arguments after the command still name it.
 
     `REGENERATED`'s "in the same job" holds for the main job and a gate's gated job. A producer with
     `ci: platforms:` would run in cell jobs of its own, where it could not touch the gate's tree, and is still
     left out: the rule matches on the `by:`, not on the job. Nothing reaches that case today."""
-    gate = next((leaf.words for leaf in chosen if leaf.spec.task == STALENESS_TASK), None)
+    gate = next((leaf.words for leaf in chosen if leaf.spec.command == STALENESS_COMMAND), None)
     if gate is None:
         return chosen, []
     producers = [shlex.split(entry.by) for entry in generated_of(data)]
@@ -256,21 +256,21 @@ def _verify_before_regenerating(leaves: Sequence[Leaf]) -> list[Leaf]:
     stands in front of it, nothing moves."""
     out = list(leaves)
     for leaf in leaves:
-        every = _steps_hold(leaf, VERIFY_ALL_TASK, "verify")
-        if leaf.spec.task != VERIFY_TASK and not every:
+        every = _steps_hold(leaf, VERIFY_ALL_COMMAND, "verify")
+        if leaf.spec.command != VERIFY_COMMAND and not every:
             continue
         at = out.index(leaf)
-        first = next((i for i, other in enumerate(out[:at]) if other.spec.task == STALENESS_TASK
-                      or _steps_hold(other, GENERATE_ALL_TASK, "gen")
-                      or (other.spec.task == GENERATE_TASK and (every or _firn_project(other) == _firn_project(leaf)))), at)
+        first = next((i for i, other in enumerate(out[:at]) if other.spec.command == STALENESS_COMMAND
+                      or _steps_hold(other, GENERATE_ALL_COMMAND, "gen")
+                      or (other.spec.command == GENERATE_COMMAND and (every or _firn_project(other) == _firn_project(leaf)))), at)
         out.insert(first, out.pop(at))
     return out
 
 
-def _steps_hold(leaf: Leaf, task: str, step: str) -> bool:
-    """Whether `leaf` runs `task` with `step` among its `steps:`."""
+def _steps_hold(leaf: Leaf, command: str, step: str) -> bool:
+    """Whether `leaf` runs `command` with `step` among its `steps:`."""
     steps = {**leaf.spec.with_, **leaf.spec.ci.params}.get("steps")
-    return leaf.spec.task == task and isinstance(steps, (list, tuple)) and step in steps
+    return leaf.spec.command == command and isinstance(steps, (list, tuple)) and step in steps
 
 
 def _firn_project(leaf: Leaf) -> str:
@@ -283,10 +283,10 @@ def _refuse_consumers_of_absent_producers(manifest: Manifest, chosen: Sequence[L
                                           gated: "Mapping[str, GateRun]", path: str) -> None:
     running = {leaf.words for leaf in chosen}
     absent: dict[str, list[tuple[str, str]]] = {}
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         for name, spec in members.items():
             words = _words(group, name)
-            if words in running or not isinstance(spec, TaskCommand):
+            if words in running or not isinstance(spec, Task):
                 continue
             why = skipped.get(words) or f"it is not a CI leaf (it is in the '{group}' group)"
             for artifact in handoff._bound(spec.produces):
@@ -355,7 +355,7 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
         for leaf in _prepared_leaves(manifest, prepare):
             _refuse_opening(leaf, f"`ci: prepare:` names it (`{prepare}`), so every job would run it")
     for group in _ci_groups(manifest):
-        for name, spec in manifest.commands[group].items():
+        for name, spec in manifest.tasks[group].items():
             if (gated_ci := gate_of(spec) or scheduled_of(spec)) is None:
                 continue
             words = _words(group, name)
@@ -365,7 +365,7 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
             tree = manifest.plan_tree_for(name, group=group)
             _refuse_axis_in_gate(tree, words, held)
             for node in tree.leaves():
-                assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
+                assert isinstance(node.spec, Task)  # a plan leaf carries a task (`PlanNode.is_leaf`)
                 member = Leaf(node.path.replace(".", " "), node.spec)
                 _refuse_member(member, words, path, held)
                 if gated_ci.gate is None:
@@ -491,7 +491,7 @@ def _refuse_publishing_member(member: Leaf, words: str, path: str, prepare: str 
     """si#1167 (Marco, 2026-12-13, second clarification): the nightly runs the complete test and publishes nothing;
     only the release publishes. The file's own token writes nothing (`contents: read`, with `packages: read` where a
     pin is pulled), and its one job is no publish or promotion job. What a member could still write with is refused:
-    a task that `publishes:`, a task the catalogue gives a write scope (`artifactschema.PERMISSIONS`, which this
+    a command that `publishes:`, a command the catalogue gives a write scope (`artifactschema.PERMISSIONS`, which this
     file's token would not grant), and `token: app` bound to one repository, which mints `contents: write` from the
     App's secrets (an owner-wide App token is read-only and stays allowed).
 
@@ -504,10 +504,10 @@ def _refuse_publishing_member(member: Leaf, words: str, path: str, prepare: str 
     An EXPRESSION RULE: such a run could have worked. What it costs: nothing, since until si#1167 no aggregate could
     hold `cadence:` alone. It reopens if Marco rules that a nightly may publish."""
     spec = member.spec
-    scopes = artifactschema.PERMISSIONS.get(spec.task, {})
+    scopes = artifactschema.PERMISSIONS.get(spec.command, {})
     writes = sorted(scope for scope, access in scopes.items() if access == "write")
     if writes:
-        why = f"runs `{spec.task}`, which needs {', '.join(f'{scope}: write' for scope in writes)}"
+        why = f"runs `{spec.command}`, which needs {', '.join(f'{scope}: write' for scope in writes)}"
     elif spec.publishes:
         why = "publishes"
     elif spec.token == "app" and isinstance(spec.with_.get("repository"), str) and spec.with_.get("repository"):
@@ -536,13 +536,13 @@ def _refuse_writing_preparation(manifest: Manifest, words: str, path: str) -> No
 
 def _prepared_leaves(manifest: Manifest, prepare: str) -> list[Leaf]:
     """The leaves the `ci: prepare:` command `prepare` (its words) runs, itself for a leaf."""
-    found = next(((group, name) for group, specs in manifest.commands.items() for name in specs
+    found = next(((group, name) for group, specs in manifest.tasks.items() for name in specs
                   if _words(group, name) == prepare), None)
     if found is None:
         return []  # `load._ci_prepare` has refused a word the tree does not hold
     leaves: list[Leaf] = []
     for node in manifest.plan_tree_for(found[1], group=found[0]).leaves():
-        assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
+        assert isinstance(node.spec, Task)  # a plan leaf carries a task (`PlanNode.is_leaf`)
         leaves.append(Leaf(node.path.replace(".", " "), node.spec))
     return leaves
 
@@ -601,10 +601,10 @@ def _refuse_members_consuming_from_outside(manifest: Manifest, run: GateRun, gat
             declared = artifacts.get(artifact)
             if artifact in made or (declared is not None and declared.registry):
                 continue
-            for group, specs in manifest.commands.items():
+            for group, specs in manifest.tasks.items():
                 for name, spec in specs.items():
                     producer = _words(group, name)
-                    if (producer in inside or not isinstance(spec, TaskCommand)
+                    if (producer in inside or not isinstance(spec, Task)
                             or artifact not in handoff._bound(spec.produces)):
                         continue
                     raise ValueError(
@@ -615,7 +615,7 @@ def _refuse_members_consuming_from_outside(manifest: Manifest, run: GateRun, gat
                         f"`{run.words}` too, or give '{artifact}' a `registry:` it is fetched from")
 
 
-def _runs_where(manifest: Manifest, group: str, spec: TaskCommand, words: str, gated: Mapping[str, GateRun]) -> str:
+def _runs_where(manifest: Manifest, group: str, spec: Task, words: str, gated: Mapping[str, GateRun]) -> str:
     """Where a producer outside a gate runs, in the words of `_refuse_members_consuming_from_outside`."""
     if words in gated:
         return _behind(gated[words]).removeprefix("it ")
@@ -657,7 +657,7 @@ def chains(manifest: Manifest) -> tuple[ChainRun, ...]:
     member's `ci: env:`, its own step's, would win over the cell's and run it on one route in every cell."""
     out: list[ChainRun] = []
     for group in _ci_groups(manifest):
-        for name, spec in manifest.commands[group].items():
+        for name, spec in manifest.tasks[group].items():
             if (matrix := matrix_of(spec)) is None:
                 continue
             words = _words(group, name)
@@ -665,7 +665,7 @@ def chains(manifest: Manifest) -> tuple[ChainRun, ...]:
             tree = manifest.plan_tree_for(name, group=group)
             _refuse_nested_axis(tree, words, _axis(matrix))
             for node in tree.leaves():
-                assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
+                assert isinstance(node.spec, Task)  # a plan leaf carries a task (`PlanNode.is_leaf`)
                 member = Leaf(node.path.replace(".", " "), node.spec)
                 _refuse_chain_member(member, words, _axis(matrix))
                 if not member.spec.after_all:
@@ -682,21 +682,21 @@ def chains(manifest: Manifest) -> tuple[ChainRun, ...]:
 
 def gate_of(spec: object) -> CiMatrix | None:
     """The `ci:` of an aggregate that writes `gate:` (si#861), else None."""
-    ci = spec.ci if isinstance(spec, AggregateCommand) else None
+    ci = spec.ci if isinstance(spec, AggregateTask) else None
     return ci if isinstance(ci, CiMatrix) and ci.gate is not None else None
 
 
 def scheduled_of(spec: object) -> CiMatrix | None:
     """The `ci:` of a scheduled aggregate (si#1167): `cadence:` with neither a gate nor a matrix axis, else None.
     Its members run in a file of their own, as a gate's do, on its cadence alone and never on a pull request."""
-    ci = spec.ci if isinstance(spec, AggregateCommand) else None
+    ci = spec.ci if isinstance(spec, AggregateTask) else None
     return ci if isinstance(ci, CiMatrix) and ci.gate is None and not _has_axis(ci) and ci.cadence else None
 
 
 def matrix_of(spec: object) -> CiMatrix | None:
     """The `ci:` of an aggregate that writes a matrix axis (si#993), else None. A `CiMatrix` holds a gate, an
     axis or (si#1167) a cadence alone, never a gate and an axis (`load._ci_skip`)."""
-    ci = spec.ci if isinstance(spec, AggregateCommand) else None
+    ci = spec.ci if isinstance(spec, AggregateTask) else None
     return ci if isinstance(ci, CiMatrix) and ci.gate is None and _has_axis(ci) else None
 
 
@@ -749,13 +749,13 @@ def _refuse_publishing_in_cells(leaf: Leaf, axis: str, chain: str = "") -> None:
     with cells of its own. The job's token only reads (`read_scopes`) and its step is handed no version, so the push
     would be red on the runner, once per cell, and nothing said so before.
 
-    A DIAGNOSIS, so held to what cannot publish: a task the catalogue gives a write scope this token does not have, or
-    a publishing task whose one credential is the run's own token. One that passes a secret of its own (`env: pass:`)
-    may publish with it and is let stand. NOT SEEN: a product task that publishes without declaring `publishes:`."""
+    A DIAGNOSIS, so held to what cannot publish: a command the catalogue gives a write scope this token does not have, or
+    a publishing command whose one credential is the run's own token. One that passes a secret of its own (`env: pass:`)
+    may publish with it and is let stand. NOT SEEN: a product command that publishes without declaring `publishes:`."""
     spec = leaf.spec
     if not spec.publishes:
         return
-    writes = [f"{scope}: {access}" for scope, access in artifactschema.PERMISSIONS.get(spec.task, {}).items()
+    writes = [f"{scope}: {access}" for scope, access in artifactschema.PERMISSIONS.get(spec.command, {}).items()
               if access == "write"]
     if writes:
         why = f"needs {', '.join(writes)}"
@@ -835,10 +835,10 @@ def _refuse_chain_crossings(manifest: Manifest, run: ChainRun, artifacts: "Mappi
         for artifact in handoff._bound(member.spec.consumes):
             if artifact in made or fetched(artifact):
                 continue
-            for group, specs in manifest.commands.items():
+            for group, specs in manifest.tasks.items():
                 for name, spec in specs.items():
                     producer = _words(group, name)
-                    if (producer not in inside and isinstance(spec, TaskCommand)
+                    if (producer not in inside and isinstance(spec, Task)
                             and artifact in handoff._bound(spec.produces)):
                         raise ValueError(
                             f"derived CI: '{member.words}' runs in the matrix job of `{run.words}` and consumes "
@@ -846,10 +846,10 @@ def _refuse_chain_crossings(manifest: Manifest, run: ChainRun, artifacts: "Mappi
                             f"a matrix job, whose cells each build on their own tree. Make '{producer}' a member of "
                             f"`{run.words}` too, or give '{artifact}' a `registry:` it is fetched from")
     for group in _ci_groups(manifest):
-        for name, spec in manifest.commands[group].items():
+        for name, spec in manifest.tasks[group].items():
             consumer = _words(group, name)
             # Only a leaf a derived run would run hands anything over: a skipped or attended one runs nowhere here.
-            if (consumer in inside or consumer in elsewhere or not isinstance(spec, TaskCommand) or spec.ci.skip
+            if (consumer in inside or consumer in elsewhere or not isinstance(spec, Task) or spec.ci.skip
                     or spec.unattended is False):
                 continue
             for artifact in handoff._bound(spec.consumes):
@@ -906,7 +906,7 @@ def _cycle(leaves: Sequence[Leaf], before: Sequence[Mapping[int, str]], done: se
             + "; ".join(steps) + " - break the loop by splitting one of the artifacts")
 
 
-# --- the derived workflow (si#858 task 6) ------------------------------------------------------------------
+# --- the derived workflow (si#858 command 6) ------------------------------------------------------------------
 
 #: The `workflows:` key the derived workflow stands in for, the file it is written to, and its one job's id.
 KEY = "ci"
@@ -1077,7 +1077,7 @@ def _kernel_steps(manifest: Manifest, data: Mapping[str, object],
 
 
 def _ci_groups(manifest: Manifest) -> list[str]:
-    return [group for group in manifest.commands
+    return [group for group in manifest.tasks
             if group.split(".", 1)[0] in CI_PHASES and manifest.area_of(group) == "ci"]
 
 
@@ -1164,8 +1164,8 @@ def _refuse_consumers_moved_first(first: Sequence[Leaf], selection: Selection) -
                         f"`before_all` off '{early.words}', or give '{artifact}' a `registry:` it is fetched from")
 
 
-def opens_pull_requests(spec: TaskCommand) -> bool:
-    """Whether the catalogue gives `spec`'s task what opening a pull request needs (si#1190): it then runs in a job of its
+def opens_pull_requests(spec: Task) -> bool:
+    """Whether the catalogue gives `spec`'s command what opening a pull request needs (si#1190): it then runs in a job of its
     own, so that no other command of the run holds a token that writes to the repository."""
     return scopes_of(spec).get("pull-requests") == "write"
 
@@ -1252,12 +1252,12 @@ def _reports(data: Mapping[str, object]) -> str:
         return runreport.reports_of(data)  # si#1368: a product without `suites:` has a report too
     except ValueError as missing:
         raise ValueError(
-            f"derived CI: the report upload after `{workflowgen.REPORT_TASK}` archives `suites: reports:`, "
+            f"derived CI: the report upload after `{workflowgen.REPORT_COMMAND}` archives `suites: reports:`, "
             f"and it cannot be read: {missing}") from missing
 
 
-#: The task that writes the failure list (si#679) and, since si#1112, one check run per suite.
-FAILURES_TASK = "test:failures"
+#: The command that writes the failure list (si#679) and, since si#1112, one check run per suite.
+FAILURES_COMMAND = "test:failures"
 
 
 def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, ...]:
@@ -1277,15 +1277,15 @@ def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, 
              *(f"{gate.results_from.rstrip('/')}/*.xml" for gate in cfg.gates if gate.results_from),
              *(f"{reports}/{verdict.GATE_RECORD.format(gate=gate.name)}"
                for gate in cfg.gates if gate.suite or gate.results_from)]
-    if any(leaf.spec.task == FAILURES_TASK for leaf in leaves):
+    if any(leaf.spec.command == FAILURES_COMMAND for leaf in leaves):
         paths.append(f"{reports}/{junitsummary.OUT}")
     if cfg.logs:
         paths.append(f"{cfg.logs.rstrip('/')}/")
     return tuple(dict.fromkeys(paths))
 
 
-#: The task that runs every gate of `suites:` in one step.
-ACCEPT_TASK = "test:accept"
+#: The command that runs every gate of `suites:` in one step.
+ACCEPT_COMMAND = "test:accept"
 
 
 class Phase(NamedTuple):
@@ -1323,24 +1323,24 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
                 *((f"{gate.results_from.rstrip('/')}/*.xml",) if gate.results_from else ()))
 
     tests = {_words(group, name) for group in _ci_groups(manifest) if group.split(".", 1)[0] == "test"
-             for name in manifest.commands[group]}
+             for name in manifest.tasks[group]}
     gates_of: dict[str, tuple[testrun.Gate, ...]] = {}
     own: dict[str, tuple[str, ...]] = {}  # the record a `test:gate` member clears itself
     for leaf in leaves:
         if cfg and leaf.words == cfg.logs_command:
             continue  # si#1324: it collects what the phases left, wherever it stands
-        runs_gate = leaf.spec.task == testrun.GATE_COORDINATE
+        runs_gate = leaf.spec.command == testrun.GATE_COORDINATE
         named = leaf.spec.with_.get("name") or leaf.words.split()[-1]
-        found = (declared if leaf.spec.task == ACCEPT_TASK else
+        found = (declared if leaf.spec.command == ACCEPT_COMMAND else
                  tuple(gate for gate in declared if (gate.name == named if runs_gate else
                                                      leaf.words in (gate.command, f"test {gate.name}")))[:1])
-        if found or (not leaf.spec.after_all and (leaf.words in tests or leaf.spec.task.startswith("test:"))):
+        if found or (not leaf.spec.after_all and (leaf.words in tests or leaf.spec.command.startswith("test:"))):
             gates_of[leaf.words] = found
             own[leaf.words] = tuple(record(gate) for gate in found) if runs_gate else ()
     if len(gates_of) < 2:
         return {}
     out: dict[str, Phase] = {}
-    accepts = {leaf.words for leaf in leaves if leaf.spec.task == ACCEPT_TASK}
+    accepts = {leaf.words for leaf in leaves if leaf.spec.command == ACCEPT_COMMAND}
     for words, found in gates_of.items():
         if words in accepts or not found:
             out[words] = Phase((), why="it runs every gate in one step" if words in accepts else
@@ -1392,7 +1392,7 @@ def _logs(manifest: Manifest, data: Mapping[str, object]) -> tuple[str, str]:
     cfg = testrun.declared(data) if data.get("suites") else None
     if cfg is None or not cfg.logs_command:
         return "", ""
-    if cfg.logs_command not in {_words(group, name) for group, specs in manifest.commands.items() for name in specs}:
+    if cfg.logs_command not in {_words(group, name) for group, specs in manifest.tasks.items() for name in specs}:
         raise ValueError(f"derived CI: `suites: logs_command: {cfg.logs_command}` names no command of the manifest, so "
                          f"the logs would never be collected; it is written as the CLI types it, group and command")
     return cfg.logs, cfg.logs_command
@@ -1421,7 +1421,7 @@ def _phases_note(phases: Mapping[str, Phase], ends: bool) -> str:
     late: dict[tuple[str, str], list[str]] = {}  # by what is said of them, so one reason is one paragraph
     for words, phase in phases.items():
         why = phase.why or (f"another test member of this job may write {', '.join(f'`{p}`' for p in phase.shared)} too "
-                            f"(`{ACCEPT_TASK}`, or one whose gate has the same path under `suites:`)" if phase.shared else "")
+                            f"(`{ACCEPT_COMMAND}`, or one whose gate has the same path under `suites:`)" if phase.shared else "")
         if why:
             late.setdefault(("only part of the results" if phase.paths else "nothing", why), []).append(f"`{words}`")
     parts += [f"si#1279: right after its step, {what} is uploaded of {', '.join(members)}: {why}."
@@ -1449,8 +1449,8 @@ def _cadences(manifest: Manifest) -> list[str]:
     `ci: platforms:`, in first-written order (si#860)."""
     found: list[str] = []
     for group in _ci_groups(manifest):
-        for spec in manifest.commands[group].values():
-            if isinstance(spec, TaskCommand) and not spec.ci.skip and spec.unattended and spec.ci.cadence:
+        for spec in manifest.tasks[group].values():
+            if isinstance(spec, Task) and not spec.ci.skip and spec.unattended and spec.ci.cadence:
                 found.append(spec.ci.cadence)
             elif (matrix := matrix_of(spec)) is not None and matrix.cadence:
                 found.append(matrix.cadence)
@@ -1480,7 +1480,7 @@ def derive_all(manifest: Manifest, data: Mapping[str, object]) -> tuple[Derivati
     return (derive(manifest, data), *_cadence_derivations(manifest, data))
 
 
-# --- a gate's own file (si#861 task 5) ---------------------------------------------------------------------
+# --- a gate's own file (si#861 command 5) ---------------------------------------------------------------------
 
 #: The job in front of the gated one, and the kernel step it is: the decide table of decision 7.
 DECIDE_JOB = "decide"
@@ -1862,8 +1862,8 @@ RESULTS_NOTE = ("si#1368: the results of the test levels of this job, for the on
 def _levels_of(manifest: Manifest, data: Mapping[str, object], words: Collection[str]) -> tuple[str, ...]:
     """The hand-ins the commands `words` leave (`runreport.entries`), `test:accept` standing for every gate."""
     cfg = runreport.suites_of(data)
-    everything = any(isinstance(spec, TaskCommand) and spec.task == ACCEPT_TASK and _words(group, name) in words
-                     for group, members in manifest.commands.items() for name, spec in members.items())
+    everything = any(isinstance(spec, Task) and spec.command == ACCEPT_COMMAND and _words(group, name) in words
+                     for group, members in manifest.tasks.items() for name, spec in members.items())
     gates = {gate.name for gate in cfg.gates} if cfg and everything else set()
     return tuple(entry.slug for entry in runreport.entries(manifest, cfg)
                  if entry.slug in gates or set(entry.words) & set(words))
@@ -1890,13 +1890,13 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
     cell runs every test level: its `test:report` step is the run's one report already, and a further job would cost
     a repository with one machine another wait for it. Unchanged too where the product placed no `test:report`."""
     leaf = next((leaf for selection in selections for leaf in _lasts(selection)
-                 if leaf.spec.task == workflowgen.REPORT_TASK), None)
+                 if leaf.spec.command == workflowgen.REPORT_COMMAND), None)
     if leaf is None:
         return tuple(jobs), ()
     named = {id(each.spec): each.words for each in (*(one for selection in selections for one in selection.leaves),
                                                     *(member for run in held for member in run.members))}
-    levels = {job.key: _levels_of(manifest, data, [named[id(step.command)] for step in job.step
-                                                   if step.command is not None and id(step.command) in named])
+    levels = {job.key: _levels_of(manifest, data, [named[id(step.task)] for step in job.step
+                                                   if step.task is not None and id(step.task) in named])
               for job in jobs}
     testing = [job for job in jobs if levels[job.key]]
     if sum(len(_cell_values(job)[1]) for job in testing) < 2 and all(job.matrix is None for job in testing):
@@ -1907,8 +1907,8 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
     out: list[workflowschema.Job] = []
     for job in jobs:
         steps = [step for step in job.step if step.kernel_step != REPORT_UPLOAD
-                 and not (step.command is not None and isinstance(step.command, TaskCommand)
-                          and step.command.task == workflowgen.REPORT_TASK)]
+                 and not (step.task is not None and isinstance(step.task, Task)
+                          and step.task.command == workflowgen.REPORT_COMMAND)]
         # The main job hands on what it has whatever its levels are: a `merge:` directory may be another command's.
         if job in testing or job.matrix is None:
             end = len(steps) - (bool(steps) and steps[-1].kernel_step == DISK_CLEANUP)
@@ -1931,9 +1931,9 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
     return tuple(out), units
 
 
-def _after_take_over(spec: TaskCommand) -> bool:
+def _after_take_over(spec: Task) -> bool:
     """Whether the leaf runs even where another run was taken over (si#1436): it reads more than the commit's content."""
-    return bool(spec.ci.after_take_over) or spec.task in artifactschema.READS_HISTORY
+    return bool(spec.ci.after_take_over) or spec.command in artifactschema.READS_HISTORY
 
 
 def _taking_over(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[workflowschema.Job], selection: Selection,
@@ -1943,7 +1943,7 @@ def _taking_over(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[
     marked = [leaf for leaf in _runs(selection) if _after_take_over(leaf.spec)]
     always = {id(leaf.spec) for leaf in (*_cells(selection), *(member for run in held for member in run.members))
               if _after_take_over(leaf.spec)}
-    out = [job if job.matrix is not None and any(id(step.command) in always for step in job.step)
+    out = [job if job.matrix is not None and any(id(step.task) in always for step in job.step)
            else dataclasses.replace(job, on_takeover=takeover.SKIPPED) for job in jobs]
     if marked:
         runner, labels = runner_of(data)
@@ -1969,14 +1969,14 @@ def _taking_over(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[
 def _refuse_marks_that_take_from_a_skipped_job(manifest: Manifest, jobs: Sequence[workflowschema.Job]) -> None:
     """si#1436: a leaf that runs after a takeover and consumes what a leaf that does not run then makes would fail on a
     missing file, on the default branch alone. A DIAGNOSIS, naming both."""
-    words = {id(spec): _words(group, name) for group, members in manifest.commands.items() for name, spec in members.items()}
-    ran = [step.command for job in jobs if job.on_takeover != takeover.SKIPPED for step in job.step
-           if isinstance(step.command, TaskCommand)]
+    words = {id(spec): _words(group, name) for group, members in manifest.tasks.items() for name, spec in members.items()}
+    ran = [step.task for job in jobs if job.on_takeover != takeover.SKIPPED for step in job.step
+           if isinstance(step.task, Task)]
     here = {artifact for spec in ran for artifact in handoff._bound(spec.produces)}
     for spec in ran:
         for artifact in handoff._bound(spec.consumes):
-            maker = next((step.command for job in jobs for step in job.step if isinstance(step.command, TaskCommand)
-                          and artifact in handoff._bound(step.command.produces)), None)
+            maker = next((step.task for job in jobs for step in job.step if isinstance(step.task, Task)
+                          and artifact in handoff._bound(step.task.produces)), None)
             if maker is not None and artifact not in here:
                 raise ValueError(
                     f"derived CI: '{words[id(spec)]}' runs even where a run was taken over (`ci: take_over:`), and it "
@@ -1995,8 +1995,8 @@ def _refuse_marks_nobody_reads(manifest: Manifest, data: Mapping[str, object], o
         read = {leaf.words for leaf in (*_runs(push), *_cells(push), *(
             member for run in matrices if not run.matrix.cadence for member in run.members))}
     for group in _ci_groups(manifest):
-        for name, spec in manifest.commands[group].items():
-            if isinstance(spec, TaskCommand) and spec.ci.after_take_over and _words(group, name) not in read:
+        for name, spec in manifest.tasks[group].items():
+            if isinstance(spec, Task) and spec.ci.after_take_over and _words(group, name) not in read:
                 raise ValueError(
                     f"'{_words(group, name)}' declares `ci: after_take_over: true`, and nothing reads it: the key is for a "
                     f"command that the derived ci.yml runs on every push, not after all the others, in a product with "
@@ -2175,46 +2175,47 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
     # si#1017: a `token: github` leaf's token and its `env: pass:` secrets, in its own step only (`_leaf_step`).
     steps += [_leaf_step(leaf, f"derived workflow '{path}'", timeout_minutes=leaf.spec.ci.timeout_minutes)
               for leaf in (*runs, *last)]
-    if any(leaf.spec.task == workflowgen.REPORT_TASK for leaf in last):
+    if any(leaf.spec.command == workflowgen.REPORT_COMMAND for leaf in last):
         _reports(data)  # refused here, at the decision, rather than when the step is written
         steps.append(workflowschema.Step(kernel_step=REPORT_UPLOAD))
     if DISK_CLEANUP in kernel:
         steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
-    # si#1112: the token scopes the catalogue gives the job's tasks (`artifactschema.PERMISSIONS`, si#916), on this
+    # si#1112: the token scopes the catalogue gives the job's commands (`artifactschema.PERMISSIONS`, si#916), on this
     # job alone - `test:failures`' `checks: write` reaches no other job of the file.
-    needs = tuple(dict.fromkeys(workflowschema.Permission(scope=scope, access=access)
-                                for leaf in (*first, *runs, *last)
-                                for scope, access in scopes_of(leaf.spec).items()))
+    held: dict[str, str] = {}
+    for leaf in (*first, *runs, *last):
+        for scope, access in scopes_of(leaf.spec).items():
+            held[scope] = "write" if "write" in (access, held.get(scope)) else access
+    needs = tuple(workflowschema.Permission(scope=scope, access=access) for scope, access in held.items())
     return workflowschema.Job(key=key, step=tuple(steps), condition=condition, permission=needs,
                               runner=workflowschema.Runner(kind=kind, labels=labels,
                                                            python="" if own_machine else python_of(data)))
 
 
-def scopes_of(spec: TaskCommand) -> Mapping[str, str]:
-    """The token scopes a derived job gives `spec`: what the catalogue gives its task (`artifactschema.PERMISSIONS`),
-    and `packages: read` for a `docs:site` that holds the run's token - derived where the site includes an artifact
+def scopes_of(spec: Task) -> Mapping[str, str]:
+    """The token scopes a derived job gives `spec`: what the catalogue gives its command (`artifactschema.PERMISSIONS`),
+    what the task says its token reads (`token_reads:`, si#1451), and `packages: read` for a `build:site` that holds the run's token - derived where the site includes an artifact
     from GitHub Packages (si#1298, `load._reads_its_includes`), which is what the token is for."""
-    if spec.task == SITE and spec.token == "github":
-        return {"packages": "read"}
-    return artifactschema.PERMISSIONS.get(spec.task, {})
+    said = dict.fromkeys((*spec.token_reads, *(("packages",) if spec.command == SITE and spec.token == "github" else ())), "read")
+    return {**said, **artifactschema.PERMISSIONS.get(spec.command, {})}
 
 
-def read_scopes(specs: Iterable[TaskCommand]) -> tuple[workflowschema.Permission, ...]:
+def read_scopes(specs: Iterable[Task]) -> tuple[workflowschema.Permission, ...]:
     """si#1301: the scopes a matrix job or a release host job gets for the commands it runs: the union of
     `scopes_of` each, and of that only the reads, since such a job publishes
-    nothing. A task that needs a write (`test:failures`' `checks: write`, a release task's) gets none here."""
+    nothing. A command that needs a write (`test:failures`' `checks: write`, a release command's) gets none here."""
     scopes = {scope: access for spec in specs for scope, access in scopes_of(spec).items()
               if access == "read"}
     return tuple(workflowschema.Permission(scope=scope, access=access) for scope, access in scopes.items())
 
 
 def unbound_required(leaf: Leaf, bound: Collection[str]) -> list[str]:
-    """The parameters `leaf`'s task cannot run without (see `_refuse_unbound_required`) that `bound` does not
-    name, in the task's order. Shared with `releasepipeline`, whose `artifacts` job binds a different set (si#789)."""
-    task = leaf.spec.task
-    # `class_ref(task)`, not `leaf.spec.impl`: a catalogue coordinate always maps to its generated class.
-    if ":" in task:
-        required = task_class(class_ref(task), task, where=leaf.words).REQUIRED
+    """The parameters `leaf`'s command cannot run without (see `_refuse_unbound_required`) that `bound` does not
+    name, in the command's order. Shared with `releasepipeline`, whose `artifacts` job binds a different set (si#789)."""
+    command = leaf.spec.command
+    # `class_ref(command)`, not `leaf.spec.impl`: a catalogue coordinate always maps to its generated class.
+    if ":" in command:
+        required = command_class(class_ref(command), command, where=leaf.words).REQUIRED
     else:
         required = tuple(param.name for param in signatures.bindable(body_of(leaf.spec, where=leaf.words))
                          if param.required)
@@ -2222,7 +2223,7 @@ def unbound_required(leaf: Leaf, bound: Collection[str]) -> list[str]:
 
 
 def _refuse_unbound_required(leaf: Leaf, *, gate: str = "") -> None:
-    """si#887: a leaf whose task cannot run without a parameter (`REQUIRED`, the model's `TaskParam.required`)
+    """si#887: a leaf whose task cannot run without a parameter (`REQUIRED`, the model's `CommandParam.required`)
     that neither its `with:` nor its `ci: { params: }` binds is refused here, at generation: its derived step
     would hand it nothing and be red in every run, and the first anyone would hear of it is a red runner. A
     port's binding (`produces:`/`consumes:`) is in `with:` by now, so it counts. Only a leaf that becomes a step
@@ -2230,7 +2231,7 @@ def _refuse_unbound_required(leaf: Leaf, *, gate: str = "") -> None:
 
     A catalogue coordinate is resolved to its generated class in the kernel: the model is where `required` is
     said, because a body's signature cannot say it (`test:unit`'s `paths` has an empty default the body
-    refuses). A product task has no model, so its body's signature says it (si#903): a bindable parameter
+    refuses). A product command has no model, so its body's signature says it (si#903): a bindable parameter
     without a default is one the CLI reads as a positional, and the derived step passes none. That imports the
     product's body at generation, the import `workflowgen._parameters` and `releasepipeline` already make: a
     body the generator cannot import is one the step could not run either.
@@ -2243,7 +2244,7 @@ def _refuse_unbound_required(leaf: Leaf, *, gate: str = "") -> None:
         out = (f"take it out of `{gate}`: a gate member cannot declare `ci: skip:`" if gate else
                "leave the leaf out of the CI with `ci: { skip: <why> }`")
         raise ValueError(
-            f"derived CI: '{leaf.words}' runs `{leaf.spec.task}`, which cannot run without {names}, and neither the "
+            f"derived CI: '{leaf.words}' runs `{leaf.spec.command}`, which cannot run without {names}, and neither the "
             f"command's `with:` nor `ci: {{ params: }}` binds it - its step would be red in every run. Bind it for "
             f"the derived run with `ci: {{ params: {{ {missing[0]}: ... }} }}`, or {out}")
 
@@ -2252,7 +2253,7 @@ _GITHUB_TOKEN = "GITHUB_TOKEN"
 _SECRET = "${{{{ secrets.{name} }}}}"
 
 
-def passed_secrets(leaf: TaskCommand, words: str, where: str) -> dict[str, str]:
+def passed_secrets(leaf: Task, words: str, where: str) -> dict[str, str]:
     """si#836: the `env:` a leaf's `env: pass:` names get - each from the secret of the same name. Since si#1017
     (decision F4) in every derived file, release.yml, ci.yml, a gate's file and a cadence file alike.
 
@@ -2271,25 +2272,25 @@ def passed_secrets(leaf: TaskCommand, words: str, where: str) -> dict[str, str]:
                 f"{where}: '{words}' passes {name} in `env: pass:`, or fetches an entry "
                 f"whose `token_from:` names it, and a derived workflow fills such a name "
                 f"from the Actions secret of the same name - but GitHub refuses a secret named GITHUB_*, so "
-                f"there is nothing to set. The run's own GITHUB_TOKEN reaches a leaf whose task declares "
+                f"there is nothing to set. The run's own GITHUB_TOKEN reaches a leaf whose command declares "
                 f"`token: github`; take {name} out of `env: pass:`, or declare `token: github` for that")
         out[name] = _SECRET.format(name=name)
     return out
 
 
-def leaf_env(leaf: TaskCommand, words: str, where: str) -> tuple[workflowschema.RunnerEnv, ...]:
+def leaf_env(leaf: Task, words: str, where: str) -> tuple[workflowschema.RunnerEnv, ...]:
     """A leaf's own step's `env:`, and no other step's: the run's GITHUB_TOKEN for a `token: github` leaf (si#490
     decision 4), then its `env: pass:` secrets (`passed_secrets`). The same in release.yml and, since si#1017, in
     ci.yml, a gate's file and a cadence file."""
     token = ((workflowschema.RunnerEnv(env_name=_GITHUB_TOKEN, env_value=_SECRET.format(name=_GITHUB_TOKEN)),)
              if leaf.token == "github" else ())
-    # si#1126: a derived job runs its leaves one by one, so a leaf that plans runs its task alone there.
+    # si#1126: a derived job runs its leaves one by one, so a leaf that plans runs its command alone there.
     planned = ((workflowschema.RunnerEnv(env_name=PLANNED, env_value=words),) if leaf.depends_on else ())
     # si#1112: `test:failures` writes its check runs on the commit it is handed, the pull request's head.
     from simplon.tasks import junitsummary  # lazy, as in `_evidence`: it imports the GitHub client
     checked = ((workflowschema.RunnerEnv(env_name=junitsummary.CHECK_SHA_ENV,
                                          env_value=junitsummary.CHECK_SHA_EXPRESSION),)
-               if leaf.task == FAILURES_TASK else ())
+               if leaf.command == FAILURES_COMMAND else ())
     return token + planned + checked + tuple(workflowschema.RunnerEnv(env_name=name, env_value=value)
                          for name, value in passed_secrets(leaf, words, where).items())
 
@@ -2309,7 +2310,7 @@ def _leaf_step(leaf: Leaf, where: str, *, timeout_minutes: int | None = None) ->
     """A leaf's derived step, the one shape every job builds it in: its `ci: params:` (`_params_of`), its token and
     `env: pass:` secrets (`leaf_env`, si#1017) and, since si#1018, its `ci: env:` literals, in the order written,
     as the step's own `env:`. `where` names the file or job a refused `env: pass:` name is reported in."""
-    return workflowschema.Step(command=leaf.spec, timeout_minutes=timeout_minutes, params=_params_of(leaf),
+    return workflowschema.Step(task=leaf.spec, timeout_minutes=timeout_minutes, params=_params_of(leaf),
                                advisory=leaf.spec.advisory, env=(*leaf_env(leaf.spec, leaf.words, where),
                                     *(workflowschema.RunnerEnv(env_name=name, env_value=value)
                                       for name, value in leaf.spec.ci.env.items())))
@@ -2604,8 +2605,8 @@ def registry_pins(manifest: Manifest) -> tuple[str, ...]:
     (`job_pins`): an unpinned private image such a job pulls would go red as `unauthorized` again. No product does
     that today (measured over the ten reachable manifests, 2026-12-13); the first that does reopens si#1153's
     pins-only rule."""
-    found = {image for members in manifest.commands.values() for spec in members.values()
-             if isinstance(spec, TaskCommand) and isinstance(image := spec.with_.get("image"), str)
+    found = {image for members in manifest.tasks.values() for spec in members.values()
+             if isinstance(spec, Task) and isinstance(image := spec.with_.get("image"), str)
              and on_registry_host(image)}
     return tuple(sorted(found))
 
@@ -2633,9 +2634,9 @@ def _specs_of(manifest: Manifest, job: workflowschema.Job, prepared: Collection[
     installs = dict(zip(_installs(len(manifest.prepare)), manifest.prepare))
     prepared = {*prepared, *(installs[step.kernel_step] for step in job.step if step.kernel_step in installs),
                 *(step.command_words for step in job.step
-                  if step.command is not None and not isinstance(step.command, TaskCommand) and step.command_words)}
-    return [*(step.command for step in job.step if step.command is not None),
-            *(node.spec for group, members in manifest.commands.items() for name in members
+                  if step.task is not None and not isinstance(step.task, Task) and step.command_words)}
+    return [*(step.task for step in job.step if step.task is not None),
+            *(node.spec for group, members in manifest.tasks.items() for name in members
               if _words(group, name) in prepared for node in manifest.plan_tree_for(name, group=group).leaves())]
 
 
@@ -2657,12 +2658,12 @@ def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema
     what they run (measured: biz-cockpit's release jobs would otherwise ask for its gate image, which only ci.yml
     builds and nobody publishes - 404, the release red; si#1135)."""
     specs = _specs_of(manifest, job, prepared)
-    built = {_host_folded(reference) for spec in specs if isinstance(spec, TaskCommand)
+    built = {_host_folded(reference) for spec in specs if isinstance(spec, Task)
              for port in spec.ports if port.direction == "output" and port.accepts == "image"
              for artifact in spec.produces.get(port.name, ())
              if (reference := _image_reference(
                  data, artifact, tag if isinstance(tag := spec.with_.get("tag"), str) else ""))}
-    wanted = {_host_folded(image) for spec in specs if isinstance(spec, TaskCommand)
+    wanted = {_host_folded(image) for spec in specs if isinstance(spec, Task)
               and isinstance(image := spec.with_.get("image"), str)}
     return tuple(pin for pin in registry_pins(manifest)
                  if _host_folded(pin) not in built and (not named or _host_folded(pin) in wanted))
@@ -3168,7 +3169,7 @@ def _stopping(manifest: Manifest) -> list[set[str]]:
     not run after the earlier one went red. An aggregate elsewhere plans no derived job's leaves. A leaf that plans
     (si#1126) binds its plan as an aggregate does, so `plan.aggregate_of` asks, not the class."""
     return [{node.path.replace(".", " ") for node in manifest.plan_tree_for(name, group=group).leaves()}
-            for group in _ci_groups(manifest) for name, spec in manifest.commands[group].items()
+            for group in _ci_groups(manifest) for name, spec in manifest.tasks[group].items()
             if (aggregate := aggregate_of(spec)) is not None and aggregate.stop_on_failure]
 
 
@@ -3356,7 +3357,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         unplaced = (*unplaced, textwrap.fill(" ".join(UNPREPARED_NOTE.split()), width=95))
     held = chain.members if chain is not None else selection.leaves
     words = {id(leaf.spec): leaf.words for leaf in held}
-    mine = {id(step.command) for step in job.step if step.command is not None}
+    mine = {id(step.task) for step in job.step if step.task is not None}
     leaves = [leaf for leaf in held if id(leaf.spec) in mine]
     arch = chain is not None  # si#993: a chain's architecture check is a preparation step its members wait for
     # si#1018: so is a route chain's anonymous pull, which only the container cell runs, so a member waits for it not
@@ -3378,8 +3379,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     phases = _phases(manifest, data, leaves) if key != KEY and job.matrix is None else {}
     # si#1324: and its logs, where the command that collects them is a member of the job.
     logs, logs_command = _logs(manifest, data) if phases else ("", "")
-    collects = next((step for step in job.step if step.command is not None
-                     and words[id(step.command)] == logs_command), None)
+    collects = next((step for step in job.step if step.task is not None
+                     and words[id(step.task)] == logs_command), None)
     logged = list(phases) if collects is not None else []
     # si#1113: a `before_all` leaf's first step carries an id, which the step saying its tolerated red reads; a
     # consumer of what it produces waits for that step, since it is the one that runs ahead of the consumer.
@@ -3400,7 +3401,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                                      *(f"steps.{i}.outcome == 'success'" for i in waits)]) + " }}"
 
     by_spec = {id(leaf.spec): leaf for leaf in leaves}
-    emulates = _emulates([by_spec[id(step.command)] for step in job.step if step.command is not None])
+    emulates = _emulates([by_spec[id(step.task)] for step in job.step if step.task is not None])
     pending = [line for line, phase in phases.items() if phase.paths]
     artifact_names = _artifact_names(archive, [*pending, *(f"{line} logs" for line in logged)])
 
@@ -3466,8 +3467,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         elif step.kernel_step:
             steps.append(kernel[step.kernel_step])  # DISK_CLEANUP: only `derive` builds the model
         else:
-            spec = step.command
-            assert isinstance(spec, TaskCommand)
+            spec = step.task
+            assert isinstance(spec, Task)
             line = words[id(spec)]
             params = _step_params(step)
             if step.tolerated:
@@ -3544,7 +3545,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         gated["env"] = {**{env.env_name: env.env_value for env in job.env}, **handed}
     if job.permission:
         # si#1112: a job-level block replaces the workflow's, so it starts from the workflow's scopes (a `packages:
-        # read` si#1130 added included) and raises those its tasks need.
+        # read` si#1130 added included) and raises those its commands need.
         from simplon.tasks import releasepipeline  # it builds on this module; `_raised` is the one raising rule
         gated["permissions"] = releasepipeline._raised(
             dict(workflow_permissions or workflowgen._WORKFLOW_DEFAULT_PERMISSIONS),
@@ -3585,7 +3586,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         if orphan:
             cadence = chain.matrix.cadence if chain is not None else leaf.spec.ci.cadence
             last = [other for other in selection.leaves if other.spec.after_all and not _replaced(other)
-                    and not (reported and other.spec.task == workflowgen.REPORT_TASK)  # si#1368: the last job runs it
+                    and not (reported and other.spec.command == workflowgen.REPORT_COMMAND)  # si#1368: the last job runs it
                     and other.spec.ci.cadence in ("", cadence)]
             parts.append(_orphan_note(selection, cadence, last))
         note = "\n\n".join(part for part in parts if part)
@@ -3625,7 +3626,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         checkout_ref=job.checkout_ref), product)
 
 
-# --- the switch (si#858 task 7) ----------------------------------------------------------------------------
+# --- the switch (si#858 command 7) ----------------------------------------------------------------------------
 
 
 def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
@@ -3658,7 +3659,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
 
     si#874: `merge: auto` adds the auto-merge workflow (`automerge.derive`), listening to the CI workflow and every
     gate's workflow as written here, derived or declared, a hand-written one read by `read`
-    (`automerge.read_declined` with the product root, handed in by the task body); `workflows: auto-merge:`
+    (`automerge.read_declined` with the product root, handed in by the command body); `workflows: auto-merge:`
     switches it off.
 
     si#1334: `start_image` is the image every launcher start of a product with a firn model runs
@@ -3728,12 +3729,12 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
 
 def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequence[workflowgen.Workflow], *,
                   product: str, start_image: str = "") -> tuple[workflowgen.Workflow, ...]:
-    """si#862: the declared workflows with the derived release.yml among them, where the manifest has a ReleaseCommand.
+    """si#862: the declared workflows with the derived release.yml among them, where the manifest has a ReleaseTask.
 
     `workflows: release:` is the one key the switch rule reads differently: its jobs are ADDED to the derived
-    release.yml, beside the `release` job, and only an `exception:` without jobs switches the derivation off (a ReleaseCommand
+    release.yml, beside the `release` job, and only an `exception:` without jobs switches the derivation off (a ReleaseTask
     `ci:` key is then refused as shaping nothing). Jobs rather than a file of their own because PyPI's Trusted
-    Publishing is bound to the file name release.yml. Without a ReleaseCommand the entry is an ordinary declared
+    Publishing is bound to the file name release.yml. Without a ReleaseTask the entry is an ordinary declared
     workflow. The derived file stands where the entry stood, or after the declared ones."""
     from simplon.tasks import releasecells, releasepipeline  # they write their trigger with this module's `_on`
     entry = next((workflow for workflow in declared if workflow.key == workflowgen.RELEASE_KEY), None)
@@ -3741,15 +3742,15 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     rollouts = [workflow for workflow in declared if workflow.generated and workflow.flow]
     # si#1286: or the release per platform, which owns release.yml the same way.
     cells = releasecells.declared(manifest)
-    if not releasepipeline.release_commands(manifest):
+    if not releasepipeline.release_tasks(manifest):
         if entry is not None and cells is None:
             releasepipeline.refuse_an_empty_entry(entry)
         if entry is not None and not entry.generated:
             releasecells.refuse_where_declined(manifest, entry)
-        releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, "this manifest declares no ReleaseCommand")
-        releasepipeline.refuse_tag_leaves_nothing_runs(manifest, data, "this manifest declares no ReleaseCommand")
-        releasepipeline.refuse_pages_nobody_derives(data, "this manifest declares no ReleaseCommand")
-        releasepipeline.refuse_untriggered_rollouts(rollouts, "this manifest declares no ReleaseCommand")
+        releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, "this manifest declares no ReleaseTask")
+        releasepipeline.refuse_tag_leaves_nothing_runs(manifest, data, "this manifest declares no ReleaseTask")
+        releasepipeline.refuse_pages_nobody_derives(data, "this manifest declares no ReleaseTask")
+        releasepipeline.refuse_untriggered_rollouts(rollouts, "this manifest declares no ReleaseTask")
         if cells is None:
             return tuple(declared)
         return _among(declared, entry, releasecells.to_workflow(
@@ -3896,8 +3897,8 @@ def _refuse_variants_nobody_derives(manifest: Manifest, cadence_files: bool, gat
     `_refuse_variants_in_owned_gates` rules on it where that file is the product's own.
     """
     for group in _ci_groups(manifest):
-        for name, spec in manifest.commands[group].items():
-            if not isinstance(spec, TaskCommand) or spec.ci.skip or not spec.unattended or spec.ci.cadence:
+        for name, spec in manifest.tasks[group].items():
+            if not isinstance(spec, Task) or spec.ci.skip or not spec.unattended or spec.ci.cadence:
                 continue
             if (spec.after_all and cadence_files) or _words(group, name) in gated:
                 continue

@@ -71,8 +71,8 @@ def test_a_catalogue_task_without_a_key_is_refused_by_firn(demo):
     # arrange: si#400 part 4, decision 4 - the coordinate is required, and firn says so, not the kernel.
     # Of a CATALOGUE task since si#1219: a product's task is named by its resource, and its key is optional
     path = demo / "model" / "demo" / "demo.firn"
-    text = path.read_text().replace("SaveImage typeOf simplon.pipeline.Task {",
-                                    'SaveImage typeOf simplon.pipeline.CatalogueTask {\n  help = "Save it"', 1)
+    text = path.read_text().replace("SaveImage typeOf simplon.pipeline.CommandBase {",
+                                    'SaveImage typeOf simplon.pipeline.Command {\n  help = "Save it"', 1)
     without = text.replace('  key = "save-image"\n', "", 1)
     assert without != text
     path.write_text(without)
@@ -82,13 +82,13 @@ def test_a_catalogue_task_without_a_key_is_refused_by_firn(demo):
 
     # assert
     assert rc == 1
-    assert "E004" in out and "simplon.pipeline.CatalogueTask.key" in out
+    assert "E004" in out and "simplon.pipeline.Command.key" in out
 
 
 @needs_docker
 @pytest.mark.parametrize("selector, expected", [
     ("TestResult.about", ["demo.demo.a_kernel"]),
-    ("AggregateCommand.produced", ["demo.demo.a_kernel_archive"]),
+    ("AggregateTask.produced", ["demo.demo.a_kernel_archive"]),
     ("Release.published", ["demo.demo.a_kernel", "demo.demo.a_checked"]),
     ("Binding.port", ["demo.demo.t_pack.image"]),
     ("Binding.unfit", []),

@@ -1,4 +1,4 @@
-"""The two verbs that make the task machinery addressable from the command line (netctl#1444).
+"""The two verbs that make the command machinery addressable from the command line (netctl#1444).
 
 `generate` is the regeneration the drift gate otherwise only reports on: the generated CLI module is
 COMMITTED, not built at import, so something has to write it, and until now that something was an
@@ -20,8 +20,8 @@ from simplon.manifest import context
 from simplon.kernel import log
 from simplon.kernel.steps import summary
 from simplon.tasks import taskgen
-from simplon.model import task
-from simplon.model.command import TaskCommand
+from simplon.model import work
+from simplon.model.work import Task
 from simplon.manifest.load import Manifest
 
 
@@ -29,7 +29,7 @@ def generate(target: str, check: bool = False) -> int:
     """Regenerate the product's CLI module from its manifest; `--check` reports drift and writes nothing.
 
     The module is committed rather than conjured at import, because the point of the exercise is that a
-    task is visible - greppable, diffable, reviewable. The price is that the manifest and the module can
+    command is visible - greppable, diffable, reviewable. The price is that the manifest and the module can
     disagree, which is what `--check` is for and what the product's unit gate runs.
 
     `--check` returning 1 on drift is deliberate: it makes the same command usable as a pre-commit hook or
@@ -73,7 +73,7 @@ def generate(target: str, check: bool = False) -> int:
 
 
 def catalogue() -> int:
-    """List the task coordinates the delivery kernel offers, and which of them this product imports.
+    """List the command coordinates the delivery kernel offers, and which of them this product imports.
 
     The coordinate space is the whole reason a product can name `<namespace>:<name>` instead of a module
     path: a body moves inside the kernel and no product manifest changes. That only helps someone who can
@@ -82,8 +82,8 @@ def catalogue() -> int:
     """
     # CORRECTED (netctl#1469 fix round 3): the reasoning that used to sit here predates the docstring
     # chain (spec 3.7) and no longer holds. The docstring above is NOT embedded into the generated
-    # module's `help=` for this command - the kernel task `tasks:catalogue` declares its own `help:` in
-    # catalogue.yaml, and the chain puts a command's help, then its task's, ahead of the body's docstring
+    # module's `help=` for this command - the kernel command `tasks:catalogue` declares its own `help:` in
+    # catalogue.yaml, and the chain puts a task's help, then its command's, ahead of the body's docstring
     # (both `taskgen._docstring` and `cli._bound` render it), so that `help:` wins here and this
     # docstring's first paragraph never renders as `netctl tasks-catalogue`/`netctl support tasks catalogue`'s
     # summary line. Rewording the docstring therefore no longer moves that golden; only editing
@@ -121,12 +121,12 @@ def _reached_namespaces(manifest: Manifest, cat: catalogue_mod.Catalogue) -> fro
     All three collapse to the same shape once the manifest is loaded: a command whose resolved `impl`
     equals the `impl` a catalogue coordinate names. Matching on that - what the loader produced, not how
     the coordinate got there - needs no per-mechanism walk and cannot miss a fourth one a later migration
-    step adds. Since si#400 4c a coordinate's `impl` names its generated CLASS, while a product task that
-    reaches a kernel body names the FUNCTION; `task.body_identity` gives both one spelling.
+    step adds. Since si#400 4c a coordinate's `impl` names its generated CLASS, while a product command that
+    reaches a kernel body names the FUNCTION; `work.body_identity` gives both one spelling.
     """
-    namespace_by_impl = {task.body_identity(spec["impl"]): coordinate.split(":", 1)[0]
-                         for coordinate, spec in cat.tasks.items()}
-    return frozenset(namespace_by_impl[task.body_identity(spec.impl)]
-                     for members in manifest.commands.values()
+    namespace_by_impl = {work.body_identity(spec["impl"]): coordinate.split(":", 1)[0]
+                         for coordinate, spec in cat.commands.items()}
+    return frozenset(namespace_by_impl[work.body_identity(spec.impl)]
+                     for members in manifest.tasks.values()
                      for spec in members.values()
-                     if isinstance(spec, TaskCommand) and task.body_identity(spec.impl) in namespace_by_impl)
+                     if isinstance(spec, Task) and work.body_identity(spec.impl) in namespace_by_impl)
