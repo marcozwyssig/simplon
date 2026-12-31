@@ -210,6 +210,11 @@ rem carries the KERNEL and nothing of any product (si#200/si#121), so this check
 rem own - into the mount under build/, never into the venv, because the two routes' interpreters differ
 rem and a venv built by one is a broken interpreter symlink to the other.
 set "CDEPS=%LAUNCH_ROOT%\build\container\python"
+rem AN INSTALL COUNTS FOR THE IMAGE IT WAS MADE UNDER (si#1429), which .deps-image names: the stamps go when that is not this
+rem one. The .sh has the reasons.
+set "DEPS_IMAGE="
+if exist "%CDEPS%\.deps-image" for /f "usebackq delims=" %%L in ("%CDEPS%\.deps-image") do set "DEPS_IMAGE=%%L"
+if not "%DEPS_IMAGE%"=="%KERNEL_IMAGE%" del /q "%CDEPS%\.deps-hashed" "%CDEPS%\.deps-stamp" 2>nul
 rem Two stamps, si#1403: .deps-hashed for an install by the lock, .deps-stamp for one by version, which is also all an older
 rem launcher knows. The two bars after the check mean "not 0": `if errorlevel 1` would let the negative code of a crash
 rem pass for an install that is not due.
@@ -244,6 +249,8 @@ python -c "{{ deps_due }}" "%CDEPS%" "%REQ%" "%LOCK%" 2>nul || (
     )
     rem si#366: a simplon the install put over the image's own would run instead of it, silently.
     docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ userbase_check }}" /src/build/container/python "{{ orch_dir_win }}\requirements.txt" "deploy\image\image.pin" "{{ product }}" || exit /b 2
+    rem Before the stamp, which is what says that the install is good.
+    >"%CDEPS%\.deps-image" echo %KERNEL_IMAGE%
     docker run %DOCKER_ARGS% %DOCKER_ENV% -e LAUNCH_HOW "%KERNEL_IMAGE%" python -c "{{ stamp }}" /src/build/container/python || exit /b 1
 )
 

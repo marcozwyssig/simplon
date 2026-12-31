@@ -535,12 +535,48 @@ exit $rc
     assert plain.returncode == 0 and "by version and not by checksum" in plain.stderr, plain.stderr
     assert hashed.returncode == 0 and hashed.stderr == "", hashed.stderr
     assert "ran with /src/build/container/python/" in plain.stdout and hashed.stdout == plain.stdout
-    assert (plain_stamps, hashed_stamps, left) == ([".deps-stamp"], [".deps-hashed"], False)
+    assert (plain_stamps, hashed_stamps, left) == ([".deps-image", ".deps-stamp"], [".deps-hashed", ".deps-image"], False)
     assert again.returncode == 0 and again.stdout == plain.stdout and kept, again.stderr
     assert own == "HERE = 'after'\n"
     assert changed.returncode == 0 and stamp == before + b"# one\n" and text.endswith("# one\n# another\n"), changed.stderr
     assert stopped.returncode == 1 and stopped.stdout == "" and "iniconfig==2.1.0 from" in stopped.stderr
     assert "has other bytes than" in stopped.stderr and stamps() == []
+
+
+@pytest.mark.skipif(not _have(KERNEL), reason=f"needs a docker daemon holding {KERNEL}")
+def test_another_image_installs_again_by_the_same_lock_and_only_once(tmp_path, few):
+    """si#1429: the lock is the one that was installed, so only the name of the image says that the folder does not count."""
+    # arrange: the same image under a second name
+    name = f"si1429{uuid.uuid4().hex[:8]}"
+    bootstrap.write(name, tmp_path)
+    module = scaffolds.own_package(tmp_path, name, BLOCK)
+    (module / "__init__.py").write_text("", encoding="utf-8")
+    (module / "__main__.py").write_text("import iniconfig; print('ran with', iniconfig.__file__)\n", encoding="utf-8")
+    assert bootstrap.main(["init", name, "--dir", str(tmp_path), "--launchers-only"]) == 0
+    pin, block = tmp_path / "deploy/image/image.pin", tmp_path / "build/container/python"
+    pin.parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / BLOCK / "requirements.txt").write_text("iniconfig==2.1.0\n", encoding="utf-8")
+    assert pythonlock.bring_up_to_date(name, tmp_path, BLOCK, check=False, typed="x") == 0
+
+    def launch(image):
+        """The run, and whether it left the folder as it was."""
+        pin.write_text(f"{image}\n", encoding="utf-8")
+        done = subprocess.run(["bash", str(tmp_path / f"{name}.sh")], capture_output=True, text=True, timeout=110,
+                              stdin=subprocess.DEVNULL, env={**os.environ, "DELIVERY_ROUTE": "container",
+                                                             "DELIVERY_DIST_CACHE": "off", nexusclient.VARIABLE: ""})
+        kept = (block / "left").exists()
+        (block / "left").touch()
+        return done.returncode, done.stdout.startswith("ran with /src/build/container/python/"), kept, done.stderr
+
+    subprocess.run(["docker", "tag", KERNEL, f"{name}:other"], check=True, timeout=60)
+    try:
+        # act
+        runs = [launch(image) for image in (KERNEL, KERNEL, f"{name}:other", f"{name}:other")]
+    finally:
+        subprocess.run(["docker", "rmi", f"{name}:other"], check=True, timeout=60, capture_output=True)
+
+    # assert
+    assert runs == [(0, True, kept, "") for kept in (False, True, False, True)]
 
 
 def test_the_code_of_a_checked_install_is_none_of_pips():

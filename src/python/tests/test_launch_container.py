@@ -148,6 +148,72 @@ def test_the_dependency_install_is_skipped_once_the_stamp_is_newer_than_the_requ
     assert "pip install" not in done.docker[0]
 
 
+def _pin(root: Path, reference: str) -> None:
+    (root / "deploy" / "image" / "image.pin").write_text(f"{reference}\n", encoding="utf-8")
+
+
+def _installs(root: Path) -> list[bool]:
+    """Whether each of two runs, one after the other, starts pip."""
+    seen = []
+    for _ in range(2):
+        (root / "docker.log").unlink(missing_ok=True)
+        done = _run(root, "support", "doctor")
+        assert done.returncode == 0, done.stderr
+        seen.append(any("pip install" in call for call in done.docker))
+    return seen
+
+
+def test_another_image_alone_makes_one_install_due(tmp_path):
+    """si#1429: an install leaves to the image what the image holds, and its folder carries that image's Python in its name."""
+    # arrange
+    root = _product(tmp_path)
+    before = _installs(root)
+
+    # act: there, and back again
+    _pin(root, PINNED + ".1")
+    there = _installs(root)
+    _pin(root, PINNED)
+    back = _installs(root)
+
+    # assert
+    assert (before, there, back) == ([True, False],) * 3
+
+
+def test_the_same_image_in_a_newer_file_makes_no_install_due(tmp_path):
+    # arrange: what a git checkout does to a file it writes again
+    root = _product(tmp_path)
+    _installs(root)
+
+    # act
+    os.utime(root / "deploy" / "image" / "image.pin", (2 ** 32, 2 ** 32))
+
+    # assert
+    assert _installs(root) == [False, False]
+
+
+def test_a_folder_an_older_launcher_filled_is_due_once(tmp_path):
+    # arrange: such a launcher named no image
+    root = _product(tmp_path)
+    _installs(root)
+    (root / "build" / "container" / "python" / ".deps-image").unlink()
+
+    # act / assert
+    assert _installs(root) == [True, False]
+
+
+def test_an_install_that_failed_under_another_image_stays_due(tmp_path):
+    # arrange
+    root = _product(tmp_path)
+    _installs(root)
+    _pin(root, PINNED + ".1")
+
+    # act
+    failed = _run(root, "support", "doctor", env={"FAKE_DOCKER_FAIL_ON": "pip install", "FAKE_DOCKER_RC": "1"})
+
+    # assert
+    assert failed.returncode == 1 and _installs(root) == [True, False]
+
+
 # --- the TTY, which CI does not have ---------------------------------------------------------------------
 
 

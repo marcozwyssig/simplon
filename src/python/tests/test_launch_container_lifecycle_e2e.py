@@ -84,10 +84,11 @@ def product(tmp_path):
     assert bootstrap.main(["init", name, "--dir", str(tmp_path), "--launchers-only"]) == 0
     shutil.copytree(Path(simplon.__file__).parent, tmp_path / "kernel-under-test" / "simplon",
                     ignore=shutil.ignore_patterns("__pycache__"))
-    # the dependency install is not what is under test: a stamp newer than requirements.txt skips it
+    # the dependency install is not what is under test: a stamp newer than requirements.txt, for this image, skips it
     stamp = tmp_path / "build" / "container" / "python" / ".deps-stamp"
     stamp.parent.mkdir(parents=True)
     stamp.touch()
+    (stamp.parent / ".deps-image").write_text(f"{KERNEL}\n", encoding="utf-8")
     yield name, tmp_path
     for cid in _labelled(name):
         run(["docker", "rm", "-f", cid])
