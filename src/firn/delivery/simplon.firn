@@ -1116,8 +1116,8 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   // this manifest no longer declares. Named by its KIND (si#267): everything that follows from the kind - no
   // `actions/setup-python`, docker through the bootstrap, no emulation registered in a job - is the kernel's table
   // in `simplon.manifest.runners`. ghr-8 is an LXC container (Marco, 2026-11-25), so the kind is
-  // `self-hosted-container` (#722). What stays this product's is the LABEL: `ghr-8` names one machine, and
-  // `[self-hosted, Linux, X64]` would describe any self-hosted Linux machine this account ever registers.
+  // `self-hosted-container` (#722). What stays this product's is the LABEL: the project's name (si#1468), so a
+  // machine can be replaced and no workflow changes. `[self-hosted, Linux, X64]` would describe any machine of this account.
   //
   // Why a job that runs where the launcher provisions itself matters to THIS product (si#3): stage zero is the
   // working tree - the launcher installs this checkout with `-e .`, so the code under test is the code that runs
@@ -1130,7 +1130,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   runner typeOf Runner {
     kind = "self-hosted-container"
     entry labels typeOf Value {
-      text = "ghr-8"
+      text = "simplon"
     }
   }
   // si#1366: the directory template, so the test reports and the suites' venvs are below `build/` too.
