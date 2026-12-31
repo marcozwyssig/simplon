@@ -235,6 +235,9 @@ jobs:
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # si#1464: read by each step below that starts the launcher whatever ran before it: it runs on this
+        # run's checkout or not at all.
+        id: prepare_checkout
         with:
           fetch-depth: 0
           # si#622: the job's token is not left in .git/config for every step, build and tests
@@ -491,7 +494,7 @@ jobs:
           if-no-files-found: warn
           compression-level: 0
           retention-days: 7
-      - if: always()
+      - if: ${{ always() && steps.prepare_checkout.outcome == 'success' }}
         continue-on-error: true
         run: exec ./simplon.sh support runner disk-cleanup
 
@@ -2198,6 +2201,9 @@ jobs:
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # si#1464: read by each step below that starts the launcher whatever ran before it: it runs on this
+        # run's checkout or not at all.
+        id: prepare_checkout
         with:
           fetch-depth: 0
           # si#622: the job's token is not left in .git/config for every step, build and tests
@@ -2269,7 +2275,7 @@ jobs:
         with:
           pattern: test-results-ci-*
           path: build/reports/jobs
-      - if: always()
+      - if: ${{ always() && steps.prepare_checkout.outcome == 'success' }}
         run: exec ./simplon.sh test report
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         id: upload_report

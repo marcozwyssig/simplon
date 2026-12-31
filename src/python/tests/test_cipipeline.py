@@ -346,8 +346,8 @@ def test_every_leaf_after_the_first_runs_unless_cancelled():
     doc, _ = _rendered(_THREE)
     assert _runs(doc) == ["build one", "test two", "test three"]
     assert "if" not in _step(doc, "build one")
-    assert _step(doc, "test two")["if"] == "${{ !cancelled() }}"
-    assert _step(doc, "test three")["if"] == "${{ !cancelled() }}"
+    assert _step(doc, "test two")["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
+    assert _step(doc, "test three")["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
 
 
 def test_a_red_preparation_stops_the_leaves():
@@ -362,7 +362,8 @@ def test_a_red_preparation_stops_the_leaves():
     assert _step(doc, "test two")["if"] == gate
     assert _step(doc, "test three")["if"] == gate
     cleanup = _step(doc, "support runner disk-cleanup")
-    assert cleanup["if"] == "always()" and cleanup["continue-on-error"] is True
+    assert cleanup["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
+    assert cleanup["continue-on-error"] is True
     assert _runs(doc)[-1] == "support runner disk-cleanup"
 
 
@@ -376,7 +377,7 @@ def test_a_consumer_is_skipped_when_its_producer_went_red():
     assert "id" not in _step(doc, "build a") and "id" not in _step(doc, "build c")
     assert _step(doc, "build t-consume")["if"] == (
         "${{ !cancelled() && steps.leaf_build_b_produce.outcome == 'success' }}")
-    assert _step(doc, "build c")["if"] == "${{ !cancelled() }}"
+    assert _step(doc, "build c")["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
 
 
 def test_a_consumer_waits_for_the_preparation_and_its_producer():
@@ -412,7 +413,7 @@ def test_a_member_of_a_stop_on_failure_aggregate_waits_for_the_member_before_it(
     assert _step(doc, "build compile")["if"] == "${{ !cancelled() && steps.leaf_build_fetch.outcome == 'success' }}"
     assert _step(doc, "build package")["if"] == (
         "${{ !cancelled() && steps.leaf_build_compile.outcome == 'success' }}")
-    assert _step(doc, "test unit")["if"] == "${{ !cancelled() }}"
+    assert _step(doc, "test unit")["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
     assert "id" not in _step(doc, "test unit")
 
 
@@ -428,8 +429,8 @@ def test_an_aggregate_without_stop_on_failure_leaves_its_members_independent():
     for flag in ("", ", stop_on_failure: false"):
         doc, _ = _rendered(_CHAIN % flag)
         for words in ("build compile", "build package", "test unit"):
-            assert _step(doc, words)["if"] == "${{ !cancelled() }}"
-        assert not any("id" in step for step in _steps(doc))
+            assert _step(doc, words)["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
+        assert not any("id" in step for step in _steps(doc) if "run" in step)
 
 
 def test_a_stop_on_failure_aggregate_outside_ci_build_and_test_changes_nothing():
@@ -442,7 +443,7 @@ def test_a_stop_on_failure_aggregate_outside_ci_build_and_test_changes_nothing()
               up: { depends_on: [fetch, compile], help: "Up.", stop_on_failure: true }
         """
     doc, _ = _rendered(body)
-    assert _step(doc, "build compile")["if"] == "${{ !cancelled() }}"
+    assert _step(doc, "build compile")["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
 
 
 def test_a_leaf_that_plans_chains_its_plan_in_ci_as_the_aggregate_it_folds():
@@ -495,7 +496,7 @@ def test_a_gated_member_of_a_stop_on_failure_gate_waits_for_the_member_before_it
     assert y["if"] == "${{ !cancelled() && steps.leaf_test_x.outcome == 'success' }}"
     plain, _ = _gate_file(body.replace(" stop_on_failure: true,", ""))
     (y,) = [step for step in plain["jobs"]["test-lab"]["steps"] if step.get("run") == "exec ./demo.sh test y"]
-    assert y["if"] == "${{ !cancelled() }}"
+    assert y["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
 
 
 def test_an_after_all_consumer_still_runs_always():
@@ -507,7 +508,7 @@ def test_an_after_all_consumer_still_runs_always():
               late: { command: "toolchain:run", unattended: true, after_all: true, consumes: { source: doc } }
         """
     doc, _ = _rendered(body)
-    assert _step(doc, "build late")["if"] == "always()"
+    assert _step(doc, "build late")["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
 
 
 def test_a_leaf_id_is_unique_in_the_job_and_valid_in_an_expression():
@@ -543,7 +544,7 @@ def test_the_report_runs_last_and_always():
     steps = _steps(doc)
     report = steps.index(_step(doc, "test report"))
     upload = steps[report + 1]
-    assert steps[report]["if"] == "always()"
+    assert steps[report]["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     assert upload["uses"] == workflowgen.UPLOAD_ACTION
     assert upload["if"] == "always()"
     assert upload["with"]["name"] == "allure-report"
@@ -1787,7 +1788,7 @@ def test_cadence_workflow_carries_the_report_last(tmp_path, monkeypatch):
         assert _job_runs(doc, "ci") == [leaf, "test report"]
         steps = [step for step in doc["jobs"]["ci"]["steps"] if step.get("name") not in workflowgen.KERNEL_STEP_NAMES]
         report = next(at for at, step in enumerate(steps) if step.get("run") == "exec ./demo.sh test report")
-        assert steps[report]["if"] == "always()"
+        assert steps[report]["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
         assert steps[report + 1]["uses"] == workflowgen.UPLOAD_ACTION
         assert steps[report + 1]["if"] == "always()"
 
@@ -2429,7 +2430,7 @@ def test_emulation_registered_once_before_the_leaves(tmp_path, monkeypatch):
     steps = _cell_steps(push, "ci")
     at = steps.index(emulation)
     assert [s.get("id") for s in steps[:at] if s.get("id")] == [
-        cipipeline.PREPARE["docker"], cipipeline.PREPARE["disk"], cipipeline.PREPARE["install"]]
+        workflowgen.CHECKOUT_ID, cipipeline.PREPARE["docker"], cipipeline.PREPARE["disk"], cipipeline.PREPARE["install"]]
     assert steps[at + 1]["run"].endswith("build one")
     # and a red registration skips every later leaf, like any preparation step
     arm = next(step for step in steps if step.get("run", "").endswith("test arm"))

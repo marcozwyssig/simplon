@@ -803,7 +803,7 @@ another workflow runs is named with "not in this workflow".
 **A workflow you write by hand** makes the report with two steps at the end of the job that runs the tests:
 
 ```yaml
-- if: always()
+- if: ${{ always() && steps.checkout.outcome == 'success' }}   # `id: checkout` on the checkout step
   run: ./myproduct.sh test report
 - if: always()
   uses: actions/upload-artifact@v4

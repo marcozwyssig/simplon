@@ -622,7 +622,7 @@ def test_deploy_members_prepare():
             assert f"steps.{deploy}.outcome == 'success'" in step["if"]
     assert "id" not in system or system["id"] not in dataplane["if"]
     assert "leaf_test_system" not in dataplane["if"]
-    assert _lab_step(doc, "test report")["if"] == "always()"
+    assert _lab_step(doc, "test report")["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     runs = [step["run"].removeprefix("exec ./netctl.sh ") for step in _gated_steps(doc) if "run" in step]
     assert runs == ["support runner docker-preflight", "support runner disk-preflight", "support install", "deploy down",
                     "deploy up", "deploy seed", "test system", "test acceptance-dataplane", "test report",
@@ -1135,7 +1135,7 @@ def test_an_after_all_deploy_member_tears_down_last_and_always():
     runs = [step["run"].removeprefix("exec ./netctl.sh ") for step in _gated_steps(doc) if "run" in step]
     assert runs[-3:] == ["test report", "deploy teardown", "support runner disk-cleanup"]
     teardown = _lab_step(doc, "deploy teardown")
-    assert teardown["if"] == "always()" and "id" not in teardown
+    assert teardown["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}" and "id" not in teardown
     assert "teardown" not in _lab_step(doc, "test system")["if"]
     assert "teardown" not in _lab_rendered(text, ".github/workflows/ci.yml")
 
@@ -1192,7 +1192,8 @@ def test_a_before_all_after_all_command_runs_first_tolerated_and_last_always():
     said = steps[steps.index(early) + 1]
     assert said["if"] == f"steps.{early['id']}.outcome == 'failure'"
     assert "::warning" in said["run"] and said["env"] == {"WORDS": "deploy down"}
-    assert late["if"] == "always()" and "id" not in late and "continue-on-error" not in late
+    assert late["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
+    assert "id" not in late and "continue-on-error" not in late
 
 
 def test_a_red_pre_clean_holds_no_member_and_a_red_member_still_reaches_the_teardown():
@@ -1207,7 +1208,8 @@ def test_a_red_pre_clean_holds_no_member_and_a_red_member_still_reaches_the_tear
     assert all(early["id"] not in str(step.get("if", "")) for step in members)
     # the Deploy members still prepare: the verifying members wait for up and seed, not for the pre-clean
     assert "steps.leaf_deploy_up.outcome == 'success'" in _lab_step(doc, "test system")["if"]
-    assert [step["if"] for step in members if step["run"].endswith("deploy down")] == ["always()"]
+    assert [step["if"] for step in members if step["run"].endswith("deploy down")] == [
+        "${{ always() && steps.prepare_checkout.outcome == 'success' }}"]
 
 
 def test_before_all_alone_runs_first_only():
@@ -1754,7 +1756,7 @@ def test_each_phases_logs_are_collected_and_then_uploaded_behind_its_results():
     assert upload["with"]["name"] == "allure-report-test-lab-test-system-logs"
     assert upload["with"]["path"].splitlines() == ["tests/reports/logs/"]
     for step in (collect, upload):
-        assert step["if"] == "${{ always() && steps.%s.outcome != 'skipped' }}" % phase
+        assert step["if"].startswith("${{ always() && steps.%s.outcome != 'skipped'" % phase)
         assert step["continue-on-error"] is True
     assert collect["timeout-minutes"] == 5
     ids = [step["id"] for step in doc["jobs"]["test-lab"]["steps"] if "id" in step]
@@ -1773,7 +1775,8 @@ def test_a_phase_that_names_no_file_has_its_logs_all_the_same():
 
 def test_the_command_still_runs_where_the_aggregate_places_it():
     runs = [step for step in _gated_steps(_lab_doc(_logged())) if step.get("run") == "exec ./netctl.sh test collect-logs"]
-    assert len(runs) == 4 and runs[-1]["if"] == "always()" and "continue-on-error" not in runs[-1]
+    assert len(runs) == 4 and "continue-on-error" not in runs[-1]
+    assert runs[-1]["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
 
 
 def test_a_collection_between_the_phases_has_the_commands_own_environment_and_limit():
@@ -1833,7 +1836,7 @@ def test_the_failures_step_gets_the_token_and_the_head_commit_and_only_its_job_m
     from simplon.tasks import junitsummary
     doc = _lab_doc(_evidenced())
     step = _lab_step(doc, "test failures")
-    assert step["if"] == "always()"
+    assert step["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     assert step["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
                            junitsummary.CHECK_SHA_ENV: "${{ github.event.pull_request.head.sha || github.sha }}"}
     assert doc["jobs"]["test-lab"]["permissions"] == {"contents": "read", "checks": "write"}

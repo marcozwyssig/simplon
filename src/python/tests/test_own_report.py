@@ -147,7 +147,8 @@ def test_both_the_report_and_its_upload_run_even_when_a_gate_went_red():
     offenders = [f"{name}: {step.get('run') or step.get('uses')}"
                  for name, step in _steps()
                  if (step.get("run", "").strip() == REPORT_COMMAND or _uploads_the_report(step))
-                 and str(step.get("if", "")).strip() != "always()"]
+                 and str(step.get("if", "")).strip() not in (
+                     "always()", "${{ always() && steps.prepare_checkout.outcome == 'success' }}")]  # si#1464
 
     # assert
     assert offenders == [], (

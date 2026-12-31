@@ -193,7 +193,8 @@ def test_the_generated_workflow_runs_only_commands_the_manifest_declares():
                 and step["run"] != workflowgen.UNPACK_SCRIPT + "\n"
                 and step.get("name") not in workflowgen.KERNEL_STEP_NAMES
                 and step.get("name") not in (cipipeline.REGISTRY_LOGIN_NAME, cipipeline.REGISTRY_PULL_NAME,
-                                             cipipeline.ARCH_CHECK_NAME, workflowgen.MODEL_SUM_NAME)]
+                                             cipipeline.ARCH_CHECK_NAME, workflowgen.MODEL_SUM_NAME,
+                                             "Pack the test results")]
         # a platform cell's launcher is its row's (si#860)
         runs = [run.replace(f"{cipipeline.CELL_ENTRY} ", f"exec ./{PRODUCT}.sh ", 1) for run in runs]
 
@@ -477,7 +478,8 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
     ordered = set(expected)
     in_manifest_order = [words for words in walked if words in ordered]
     by_leaf = {words_of(step["run"]): step for step in job["steps"] if step.get("run", "").startswith(launcher)}
-    prepared = [step["id"] for step in job["steps"] if step.get("id", "").startswith("prepare_")]
+    prepared = [step["id"] for step in job["steps"] if step.get("id", "").startswith("prepare_")
+                and step["id"] != workflowgen.CHECKOUT_ID]
     gate = "${{ " + " && ".join(["!cancelled()", *(f"steps.{i}.outcome == 'success'" for i in prepared)]) + " }}"
     # The report's upload; the others keep what release.yml consumes (si#862, #789, test_cipipeline holds them).
     # si#1368: the suite runs here and in a python cell, so the report and its upload are in the last job.
@@ -516,7 +518,7 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
         assert all(clause.removeprefix("steps.").removesuffix(".outcome == 'success'") in earlier
                    for clause in extra.split(" && ")[1:]), (words, extra)
         assert extra == "" or extra.startswith(" && steps.leaf_"), (words, extra)
-    assert report.get("if") == "always()"
+    assert report.get("if") == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     assert upload.get("if") == "always()"
 
 

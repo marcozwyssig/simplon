@@ -2850,6 +2850,47 @@ def _is_a_start(step: Step, product: str) -> bool:
     return bool(step.command) or any(name in script for name in (f"{product}.sh", f"{product}.cmd", "matrix.entry"))
 
 
+#: si#1464: the id of the checkout, among those of the preparation steps (`cipipeline.PREPARE`), which all come after it.
+CHECKOUT_ID = "prepare_checkout"
+#: What lets a step run although one before it was red, so also although the checkout was not done.
+_REGARDLESS = re.compile(r"\b(?:always|cancelled|failure)\(\)")
+#: A preparation step and a leaf before this one are green only after a green checkout, so a condition that asks for one
+#: of them asks for that too.
+_AFTER_CHECKOUT = re.compile(r"\bsteps\.(?:prepare|leaf)_\w+\.outcome == 'success'")
+OWN_CHECKOUT_NOTE = """si#1464: read by each step below that starts the launcher whatever ran before it: it runs on this
+run's checkout or not at all."""
+
+
+def _own_checkout(job: Job, steps: Sequence[Step], product: str) -> tuple[list[Step], bool]:
+    """`steps`, each start of the launcher among them held to this run's checkout, and whether one now names it (si#1464).
+    A condition that holds after a red step gets `steps.<checkout>.outcome == 'success'`, a product's own included. The
+    checkout is the generated one or, under `checkout: false`, the one the job writes itself, which gets an id where it
+    has none. A job with no checkout, with several, or with one that has a condition or a path of its own, stays."""
+    out, ident = list(steps), CHECKOUT_ID
+    if not job.checkout:
+        own = [at for at, step in enumerate(steps) if str((step.verbatim or {}).get("uses", "")).partition("@")[0]
+               == CHECKOUT_ACTION.partition("@")[0]]
+        body = dict(steps[own[0]].verbatim or {}) if len(own) == 1 else {}
+        if not body or "if" in body or "path" in cast("Mapping[str, object]", body.get("with") or {}):
+            return out, False
+        ident = str(body.setdefault("id", CHECKOUT_ID))
+        named = steps[own[0]]._replace(verbatim=body)
+    held = False
+    for at, step in enumerate(steps):
+        body = dict(step.modifiers if step.command else step.verbatim or {})
+        said = str(body.get("if", "")).strip().removeprefix("${{").removesuffix("}}").strip()
+        if not (_REGARDLESS.search(said) and _is_a_start(step, product)):
+            continue
+        if _AFTER_CHECKOUT.search(said) and "||" not in said:
+            continue
+        body["if"] = f"${{{{ {f'({said})' if '||' in said else said} && steps.{ident}.outcome == 'success' }}}}"
+        out[at] = step._replace(modifiers=body) if step.command else step._replace(verbatim=body)
+        held = True
+    if held and not job.checkout:
+        out[own[0]] = named
+    return out, held
+
+
 def _starts_the_launcher(job: Job, steps: Sequence[Step], specs: Sequence[object], manifest: Manifest, product: str,
                          declared_sources: "Sequence[sources.Source]") -> bool:
     """Whether `job` starts the product's launcher (si#1334): a step of its own, or one the renderer inserts itself
@@ -3155,6 +3196,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         # and therefore arguable; a defaulted-away one would not be.
         lines += _comment(CHECKOUT_NOTE, "      ", manifest)
         lines.append(f"      - uses: {CHECKOUT_ACTION} # {pins.version_of(CHECKOUT_ACTION)}")
+        checked_out = len(lines)
         lines.append("        with:")
         lines.append(f"          fetch-depth: {FETCH_DEPTH}")
         if job.checkout_ref:
@@ -3203,6 +3245,9 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     if handed:
         # si#1458: in the same place, and for the same reason.
         steps[0:0] = _taking_the_model(handed, cached=cached, first=not any(UNPACK_NOTE == each.note for each in steps))
+    steps, held = _own_checkout(job, steps, product)
+    if held and job.checkout:
+        lines[checked_out:checked_out] = [*_comment(OWN_CHECKOUT_NOTE, "        ", manifest), f"        id: {CHECKOUT_ID}"]
 
     for index, step in enumerate(steps):
         lines += _comment(step.note, "      ", manifest)

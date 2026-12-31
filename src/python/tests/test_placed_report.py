@@ -94,7 +94,7 @@ def test_one_job_ends_with_the_report_and_is_told_what_runs_in_it():
     # assert
     assert _runs(job)[-3:] == ["build app", "test price", "test report"]
     step = next(step for step in job["steps"] if "test report" in str(step.get("run")))
-    assert step["continue-on-error"] is True and step["if"] == "always()"
+    assert step["continue-on-error"] is True and step["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     assert json.loads(step["env"]["DELIVERY_TEST_HERE"]) == ["test-price"]
     upload = next(step for step in job["steps"] if step.get("id") == "upload_report")
     assert upload["with"]["path"] == "build/reports/*.html"

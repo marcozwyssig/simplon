@@ -185,7 +185,7 @@ def test_the_nightly_gate_brings_the_stack_up_runs_the_suite_and_always_takes_it
     up, system, report, down = steps
     assert "if" not in up and up["id"], "up prepares: it carries an id and runs first"
     assert f"steps.{up['id']}.outcome == 'success'" in system["if"], "the suite waits for the stack"
-    assert down["if"] == "always()", "the teardown runs after a red suite too"
+    assert down["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}", "the teardown runs after a red suite too"
     assert job["timeout-minutes"] == 75
     # `on:` reads as True in YAML 1.1
     assert [cron["cron"] for cron in nightly[True]["schedule"]] == [cipipeline.NIGHTLY_CRON]

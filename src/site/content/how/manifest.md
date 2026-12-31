@@ -3445,6 +3445,12 @@ last job, `test-report` ([one report per run](../../with-what/test-levels/#in-ci
 `after_all` leaf that produces what another leaf consumes is refused: last, it would run after its
 consumer.
 
+**A step that starts the launcher runs on this run's own checkout, or not at all** (si#1464). A condition that holds
+after a red step (`always()`, `!cancelled()`, `failure()`) also asks for the checkout: the checkout has the id
+`prepare_checkout`, and the step reads `if: ${{ always() && steps.prepare_checkout.outcome == 'success' }}`. That holds for
+every generated step and for the condition of a `command:` step you write. A job with `checkout: false` is held to the one
+`actions/checkout` step it writes itself; a job with none, or with several, stays as it is written.
+
 **ci.yml keeps nothing for the release** (si#789). A release does not promote what an earlier run of ci.yml
 built: it builds again, on the tag, in its own run. The derived release.yml gets an `artifacts` job after
 `release`, which selects the CI leaves (a build or test command ci.yml would run, unattended, with no
