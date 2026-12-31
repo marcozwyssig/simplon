@@ -230,7 +230,8 @@ def test_simplons_release_yml_is_derived():
                              "DELIVERY_TEST_ATTEMPT": "${{ format('{0}.{1}', github.run_id, github.run_attempt) }}"}
     # si#450: it hands the result of its one test to the report of the whole release
     old["release"]["outputs"]["attempt"] = "${{ format('{0}.{1}', github.run_id, github.run_attempt) }}"
-    old["release"]["steps"].append(next(step for step in new if step.get("name") == "Hand the test results to the report"))
+    old["release"]["steps"].extend(
+        step for step in new if step.get("name") in ("Pack the test results", "Hand the test results to the report"))
     assert {name: jobs[name] for name in UNMOVED_JOBS} == {name: old[name] for name in UNMOVED_JOBS}
     assert len(expected_docs["steps"]) == len(old["docs"]["steps"]) - 1
     # si#1170: `docs` checks out the commit the release job fixed, not the run's own

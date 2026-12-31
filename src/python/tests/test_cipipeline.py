@@ -1224,7 +1224,11 @@ def test_a_test_job_hands_its_results_on_when_it_is_red_and_under_a_name_of_its_
         for step in job["steps"]:
             if step.get("name") == "Hand the test results to the report":
                 assert step["if"] == "always()" and step["continue-on-error"] is True
-                assert step["with"]["path"] == "build/reports/levels/"
+                assert step["with"]["path"] == "build/reports/levels.tar.gz"     # one file, not 100000 (si#1479)
+                (pack,) = [each for each in job["steps"] if each.get("name") == "Pack the test results"]
+                assert job["steps"].index(pack) == job["steps"].index(step) - 1
+                assert pack["if"] == "always()" and pack["continue-on-error"] is True and pack["shell"] == "bash"
+                assert pack["env"] == {"RESULTS": "build/reports/levels", "ARCHIVE": step["with"]["path"]}
                 assert step["with"]["name"].startswith(pattern.removesuffix("*"))
                 assert step["with"]["name"].endswith("${{ github.run_attempt }}")
                 names.add(step["with"]["name"])

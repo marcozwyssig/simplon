@@ -3254,7 +3254,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         elif step.kernel_step == cipipeline.RESULTS_UPLOAD:
             reports = cipipeline._reports(data)
             steps += (cipipeline._results_into_cache(job, workflowgen.RELEASE_KEY, reports) if handoffs.declared(data)
-                      else [cipipeline._results_step(job, workflowgen.RELEASE_KEY, reports)])
+                      else cipipeline._results_steps(job, workflowgen.RELEASE_KEY, reports))
         elif step.kernel_step == cipipeline.RESULTS_DOWNLOAD:
             reports = cipipeline._reports(data)
             steps += (cipipeline._results_from_cache(reported, reports) if handoffs.declared(data)

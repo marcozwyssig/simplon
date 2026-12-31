@@ -785,7 +785,7 @@ runs of their own, each with its own report: it holds what ran in that workflow 
 another workflow runs is named with "not in this workflow".
 
 - **All tests in one job:** `test report` is that job's last step, and the artifact is `allure-report`.
-- **Tests in several jobs or matrix cells:** each test job hands its results on as an artifact, also when it is red, and
+- **Tests in several jobs or matrix cells:** each test job hands its results on as one archive, also when it is red, and
   a last job `test-report` makes the one report. It runs also when others failed, on a GitHub-hosted machine if the
   workflow uses one already, else on the product's own. In the release it waits for the jobs that run a test, and no
   job waits for it.

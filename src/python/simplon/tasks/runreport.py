@@ -51,8 +51,10 @@ import os
 import posixpath
 import re
 import shutil
+import tarfile
 import time
 import uuid
+import zlib
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -73,6 +75,8 @@ if TYPE_CHECKING:
 #: Below the reports directory: the hand-ins, the directory a report is assembled in, and where the last job of a
 #: workflow finds the other jobs' hand-ins.
 HANDINS, ASSEMBLED, JOBS = "levels", "allure-run", "jobs"
+#: One job's hand-ins as they cross to the last job, beside `HANDINS` (si#1479).
+HANDINS_ARCHIVE = f"{HANDINS}.tar.gz"
 RECORD = "level.json"
 #: What `test:suite` with `paths:` lets pytest write into its hand-in.
 JUNIT = "junit.xml"
@@ -632,6 +636,17 @@ def _belongs(record: Mapping[str, object], run: str, since: "float | None") -> b
     return since is None or float(str(record.get("started") or 0)) >= since
 
 
+def _ended(unit: Unit, needs: Mapping[str, object]) -> tuple[str, str, str]:
+    """How the job of `unit` ended, the attempt it says it ran in, and the attempt whose results count."""
+    need = needs.get(unit.needs)
+    body = need if isinstance(need, Mapping) else {}
+    given = body.get("outputs")
+    said = str((given if isinstance(given, Mapping) else {}).get(unit.output) or "")
+    # In a run's first attempt there is only one to ask for, whatever a job managed to say about itself.
+    this = os.environ.get(ATTEMPT_ENV, "")
+    return str(body.get("result") or "unknown"), said, said or (this if this.endswith(".1") else "")
+
+
 def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, object]]], expected: Sequence[Entry],
                   units: Sequence[Unit], needs: Mapping[str, object]) -> list[Line]:
     """The report's input from the hand-ins of a workflow's jobs. Each job counts with the attempt it last ran in
@@ -640,18 +655,10 @@ def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, objec
     dst.mkdir(parents=True)
     seen: set[tuple[str, str, str]] = set()
     headings = {entry.slug: entry.heading for entry in expected}
-    # In a run's first attempt there is only one to ask for, whatever a job managed to say about itself.
-    this = os.environ.get(ATTEMPT_ENV, "")
-    first = this if this.endswith(".1") else ""
     often = [slug for unit in units for slug in unit.levels]
     lines: list[Line] = []
     for unit in units:
-        need = needs.get(unit.needs)
-        body = need if isinstance(need, Mapping) else {}
-        result = str(body.get("result") or "unknown")
-        given = body.get("outputs")
-        attempt_said = str((given if isinstance(given, Mapping) else {}).get(unit.output) or "")
-        attempt = attempt_said or first
+        result, attempt_said, attempt = _ended(unit, needs)
         of_job = [(path, record) for path, record in handins if record.get("job") == unit.name]
         mine = {str(record.get("slug")): (path, record) for path, record in of_job
                 if attempt and record.get("attempt") == attempt}
@@ -685,6 +692,39 @@ def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, objec
             _statement(dst, f"{entry.heading}: NOT RUN", "skipped", NOT_IN_THIS_WORKFLOW)
             lines.append(Line(entry.heading, NOT_RUN, NOT_IN_THIS_WORKFLOW, entry.slug))
     return lines
+
+
+def _unpacked(jobs: Path) -> None:
+    """Take every job's archive apart where it was downloaded. One that cannot be read is said, and its job is then one
+    whose results did not arrive."""
+    for archive in sorted(jobs.rglob(HANDINS_ARCHIVE)):
+        try:
+            with tarfile.open(archive) as tar:
+                tar.extractall(archive.parent, filter="data")
+        except (OSError, tarfile.TarError, EOFError, zlib.error) as broken:
+            log.error(f"the test results in {archive} cannot be read: {type(broken).__name__}: {broken}")
+            shutil.rmtree(archive.parent / HANDINS, ignore_errors=True)
+
+
+def _not_arrived(handins: Sequence[tuple[Path, Mapping[str, object]]], units: Sequence[Unit],
+                 needs: Mapping[str, object]) -> list[str]:
+    """The jobs that ran and left nothing of the attempt that counts, each with how it ended."""
+    arrived = {(record.get("job"), record.get("attempt")) for _, record in handins}
+    out: list[str] = []
+    for unit in units:
+        result, _, attempt = _ended(unit, needs)
+        if unit.levels and result not in ("skipped", "cancelled") and (not attempt or (unit.name, attempt) not in arrived):
+            out.append(f"{unit.name} (ended with '{result}')")
+    return out
+
+
+def _warn_on_the_page(jobs: Sequence[str]) -> None:
+    """si#1479: on the run's page, and not in this job's log alone, that the report lacks whole jobs."""
+    if jobs and os.environ.get("GITHUB_ACTIONS") == "true":
+        said = secrets.redact(f"No test results arrived from {', '.join(jobs)}. The report has none of their tests; the log of "
+                              "that job says why, at the step that hands them on. The verdict of the tests is not affected.")
+        said = said.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::warning title=The test report is not complete::{said}", flush=True)
 
 
 def _say(lines: Sequence[Line], dst: Path, expected: Sequence[Entry]) -> None:
@@ -791,7 +831,10 @@ def render_jobs() -> allure.Render:
     dst = reports / ASSEMBLED
     every = _every()
     expected = _expected(every)
-    lines = assemble_jobs(dst, handins=_read(reports / JOBS), expected=expected, units=units, needs=needs)
+    _unpacked(reports / JOBS)
+    handins = _read(reports / JOBS)
+    _warn_on_the_page(_not_arrived(handins, units, needs))
+    lines = assemble_jobs(dst, handins=handins, expected=expected, units=units, needs=needs)
     return _rendered(reports, dst, lines, every, "", ())
 
 

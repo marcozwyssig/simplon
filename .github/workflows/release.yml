@@ -670,15 +670,27 @@ jobs:
           echo "dry run: no draft, no tag pushed, nothing published. The notes for $RELEASE_VERSION:"
           cat build/release/notes.md
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
-      # makes. A failed upload is named there and never changes this job's verdict.
+      # makes. They cross as one archive (si#1479). A failed upload is named there and never changes
+      # this job's verdict.
+      - name: Pack the test results
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: build/reports/levels
+          ARCHIVE: build/reports/levels.tar.gz
+        run: |
+          rm -f -- "$ARCHIVE"
+          if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
       - name: Hand the test results to the report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results-release-release-${{ github.run_attempt }}
-          path: build/reports/levels/
+          path: build/reports/levels.tar.gz
           if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
 
   # si#789: the release's producers, run once more on the tag after `release` cut it (design 4.3):
@@ -1093,15 +1105,27 @@ jobs:
           retention-days: ${{ inputs.dry_run && 1 || 7 }}
           overwrite: true
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
-      # makes. A failed upload is named there and never changes this job's verdict.
+      # makes. They cross as one archive (si#1479). A failed upload is named there and never changes
+      # this job's verdict.
+      - name: Pack the test results
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: build/reports/levels
+          ARCHIVE: build/reports/levels.tar.gz
+        run: |
+          rm -f -- "$ARCHIVE"
+          if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
       - name: Hand the test results to the report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results-release-artifacts-${{ github.run_attempt }}
-          path: build/reports/levels/
+          path: build/reports/levels.tar.gz
           if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
 
   # si#916: `release pypi` promotes what this run built, in a job of its own: a publishing command of the
@@ -3146,15 +3170,27 @@ jobs:
           GH_APP_TOKEN: ${{ steps.app-token-8.outputs.token }}
         run: exec ./simplon.sh release homebrew-tap
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
-      # makes. A failed upload is named there and never changes this job's verdict.
+      # makes. They cross as one archive (si#1479). A failed upload is named there and never changes
+      # this job's verdict.
+      - name: Pack the test results
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: build/reports/levels
+          ARCHIVE: build/reports/levels.tar.gz
+        run: |
+          rm -f -- "$ARCHIVE"
+          if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
       - name: Hand the test results to the report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results-release-homebrew-tap-${{ github.run_attempt }}
-          path: build/reports/levels/
+          path: build/reports/levels.tar.gz
           if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
 
   # The website, built by `build docs` (`website: by:`) and uploaded into the run for the `pages` job. It

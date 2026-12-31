@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import textwrap
 
 import pytest
@@ -543,6 +544,67 @@ def test_a_test_a_cancelled_job_did_not_start_did_not_run(tmp_path, attempt, oth
         _handin(tmp_path / "in/b/unit", UNIT, job="nightly", attempt="1")
     lines, _ = _jobs(tmp_path, (UNITS[1]._replace(levels=("unit", "system")),), _needs(nightly=("cancelled", attempt)))
     assert (lines[1].slug, lines[1].state, lines[1].said) == ("system", state, why)
+
+
+def _last_job(tmp_path, monkeypatch, needs):
+    """`test:report` as the last job of a workflow over what lies below `build/reports/jobs`; its lines."""
+    (tmp_path / "demo.yaml").write_text(MANIFEST, encoding="utf-8")
+    monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
+    monkeypatch.setattr(runreport.allure, "render_report", lambda *a, **k: runreport.allure.Render(False))
+    monkeypatch.setenv(runreport.PLAN_ENV, json.dumps([unit._asdict() for unit in UNITS]))
+    monkeypatch.setenv(runreport.NEEDS_ENV, json.dumps(needs))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    got = []
+    monkeypatch.setattr(runreport, "_say", lambda lines, *a: got.extend(lines))
+    runreport.render_jobs()
+    return {line.slug: line for line in got}
+
+
+def _pack(tmp_path, job):
+    """What a job's steps make of its hand-ins, run as the workflow runs them; the archive lands as the download puts it."""
+    from simplon.tasks import cipipeline
+    work = tmp_path / "work" / job
+    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", cipipeline.PACK_RESULTS_SCRIPT], check=True, cwd=work, env={
+        **os.environ, "RESULTS": f"build/reports/{runreport.HANDINS}", "ARCHIVE": f"build/reports/{runreport.HANDINS_ARCHIVE}"})
+    to = tmp_path / "build/reports/jobs" / f"test-results-ci-{job}-1"
+    to.mkdir(parents=True)
+    (work / "build/reports" / runreport.HANDINS_ARCHIVE).rename(to / runreport.HANDINS_ARCHIVE)
+    return to
+
+
+def test_the_results_a_job_packed_are_in_the_report(tmp_path, monkeypatch, capsys):
+    # arrange
+    _handin(tmp_path / "work/ci/build/reports/levels/unit", UNIT, job="ci", attempt="1")
+    _handin(tmp_path / "work/nightly/build/reports/levels/system", SYSTEM, job="nightly", attempt="1")
+    _pack(tmp_path, "ci"), _pack(tmp_path, "nightly")
+
+    # act
+    lines = _last_job(tmp_path, monkeypatch, _needs(ci=("success", "1"), nightly=("success", "1")))
+
+    # assert
+    assert (lines["unit"].state, lines["system"].state) == (runreport.PASSED, runreport.PASSED)
+    assert "::warning" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("lost", ["never uploaded", "cut off", "of the attempt before"])
+def test_a_job_whose_results_did_not_arrive_is_a_warning_on_the_runs_page(tmp_path, monkeypatch, capsys, lost):
+    # arrange: the job was green, so nothing else of the run says it
+    _handin(tmp_path / "work/ci/build/reports/levels/unit", UNIT, job="ci", attempt="1")
+    _handin(tmp_path / "work/nightly/build/reports/levels/system", SYSTEM, job="nightly", attempt="1")
+    _pack(tmp_path, "ci")
+    if lost != "never uploaded":
+        archive = _pack(tmp_path, "nightly") / runreport.HANDINS_ARCHIVE
+        if lost == "cut off":
+            archive.write_bytes(archive.read_bytes()[:60])
+
+    # act
+    lines = _last_job(tmp_path, monkeypatch, _needs(
+        ci=("success", "1"), nightly=("success", "2" if lost == "of the attempt before" else "1")))
+
+    # assert
+    assert lines["unit"].state == runreport.PASSED and lines["system"].state == runreport.STARTED
+    (said,) = [line for line in capsys.readouterr().out.splitlines() if line.startswith("::warning")]
+    assert "nightly (ended with 'success')" in said and "ci (" not in said
 
 
 def test_the_page_says_which_red_decides_nothing(tmp_path, monkeypatch):

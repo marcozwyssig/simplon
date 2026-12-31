@@ -23,6 +23,16 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.103.0
+
+This is M5.5.
+
+**The test report of a workflow run has the results of large suites too** (si#1479). A job handed its results on file by file, and GitHub's upload action gives up on a
+list of over 100000 files, which a suite of some 18000 pytest tests leaves. The job stayed green and the report lacked its tests. Now each job hands on one archive. A job that ran and whose
+results did not arrive is also a warning on the run's page, with its name. Regenerate your workflows with `support github workflows` and commit the difference.
+
+**Also in this release:** the kernel pins its own 0.102.0 image (#1481).
+
 ## 0.102.0
 
 This is M5.4. A product that exists has to do nothing but set the pin, unless it runs on the container route and its `requirements.txt` does not

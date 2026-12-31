@@ -469,15 +469,27 @@ jobs:
           == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test manifest-model
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
-      # makes. A failed upload is named there and never changes this job's verdict.
+      # makes. They cross as one archive (si#1479). A failed upload is named there and never changes
+      # this job's verdict.
+      - name: Pack the test results
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: build/reports/levels
+          ARCHIVE: build/reports/levels.tar.gz
+        run: |
+          rm -f -- "$ARCHIVE"
+          if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
       - name: Hand the test results to the report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results-ci-ci-${{ github.run_attempt }}
-          path: build/reports/levels/
+          path: build/reports/levels.tar.gz
           if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
       - if: always()
         continue-on-error: true
@@ -807,15 +819,27 @@ jobs:
           platforms: linux/arm64
       - run: exec ./simplon.sh test simplon
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
-      # makes. A failed upload is named there and never changes this job's verdict.
+      # makes. They cross as one archive (si#1479). A failed upload is named there and never changes
+      # this job's verdict.
+      - name: Pack the test results
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: build/reports/levels
+          ARCHIVE: build/reports/levels.tar.gz
+        run: |
+          rm -f -- "$ARCHIVE"
+          if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
       - name: Hand the test results to the report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results-ci-test-simplon-python-${{ matrix.python }}-${{ github.run_attempt }}
-          path: build/reports/levels/
+          path: build/reports/levels.tar.gz
           if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
 
   # si#860: `test typecheck-python` runs here once per Python version its `ci: python:` names, on
@@ -1136,15 +1160,27 @@ jobs:
           exit "$refused"
       - run: exec ./simplon.sh test typecheck-python
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
-      # makes. A failed upload is named there and never changes this job's verdict.
+      # makes. They cross as one archive (si#1479). A failed upload is named there and never changes
+      # this job's verdict.
+      - name: Pack the test results
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: build/reports/levels
+          ARCHIVE: build/reports/levels.tar.gz
+        run: |
+          rm -f -- "$ARCHIVE"
+          if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
       - name: Hand the test results to the report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results-ci-test-typecheck-python-python-${{ matrix.python }}-${{ github.run_attempt }}
-          path: build/reports/levels/
+          path: build/reports/levels.tar.gz
           if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
 
   # si#860: `test installer` runs here once on each platform cell its `ci: platforms:` names, and
@@ -1529,15 +1565,27 @@ jobs:
           echo "cell $CELL runs on $arch"
       - run: ${{ matrix.entry }} test installer
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
-      # makes. A failed upload is named there and never changes this job's verdict.
+      # makes. They cross as one archive (si#1479). A failed upload is named there and never changes
+      # this job's verdict.
+      - name: Pack the test results
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: build/reports/levels
+          ARCHIVE: build/reports/levels.tar.gz
+        run: |
+          rm -f -- "$ARCHIVE"
+          if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
       - name: Hand the test results to the report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results-ci-test-installer-platforms-${{ matrix.cell }}-${{ github.run_attempt }}
-          path: build/reports/levels/
+          path: build/reports/levels.tar.gz
           if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
 
   # si#860: `test wheel` runs here once per Python version its `ci: python:` names, on GitHub-
@@ -1930,15 +1978,27 @@ jobs:
           exit "$refused"
       - run: exec ./simplon.sh test wheel
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
-      # makes. A failed upload is named there and never changes this job's verdict.
+      # makes. They cross as one archive (si#1479). A failed upload is named there and never changes
+      # this job's verdict.
+      - name: Pack the test results
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: build/reports/levels
+          ARCHIVE: build/reports/levels.tar.gz
+        run: |
+          rm -f -- "$ARCHIVE"
+          if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
       - name: Hand the test results to the report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results-ci-test-wheel-python-${{ matrix.python }}-${{ github.run_attempt }}
-          path: build/reports/levels/
+          path: build/reports/levels.tar.gz
           if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
 
   # si#1368: one report for this run. Its test levels run in several jobs, so each of them hands

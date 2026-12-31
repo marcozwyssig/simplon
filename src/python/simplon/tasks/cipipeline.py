@@ -1862,7 +1862,7 @@ REPORT_JOB_NOTE = (
     "Re-running one failed job runs this one again: it takes that job's new results and the other jobs' old ones, "
     f"which are kept {workflowgen.HANDOFF_RETENTION_DAYS} days.")
 RESULTS_NOTE = ("si#1368: the results of the test levels of this job, for the one report the job `test-report` makes. "
-                "A failed upload is named there and never changes this job's verdict.")
+                "They cross as one archive (si#1479). A failed upload is named there and never changes this job's verdict.")
 
 
 def _levels_of(manifest: Manifest, data: Mapping[str, object], words: Collection[str]) -> tuple[str, ...]:
@@ -2094,7 +2094,7 @@ def _results_cached(job: workflowschema.Job) -> str:
 
 
 def _results_into_cache(job: workflowschema.Job, key: str, reports: str) -> list[workflowgen.Step]:
-    """`_results_step` for `handoffs: cache`: a failure is a warning, as the upload's is."""
+    """`_results_steps` for `handoffs: cache`: a failure is a warning, as the upload's is."""
     axis = _cell_values(job)[0]
     return workflowgen._steps_of(cachehandoff.send(
         _results_cached(job), f"{reports}/{runreport.HANDINS}", workflow=key, tolerant=True,
@@ -2109,17 +2109,28 @@ def _results_from_cache(jobs: Sequence[workflowschema.Job], reports: str) -> lis
                 cell=cell, into=f"{reports}/{runreport.JOBS}/{job.key}{f'-{cell}' if cell else ''}", tolerant=True))]
 
 
-def _results_step(job: workflowschema.Job, key: str, reports: str) -> workflowgen.Step:
-    """The upload of a test job's hand-ins. The attempt is in the name: an artifact of the attempt before stays, and
-    its name cannot be written twice."""
+PACK_RESULTS_SCRIPT = r"""rm -f -- "$ARCHIVE"
+if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
+"""
+
+
+def _results_steps(job: workflowschema.Job, key: str, reports: str) -> list[workflowgen.Step]:
+    """The upload of a test job's hand-ins, as one archive: a large suite leaves over 100000 files, and
+    actions/upload-artifact ends with `Maximum call stack size exceeded` while it lists that many (si#1479). The attempt
+    is in the name: an artifact of the attempt before stays, and its name cannot be written twice."""
     cell = _cell_values(job)[0]
     name = "-".join((RESULTS_ARTIFACT, key, job.key, *((f"${{{{ matrix.{cell} }}}}",) if cell else ()),
                      "${{ github.run_attempt }}"))
-    return workflowgen.Step(note=textwrap.fill(RESULTS_NOTE, width=95), verbatim={
-        "name": "Hand the test results to the report", "if": "always()", "continue-on-error": True,
-        "uses": workflowgen.UPLOAD_ACTION,
-        "with": {"name": name, "path": f"{reports}/{runreport.HANDINS}/", "if-no-files-found": "warn",
-                 "retention-days": workflowgen.HANDOFF_RETENTION_DAYS}})
+    archive = f"{reports}/{runreport.HANDINS_ARCHIVE}"
+    return [
+        workflowgen.Step(note=textwrap.fill(RESULTS_NOTE, width=95), verbatim={
+            "name": "Pack the test results", "if": "always()", "continue-on-error": True, "shell": "bash",
+            "env": {"RESULTS": f"{reports}/{runreport.HANDINS}", "ARCHIVE": archive}, "run": PACK_RESULTS_SCRIPT}),
+        workflowgen.Step(verbatim={
+            "name": "Hand the test results to the report", "if": "always()", "continue-on-error": True,
+            "uses": workflowgen.UPLOAD_ACTION,
+            "with": {"name": name, "path": archive, "if-no-files-found": "warn", "compression-level": 0,
+                     "retention-days": workflowgen.HANDOFF_RETENTION_DAYS}})]
 
 
 def _download_step(key: str, reports: str) -> workflowgen.Step:
@@ -3517,7 +3528,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                 steps += workflowgen.evidence_upload(archive, also)
         elif step.kernel_step == RESULTS_UPLOAD:
             steps += (_results_into_cache(job, key, _reports(data)) if handoffs.declared(data)
-                      else [_results_step(job, key, _reports(data))])
+                      else _results_steps(job, key, _reports(data)))
         elif step.kernel_step == RESULTS_DOWNLOAD:
             steps += (_results_from_cache(testing, _reports(data)) if handoffs.declared(data)
                       else [_download_step(key, _reports(data))])
