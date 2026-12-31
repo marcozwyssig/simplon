@@ -221,6 +221,11 @@ rem carries the KERNEL and nothing of any product (si#200/si#121), so this check
 rem own - into the mount under build/, never into the venv, because the two routes' interpreters differ
 rem and a venv built by one is a broken interpreter symlink to the other.
 set "CDEPS=%LAUNCH_ROOT%\build\container\python"
+rem AN INSTALL COUNTS FOR THE IMAGE IT WAS MADE UNDER (si#1429), which .deps-image names: the stamps go when that is not this
+rem one. The .sh has the reasons.
+set "DEPS_IMAGE="
+if exist "%CDEPS%\.deps-image" for /f "usebackq delims=" %%L in ("%CDEPS%\.deps-image") do set "DEPS_IMAGE=%%L"
+if not "%DEPS_IMAGE%"=="%KERNEL_IMAGE%" del /q "%CDEPS%\.deps-hashed" "%CDEPS%\.deps-stamp" 2>nul
 rem Two stamps, si#1403: .deps-hashed for an install by the lock, .deps-stamp for one by version, which is also all an older
 rem launcher knows. The two bars after the check mean "not 0": `if errorlevel 1` would let the negative code of a crash
 rem pass for an install that is not due.
@@ -255,6 +260,8 @@ python -c "import os,sys; j=os.path.join; t=os.path.getmtime; d,r,k=sys.argv[1:4
     )
     rem si#366: a simplon the install put over the image's own would run instead of it, silently.
     docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "import sys,sysconfig; from importlib import metadata as m; ub,req,pin,prod=sys.argv[1:5]; site=sysconfig.get_path('purelib','posix_user',{'userbase':ub}); found=[d for d in m.distributions(path=[site]) if (d.metadata['Name'] or '').lower()=='simplon']; own=m.version('simplon'); bad=[d.version for d in found if not d.version==own and not 'editable' in (d.read_text('direct_url.json') or '')]; bad and print(prod+': '+req+' pins simplon '+bad[0]+', and pip installed it over the simplon '+own+' the kernel image carries ('+pin+'), so every command would run '+bad[0]+' - make the simplon pin there and the image in that file agree, and run again.',file=sys.stderr); sys.exit(2 if bad else 0)" /src/build/container/python "src\python\orchestrator\requirements.txt" "deploy\image\image.pin" "simplon" || exit /b 2
+    rem Before the stamp, which is what says that the install is good.
+    >"%CDEPS%\.deps-image" echo %KERNEL_IMAGE%
     docker run %DOCKER_ARGS% %DOCKER_ENV% -e LAUNCH_HOW "%KERNEL_IMAGE%" python -c "import os,pathlib,sys; d=pathlib.Path(sys.argv[1]); h=d/os.environ['LAUNCH_HOW']; h.touch() if h.name=='.deps-stamp' else (d/'.installing.lock').replace(h)" /src/build/container/python || exit /b 1
 )
 
