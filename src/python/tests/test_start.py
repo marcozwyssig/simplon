@@ -118,6 +118,7 @@ def test_the_commands_do_not_see_what_belongs_to_the_caller(commands, tmp_path, 
                  "SIMPLON_PLUGIN_STEP", "GIT_LITERAL_PATHSPECS", "LEDGER_ENV"):
         monkeypatch.setenv(name, "")
     monkeypatch.setenv("PIP_INDEX_URL", "https://index.invalid/")
+    monkeypatch.setenv("DELIVERY_DOCKER_BOOTSTRAP", "1")
 
     # act
     _make(tmp_path / "ledger", variables={"LIBRARY_TOKEN": "t"})
@@ -127,8 +128,9 @@ def test_the_commands_do_not_see_what_belongs_to_the_caller(commands, tmp_path, 
     assert [command for command in COMMANDS if "LIBRARY_TOKEN" in seen[command]] == list(FINISH)
     env = seen["build note"]
     assert start.STEP >= 600, "a command that loads images takes minutes"
-    assert not [name for name in env if name.startswith(("LAUNCH_", "DELIVERY_"))
+    assert not [name for name in env if name.startswith(("LAUNCH_", "DELIVERY_")) and name not in start.MACHINE
                 or name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "SIMPLON_PLUGIN_STEP", "GIT_LITERAL_PATHSPECS", "LEDGER_ENV")]
+    assert env["DELIVERY_DOCKER_BOOTSTRAP"] == "1", "what a person sets for the machine stays"
     assert env["PIP_INDEX_URL"] == "https://index.invalid/" and env["LIBRARY_TOKEN"] == "t" and env["PATH"] == os.environ["PATH"]
 
 

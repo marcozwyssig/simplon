@@ -59,7 +59,8 @@ you build again under the same name is not noticed: delete `build/container/pyth
 
 **simplon's own runner is asked for by the project's name** (si#1468). A product has nothing to do.
 
-**Also in this release:** the kernel pins its own 0.101.0 image (#1477). The fix of `deploy carrier` from 0.101.0 (si#1472) is in here unchanged.
+**Also in this release:** the kernel pins its own 0.101.0 image (#1477). The fixes of 0.101.0 for `deploy carrier` (si#1472) and for
+Python 3.11 (si#1470) are in here unchanged.
 
 ## 0.101.0
 
