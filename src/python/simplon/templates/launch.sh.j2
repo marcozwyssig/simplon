@@ -85,6 +85,7 @@ _make_room() {
     "$@" || rc=$?
     [ "$rc" -ne {{ hashed }} ] || return 0
     [ "$rc" -eq 0 ] || exit "$rc"
+    [ "$place" != "$VENV" ] || _needs_python
     rm -f "$place/.deps-hashed"
     rm -rf "$place"
 }
@@ -521,6 +522,20 @@ command -v python3 >/dev/null 2>&1 || {
     exit 1
 }
 
+# THE python3 THAT MAKES THE VENV IS THE FIRST ONE OUTSIDE IT (si#1430): an activated venv has its own first on PATH, and that
+# one goes with the venv. Where there is no other it still serves a venv that stays, and `_needs_python` stops before one goes.
+HOST_PYTHON=""
+while IFS= read -r _found; do
+    [ "${_found%/*}" -ef "$VENV/bin" ] || { HOST_PYTHON="$_found"; break; }
+done < <(type -ap python3)
+_needs_python() {
+    [ -z "$HOST_PYTHON" ] || return 0
+    printf '%s: %s has to be made again, and the only python3 on PATH is the one in it, so nothing was removed.\n' \
+        "$LAUNCH_PRODUCT" "$VENV" >&2
+    printf '%s: Put the python3 of this machine on PATH and run again.\n' "$LAUNCH_PRODUCT" >&2
+    exit 1
+}
+
 # THE INTERPRETER pip RUNS UNDER, as pip's own launcher names it, or nothing when it names none (si#844).
 # pip's script maker writes `#!<python>` on the first line, or, when that path is longer than a shebang
 # takes, `#!/bin/sh` followed by `'''exec' <python> "$0" "$@"` (quoted when the path has a space).
@@ -557,7 +572,7 @@ _venv_is_whole() {
 }
 
 if [ -f "$LOCK" ] && _install_due "$VENV"; then
-    _make_room "$VENV" "${PIP_ENV[@]}" python3 -I -c "{{ locked }}" "" "$LAUNCH_PRODUCT" "$REQ" "$LOCK" "$WRITES_LOCK" "$VENV"
+    _make_room "$VENV" "${PIP_ENV[@]}" "${HOST_PYTHON:-python3}" -I -c "{{ locked }}" "" "$LAUNCH_PRODUCT" "$REQ" "$LOCK" "$WRITES_LOCK" "$VENV"
 fi
 
 # Create the venv on first use, and REBUILD it when it is broken. The condition is
@@ -572,6 +587,7 @@ if ! _venv_is_whole; then
             "$LAUNCH_PRODUCT" "$VENV" "$(_pip_interpreter || true)" >&2
         printf '%s: missing or outside %s/bin); rebuilding it\n' "$LAUNCH_PRODUCT" "$VENV" >&2
     fi
+    _needs_python
     rm -f "$VENV/.deps-hashed"
     rm -rf "$VENV"
 
@@ -580,8 +596,8 @@ if ! _venv_is_whole; then
     # (python3-venv carries it), so a bare host gets a half-created venv and a
     # cryptic ensurepip stacktrace instead of an answer. Probe for it first, and
     # deal with its absence rather than reporting it.
-    if ! python3 -m ensurepip --version >/dev/null 2>&1; then
-        PYVENV_PKG="$(python3 -c 'import sys; print("python%d.%d-venv" % sys.version_info[:2])')"
+    if ! "$HOST_PYTHON" -m ensurepip --version >/dev/null 2>&1; then
+        PYVENV_PKG="$("$HOST_PYTHON" -c 'import sys; print("python%d.%d-venv" % sys.version_info[:2])')"
         # Self-install the INTERPRETER-MATCHED venv package where apt can be driven
         # without a prompt. Root calls apt-get directly, because a container runner
         # is usually root WITHOUT sudo installed; a non-root user needs `sudo -n`,
@@ -604,7 +620,7 @@ if ! _venv_is_whole; then
         # into the venv directly: that needs neither root nor apt, only egress. The
         # diagnostic names WHY the apt path was skipped, so a CI log answers that
         # question on its own, without anyone getting onto the host.
-        if ! python3 -m ensurepip --version >/dev/null 2>&1; then
+        if ! "$HOST_PYTHON" -m ensurepip --version >/dev/null 2>&1; then
             printf '%s: ensurepip still missing (uid=%s apt=%s sudo=%s); bootstrapping pip via get-pip.py\n' \
                 "$LAUNCH_PRODUCT" \
                 "$(id -u)" \
@@ -617,15 +633,15 @@ if ! _venv_is_whole; then
     if [ -n "${VENV_WITHOUT_PIP:-}" ]; then
         # Create the venv shell without pip, then fetch pip straight into it.
         # Unprivileged, and works on any host with network access.
-        python3 -m venv --without-pip "$VENV"
+        "$HOST_PYTHON" -m venv --without-pip "$VENV"
         # ONE get-pip.py, at a fixed address and with its sha256 (si#1399): a file with another sum is
         # refused by name and never run. Loaded by this host's python, so it needs no curl.
-        "${PIP_ENV[@]}" python3 -I -c "{{ get_pip }}" "$LAUNCH_PRODUCT" "$VENV/get-pip.py" \
-            && "${PIP_ENV[@]}" python3 -I -c "{{ pip_index }}" "$LAUNCH_PRODUCT" "$PY" "$VENV/get-pip.py" -q \
+        "${PIP_ENV[@]}" "$HOST_PYTHON" -I -c "{{ get_pip }}" "$LAUNCH_PRODUCT" "$VENV/get-pip.py" \
+            && "${PIP_ENV[@]}" "$HOST_PYTHON" -I -c "{{ pip_index }}" "$LAUNCH_PRODUCT" "$PY" "$VENV/get-pip.py" -q \
             || [ $? != {{ bad_address }} ] || exit 1  # it said what is wrong, and it is nothing about pip
         rm -f "$VENV/get-pip.py"
     else
-        python3 -m venv "$VENV"
+        "$HOST_PYTHON" -m venv "$VENV"
     fi
 
     # Every path above can fail quietly (apt did nothing, no egress), so
@@ -634,7 +650,7 @@ if ! _venv_is_whole; then
     [ -x "$PIP" ] || {
         printf '%s: could not provision pip into the venv. Install venv support: sudo apt install %s\n' \
             "$LAUNCH_PRODUCT" \
-            "$(python3 -c 'import sys; print("python%d.%d-venv" % sys.version_info[:2])')" >&2
+            "$("$HOST_PYTHON" -c 'import sys; print("python%d.%d-venv" % sys.version_info[:2])')" >&2
         exit 1
     }
     # Rebuilt and still bound elsewhere: the tree outlived `rm -rf`, or the python3 that builds it
@@ -645,7 +661,7 @@ if ! _venv_is_whole; then
         printf '%s: rebuilding it. Remove %s by hand and run again; it is rebuilt from scratch\n' \
             "$LAUNCH_PRODUCT" "$VENV" >&2
         printf '%s: by %s. If it comes back the same, that python3 is what builds it.\n' \
-            "$LAUNCH_PRODUCT" "$(command -v python3)" >&2
+            "$LAUNCH_PRODUCT" "$HOST_PYTHON" >&2
         exit 1
     }
 fi
@@ -658,7 +674,7 @@ if _install_due "$VENV"; then
     # it as it is. A PIP_INDEX_URL of the caller's own wins and is not asked about.
     # BY CHECKSUM when there is a lock (si#1403); the name of the stamp says which of the two it was.
     _how=.deps-stamp
-    "${PIP_ENV[@]}" python3 -I -c "{{ locked }}" "{{ pip_index }}" "$LAUNCH_PRODUCT" \
+    "${PIP_ENV[@]}" "${HOST_PYTHON:-python3}" -I -c "{{ locked }}" "{{ pip_index }}" "$LAUNCH_PRODUCT" \
         "$REQ" "$LOCK" "$WRITES_LOCK" "$VENV" "$PIP" install -q --disable-pip-version-check || {
         _rc=$?
         [ "$_rc" -eq {{ hashed }} ] || exit "$_rc"
