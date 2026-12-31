@@ -894,6 +894,9 @@ def main(argv: list[str] | None = None) -> int:
     # typo. The old call pattern stays valid, so `python -m simplon.cli.bootstrap <name>` keeps working.
     if argv is None:
         argv = sys.argv[1:]
+    if argv == ["--version"]:
+        print(f"simplon {simplon.__version__}")
+        return 0
     if argv[:1] == ["manifest"]:
         # A NAMESPACE, whatever follows it. Falling through to `init` on anything but `migrate` read
         # `manifest` as a product name and scaffolded one - a typo answered by writing a skeleton.

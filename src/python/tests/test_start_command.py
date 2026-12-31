@@ -128,7 +128,7 @@ def test_a_simplon_newer_than_the_image_was_tried_with_says_so(image, monkeypatc
 
     # act / assert
     assert _init("ledger", "--start", IMAGE, *ANSWERS) == 0
-    assert "was tried with simplon 0.101.0, and this is 0.102.0" in capsys.readouterr().err
+    assert "was last tried with simplon 0.101.0, and this is the newer 0.102.0" in capsys.readouterr().err
 
 
 # ---- a repository whose product is replaced (si#1461) ----------------------------------------------------------

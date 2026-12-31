@@ -158,7 +158,7 @@ The installer names the wheel in dist/, so in a checkout `build wheel` comes fir
     // dry run, and it is a step parameter in release.yml rather than a `with:` value, because the same
     // command runs both ways. In NO aggregate: its test pulls the 3.2 GB brew image, and nothing a developer
     // types as `all` should. `depends_on` and `python`: Homebrew's `cryptography` and `pydantic` exist only
-    // for python@3.14/3.15. `test`: `--help`, lowercase `usage:` (measured; `--version` exits 2).
+    // for python@3.14/3.15. `test`: `--help`, lowercase `usage:`.
     run homebrew-formula typeOf Task {
       command = build_homebrew_formula
       // si#916: `published` orders it after the PyPI upload, so `source: pypi` finds the wheel there. In

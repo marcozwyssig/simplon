@@ -35,7 +35,8 @@ results did not arrive is also a warning on the run's page, with its name. Regen
 in your manifest. It checks, and `--force` sets it. It needs an administrator's login, so it runs on your machine and not in a workflow
 ([how](../../how/ci-hosts/#a-public-repository-asks-before-it-runs-anything-for-a-pull-request-from-outside-si1465)). A private product has nothing to do.
 
-**Also in this release:** the kernel pins its own 0.102.0 image (#1481).
+**Also in this release:** `simplon --version` says the version. `simplon init` says in plainer words that an image was last tried with an older simplon (si#1461). The
+kernel pins its own 0.102.0 image (#1481).
 
 ## 0.102.0
 

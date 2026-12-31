@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+import simplon
+
 from simplon.cli import bootstrap
 from simplon.kernel.run import Result
 
@@ -515,3 +517,10 @@ def test_os_getcwd_is_what_the_default_reads(tmp_path, monkeypatch):
 
     # act / assert
     assert bootstrap.repository_default(Path(os.getcwd())).name == "labctl"
+
+
+def test_the_version_is_said_and_nothing_is_made(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert bootstrap.main(["--version"]) == 0
+    assert capsys.readouterr().out.strip() == f"simplon {simplon.__version__}"
+    assert list(tmp_path.iterdir()) == []
