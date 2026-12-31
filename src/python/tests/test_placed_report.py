@@ -228,3 +228,18 @@ def test_the_last_job_of_a_release_stops_nothing_where_nobody_asked_for_the_repo
     unasked = REPORTED.replace("test report, ", "").replace('      report: { command: "test:report" }\n', "")
     assert _jobs(unasked)["test-report"]["continue-on-error"] is True
     assert "continue-on-error" not in _jobs(REPORTED)["test-report"]
+
+
+def test_the_failure_list_of_a_release_is_told_which_suites_its_job_runs():
+    """si#1462: `lab` is the nightly's, so its missing report is no red of the release."""
+    text = """suites:
+  runs:
+    - { name: wheel, suite: t, level: component, type: portability, junit: wheel.xml, results: clear }
+    - { name: lab, suite: l, level: system, type: functional, junit: lab.xml }
+""" + ONE + """      lab: { command: "test:suite", ci: { cadence: nightly } }
+      failures: { command: "test:failures" }
+""" + RELEASE.lstrip("\n").replace("{ command: ship, level: component, type: portability }", '{ command: "test:suite" }').replace(
+        "test wheel, ", "test wheel, test failures, ")
+    said = {key: json.loads(step["env"]["DELIVERY_TEST_HERE"]) for key, jobs in _workflows(text).items()
+            for job in jobs.values() for step in job["steps"] if "test failures" in str(step.get("run"))}
+    assert said["release"] == ["wheel"] and said["ci"] == ["wheel"]

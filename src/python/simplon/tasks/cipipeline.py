@@ -1875,6 +1875,17 @@ def _levels_of(manifest: Manifest, data: Mapping[str, object], words: Collection
                  if entry.slug in gates or set(entry.words) & set(words))
 
 
+def suites_here(manifest: Manifest, data: Mapping[str, object], words: Collection[str]) -> str:
+    """The entries of `suites:` a job that runs the commands `words` answers for, as `test:failures` is told them (si#1462).
+    One that no task runs is among them everywhere: no other workflow answers for it, so its missing report stays red."""
+    cfg = runreport.suites_of(data)
+    here = _levels_of(manifest, data, words)
+    accepted = any(isinstance(spec, Task) and spec.command == ACCEPT_COMMAND
+                   for members in manifest.tasks.values() for spec in members.values())
+    unrun = {entry.slug for entry in runreport.entries(manifest, cfg) if not entry.words and not accepted}
+    return json.dumps([run.name for run in (cfg.runs if cfg else ()) if run.name in here or run.name in unrun])
+
+
 def reporter(manifest: Manifest) -> "Leaf | None":
     """The command that makes a run's one report: the product's `test:report`, or the one the kernel places (si#450). None
     where there is none, and where the product keeps it out of CI (`ci: { skip: }`, `unattended: false`)."""
@@ -3574,6 +3585,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             told = {env.env_name: env.env_value for env in step.env}
             if spec.command == workflowgen.REPORT_COMMAND and not testing:
                 told[runreport.HERE_ENV] = json.dumps(_levels_of(manifest, data, [leaf.words for leaf in leaves]))
+            elif spec.command == FAILURES_COMMAND:
+                told[runreport.HERE_ENV] = suites_here(manifest, data, [leaf.words for leaf in leaves])
             if told:
                 # si#1017: a `token: github` leaf's token and its `env: pass:` secrets; si#1018: its `ci: env:`
                 # literals - all on its own step. `_parameters` reads them too, so a `{ env: }` param may name one.

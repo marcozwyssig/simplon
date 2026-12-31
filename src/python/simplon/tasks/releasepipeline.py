@@ -1979,6 +1979,12 @@ def _one_report(manifest: Manifest, data: Mapping[str, object],
     leaf = cipipeline.reporter(manifest)
     own = {job.key: cipipeline._levels_of(manifest, data, {step.command_words for step in job.step if isinstance(step.task, Task)})
            for job in jobs}
+    # si#1462: the failure list of a job is told which suites that job runs, as ci.yml's is.
+    jobs = [replace(job, step=tuple(replace(step, env=(*step.env, workflowschema.RunnerEnv(
+        env_name=runreport.HERE_ENV, env_value=cipipeline.suites_here(manifest, data, {
+            each.command_words for each in job.step if isinstance(each.task, Task)}))))
+        if isinstance(step.task, Task) and step.task.command == cipipeline.FAILURES_COMMAND else step
+        for step in job.step)) for job in jobs]
     testing = [job for job in jobs if own[job.key]]
     if leaf is None or not testing:
         return tuple(jobs)

@@ -1833,16 +1833,38 @@ def test_a_logs_command_without_the_directory_is_refused():
 # --- si#1112: the failure list's job writes the check runs ---------------------------------------------------
 
 def test_the_failures_step_gets_the_token_and_the_head_commit_and_only_its_job_may_write_checks():
-    from simplon.tasks import junitsummary
+    from simplon.tasks import junitsummary, runreport
     doc = _lab_doc(_evidenced())
     step = _lab_step(doc, "test failures")
     assert step["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     assert step["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
-                           junitsummary.CHECK_SHA_ENV: "${{ github.event.pull_request.head.sha || github.sha }}"}
+                           junitsummary.CHECK_SHA_ENV: "${{ github.event.pull_request.head.sha || github.sha }}",
+                           runreport.HERE_ENV: '["system", "dataplane"]'}  # no task runs `dataplane`
     assert doc["jobs"]["test-lab"]["permissions"] == {"contents": "read", "checks": "write"}
     assert "permissions" not in doc["jobs"]["decide"] or "checks" not in doc["jobs"]["decide"]["permissions"]
     assert doc["permissions"] == {"contents": "read"}
     assert not any("GITHUB_TOKEN" in str(other.get("env", {})) for other in _gated_steps(doc) if other is not step)
+
+
+def test_the_failure_list_is_told_which_suites_its_job_runs():
+    """si#1462: `test failures` is `after_all` and a member of the lab gate, so it ends ci.yml too, which runs none of
+    the lab's suites. The report of ci.yml is told the same."""
+    import json
+    from simplon.tasks import runreport
+    text = _evidenced().replace("name: dataplane,", "name: acceptance-dataplane,")
+
+    def told(path: str, job: str, words: str) -> list[str]:
+        import yaml
+        steps = yaml.safe_load(_lab_rendered(text, path))["jobs"][job]["steps"]
+        step = next(step for step in steps if step.get("run") == f"exec ./netctl.sh {words}")
+        return json.loads(step["env"][runreport.HERE_ENV])
+
+    for words in ("test failures", "test report"):
+        assert told(".github/workflows/ci.yml", "ci", words) == ["unit"]
+        assert told(_LAB_PATH, "test-lab", words) == ["system", "acceptance-dataplane"]
+    # a suite no task runs is none another workflow answers for: it is asked for wherever the list is made
+    text = _evidenced()
+    assert told(".github/workflows/ci.yml", "ci", "test failures") == ["unit", "dataplane"]
 
 
 def test_a_job_without_the_failure_list_names_no_scope_of_its_own():

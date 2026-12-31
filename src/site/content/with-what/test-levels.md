@@ -903,6 +903,10 @@ Each suite gets one of:
 - **NO VERDICT** - no report to read: the file is missing, unreadable, or holds no test case, whatever the
   cause (a cancelled run, a killed pytest, a preamble that stopped the suite). Or the report is there and the
   suite's own record beside it is not, or cannot be read.
+- **NOT IN THIS JOB** - a derived workflow tells this step which suites its job runs (`DELIVERY_TEST_HERE`), and this
+  one is not among them and left nothing here: the lab workflow runs it, say, while this is ci.yml. It is named and is no
+  red. A suite the job does run and that left no report stays NO VERDICT, one that left anything is read like any other,
+  and one that no task of the product runs is asked for in every job.
 - **NOT READ** - the suite leaves nothing this command reads: an `impl:` or `command:` suite without
   `results_from:`, or one whose results are in another format (a TRX). Not red, even when every suite is
   one: nothing is missing, and the overall line says NOT READ rather than PASSED.
@@ -928,7 +932,7 @@ GitHub's Checks API, named after the suite (`system`, `acceptance-dataplane`), w
 `GITHUB_TOKEN`: the catalogue gives the command `token: github` and `checks: write`, and the derived job that
 runs it, and no other, carries that scope. PASSED is `success`, FAILED `failure` with the suite's lines of
 the list, INCOMPLETE `failure` as well: tests were not started, and GitHub counts a `neutral` check as passing
-where the check is required. A suite with NO VERDICT or NOT READ gets no check run, and the log says
+where the check is required. A suite with NO VERDICT, NOT IN THIS JOB or NOT READ gets no check run, and the log says
 why: a check run for a suite that never ran would be a verdict without a subject, and the
 third-party reporter this replaces published exactly that, green. A check run GitHub refuses (a token
 without the scope, a fork's pull request) is red: the verdict did not reach the pull request. Without the
@@ -946,8 +950,10 @@ is a second one on a run that is red anyway, and costs nothing. Where it is not 
 this step, a suite never ran in this job - this exit code is the only red there is, and a 0 would give "no
 report" and "no failures" one value to everything that reads the exit code. That product had measured the
 text half of the same defect itself: a run cut by its job timeout mid-suite, the suite's report never
-written, and its failure list still saying GREEN because the suites after it were green. It reopens when a
-product measures a run in which NO VERDICT is red for a suite that run was never meant to execute.
+written, and its failure list still saying GREEN because the suites after it were green. A suite the run was never
+meant to execute is another matter, and only a derived workflow can tell it: NOT IN THIS JOB, above
+([simplon#1462](https://github.com/marcozwyssig/simplon/issues/1462)). In a workflow written by hand nothing says which
+suites it runs, so every missing report is red there.
 
 ### A suite whose runner is not pytest: `results_from:`
 

@@ -2219,10 +2219,9 @@ ci:
     - `build:compile` without a binary, or a product command running Gradle. The first is a build coordinate that
       tests, and the second is a product writing what the kernel derives. Reopens if a reachable product needs a
       test runner other than Gradle on a host (a free command line, as `build:compile`'s reopening says).
-    - `test:failures` reading the run through a `suites:` gate with `results_from:`. It is red on NO VERDICT for
-      every declared gate (si#1052), so in a host job every gate that job never runs would be red. It also lists
-      failures only, never the cases that passed. Reopens with `test:failures`' own trigger: a product measuring a
-      run in which NO VERDICT is red for a gate that run was never meant to execute.
+    - `test:failures` reading the run through a `suites:` gate with `results_from:`. It lists
+      failures only, never the cases that passed. Its other reason is gone: a derived job is told which suites it
+      runs, so the others are no red there (si#1462). Reopens if the comparison should need the failures alone.
     - The comparison in CI (si#1261). Each host aggregate runs on its cadence in a CI file of its own, so no CI run
       holds two cells, and joining two files' runs would pair different commits. Reopens when an advisory member sits
       in a `ci: platforms:` matrix, whose cells share one run.
