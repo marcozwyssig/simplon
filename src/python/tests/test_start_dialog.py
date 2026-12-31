@@ -213,6 +213,21 @@ def test_a_ctrl_c_at_a_question_stops_and_leaves_nothing(types, named, tmp_path,
     assert "stopped at: the question" in capsys.readouterr().err and list(tmp_path.iterdir()) == []
 
 
+def test_a_stop_as_soon_as_a_question_can_be_read_names_it(types, tmp_path, monkeypatch, capsys):
+    # arrange: a signal that comes while the question is still being written
+    class Read(io.StringIO):
+        def write(self, text):
+            if text.startswith("Title"):
+                raise KeyboardInterrupt
+            return super().write(text)
+    types("Kassenbuch")
+    monkeypatch.setattr("sys.stdout", Read())
+
+    # act / assert
+    assert _init("ledger", "--start", IMAGE) == 130
+    assert "stopped at: the question 'Title" in capsys.readouterr().err and list(tmp_path.iterdir()) == []
+
+
 # ---- what it shall be ---------------------------------------------------------------------------------------------
 
 

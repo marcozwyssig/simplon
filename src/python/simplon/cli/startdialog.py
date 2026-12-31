@@ -69,8 +69,8 @@ def _chosen(label: str, values: Sequence[tuple[str, str]], default: str | None) 
 def _said(prompt: str, default: str, fault: Callable[[str], str]) -> str:
     """What a person types, once `fault` has nothing against it. Read from stdin itself, since `input` writes its prompt to stderr."""
     while True:
-        print(prompt, end="", flush=True)
         try:
+            print(prompt, end="", flush=True)       # in here: whoever reads the question may stop at once
             line = sys.stdin.readline()
         except UnicodeDecodeError:
             print("  that is no text in this terminal's encoding")
