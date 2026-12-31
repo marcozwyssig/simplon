@@ -30,7 +30,7 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         # si#530: the package takes the msi by `installer` and writes the nuget entry by `name`
         "build:choco-pack": (P("msi", "input", "msi", "installer", ("path", "platform")),
                              P("nuget", "output", "nuget", "name", ("path",))),
-        "test:gate": (P("binary", "input", "binary", "binary", ("path", "platform")),),
+        "test:suite": (P("binary", "input", "binary", "binary", ("path", "platform")),),
         # si#1094: the directory the run mounts, an edge with no parameter
         "test:image": (P("image", "input", "image", "name", IMAGE_NEEDS),
                        P("source", "input", "directory", "", ("path",)),
@@ -40,6 +40,8 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "build:image-file": (P("image", "input", "image", "name", IMAGE_NEEDS),
                              P("file", "output", "file", "file", ("path",))),
         # si#552: the file port binds `file`, and nothing binds `name`
+        # si#1296: whatever is shipped, an image or anything with a path
+        "test:denylist": (P("artifact", "input", "artifact", "artifact", ()),),
         "test:file": (P("file", "input", "file", "file", ("path",)),
                       P("test-result", "output", "test-result", "results", ("path",))),
         # si#686: the host's smoke, with the file's platform, which must be the host's (its build is build:compile)

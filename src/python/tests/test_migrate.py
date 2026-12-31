@@ -935,6 +935,10 @@ def test_a_migrated_real_manifest_assembles_the_cli_it_always_did(product):
     for group, members in NEW_IN_EVERY_PRODUCT.items():
         assert surface["groups"].pop(group) == members
         surface["commands"].pop(group)
+    # si#450: the kernel places `test report` in a product with a test that did not place it
+    if "report" not in golden["groups"].get("test", []) and "report" in surface["groups"].get("test", []):
+        surface["groups"]["test"].remove("report")
+        surface["commands"]["test"].pop("report")
     for group, member in NEW_MEMBERS_IN_EVERY_PRODUCT:
         surface["groups"][group].remove(member)
     for group, member in NEW_MEMBERS_IN_EVERY_PRODUCT:
@@ -985,7 +989,7 @@ def test_the_release_rule_refuses_exactly_the_products_that_release_untested():
     for product in PRODUCTS:
         migrated = with_the_words(realmanifests.text(product))
         try:
-            manifest.load(migrated.text, catalogue=catalogue.load(), manifest_path=f"{product}.yaml")
+            manifest.load(realmanifests.say_levels(migrated.text), catalogue=catalogue.load(), manifest_path=f"{product}.yaml")
         except ValueError as exc:
             if "no test produces a result about it" not in str(exc):
                 raise
@@ -1024,7 +1028,9 @@ def test_migrate_writes_the_file_and_says_what_moved(tmp_path, capsys):
     assert path.read_text() == IN_WORDS
     out = capsys.readouterr().out
     assert "groups: build -> ci: build" in out
-    assert f"demo.yaml: migrated to the current form ({len(migrate_mod.migrate_text(OLD).moved)} change(s))" in out
+    assert f"demo.yaml: migrated to the current form ({len(migrate_mod.migrate_text(OLD).moved)} change(s), 1 to check above)" in out
+    # si#450: which test lacks its level is the loader's to say, and it refuses this one for a task it does not know
+    assert "the manifest is refused for another reason than its tests" in out
 
 
 def test_migrate_warns_about_each_comment_to_check_and_counts_them(tmp_path, capsys):
@@ -1041,7 +1047,18 @@ def test_migrate_warns_about_each_comment_to_check_and_counts_them(tmp_path, cap
     out = capsys.readouterr().out
     assert any("  !" in line and "line 3: a column-0 comment moved with groups: deploy into cd:" in line
                for line in out.splitlines())
-    assert "migrated to the current form (4 change(s), 1 to check above)" in out
+    assert "migrated to the current form (4 change(s), 2 to check above)" in out
+
+
+def test_migrate_on_a_current_manifest_names_the_python_that_reads_the_suites_by_an_old_name(tmp_path, capsys):
+    path = tmp_path / "demo.yaml"
+    path.write_text(IN_WORDS)
+    (tmp_path / "wiring.py").write_text("from simplon.tasks import testrun\nprint(cfg.gates)\n", encoding="utf-8")
+    (tmp_path / "keys.py").write_text("ctx.manifest_data()['tasks']\n", encoding="utf-8")
+    migrate_mod.migrate(str(path))
+    said = capsys.readouterr()
+    assert "nothing to migrate" in said.out and "wiring.py: 1 line(s), the first is 2" in said.out + said.err
+    assert "keys.py" not in said.out + said.err   # it was migrated once, so its keys may long be the new ones
 
 
 def test_migrate_on_a_current_manifest_is_rc_0_with_its_own_sentence(tmp_path, capsys):

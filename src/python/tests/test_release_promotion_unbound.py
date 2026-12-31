@@ -41,7 +41,7 @@ ci:
       jar: {{ command: jar, produces: {{ jar: app-jar }}, help: "The jar." }}
   test:
     tasks:
-      jar: {{ command: check-jar, consumes: {{ jar: app-jar }}, produces: {{ result: app-jar-check }}, help: "Checks it." }}
+      jar: {{ command: check-jar, level: system, type: functional, consumes: {{ jar: app-jar }}, produces: {{ result: app-jar-check }}, help: "Checks it." }}
   release:
     tasks:
       check: {{ command: "release:check" }}
@@ -121,7 +121,7 @@ ci:
       image: { command: "build:image", produces: { image: img, archive: img-oci } }
   test:
     tasks:
-      image: { command: "test:image", consumes: { image: img }, produces: { test-result: img-check } }
+      image: { command: "test:image", level: system, consumes: { image: img }, produces: { test-result: img-check } }
   release:
     tasks:
       check: { command: "release:check" }

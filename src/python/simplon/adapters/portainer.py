@@ -1406,18 +1406,23 @@ def run_detached(target: PortainerTarget, container: str, argv: "list[str]", sec
 
 def write_inside(target: PortainerTarget, container: str, directory: str, name: str, text: str, *, mode: int = 0o644,
                  owner: int = 0) -> None:
-    """Put one file into a directory of a container."""
+    """Put one file into a directory of a container. Portainer loses its connection to Docker now and then and answers 500 (seen
+    twice in CI, not reproduced in 6400 writes). The whole file is written each time, so it is written again, twice at most."""
     packed = io.BytesIO()
     with tarfile.open(fileobj=packed, mode="w") as archive:
         entry = tarfile.TarInfo(name)
         entry.size, entry.mode, entry.uid, entry.gid = len(text.encode()), mode, owner, owner
         archive.addfile(entry, io.BytesIO(text.encode()))
-    try:
-        with _docker(target, "PUT", f"/containers/{container}/archive?path={directory}", packed.getvalue(),
-                     "application/x-tar") as answer:
-            answer.read()
-    except (urllib.error.HTTPError, OSError) as error:
-        raise PortainerError(f"{directory}/{name} could not be written: {_said(error)}") from error
+    for more in (2, 1, 0):
+        try:
+            with _docker(target, "PUT", f"/containers/{container}/archive?path={directory}", packed.getvalue(),
+                         "application/x-tar") as answer:
+                answer.read()
+            return
+        except (urllib.error.HTTPError, OSError) as error:
+            if not more or not isinstance(error, urllib.error.HTTPError) or error.code < 500:
+                raise PortainerError(f"{directory}/{name} could not be written: {_said(error)}") from error
+        time.sleep(_POLL_S)
 
 
 def stack_text(target: PortainerTarget) -> "str | None":

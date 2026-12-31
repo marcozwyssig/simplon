@@ -299,12 +299,13 @@ WORDS_SWAPPED = {
                       "ReleaseCommand": "ReleaseTask"},
 }
 
-#: And at the five classes of the catalogue whose coordinate moved.
+#: And at each class of the catalogue whose coordinate moved.
 COORDINATE_MOVED = {
     "docs_site.DocsSite": "build_site.BuildSite", "docs_reference.DocsReference": "build_cli_reference.BuildCliReference",
     "docs_acceptance.DocsAcceptance": "build_acceptance_page.BuildAcceptancePage",
     "docs_render.DocsRender": "build_documents.BuildDocuments",
     "docs_workflows_census.DocsWorkflowsCensus": "support_workflows_census.SupportWorkflowsCensus",
+    "test_gate.TestGate": "test_suite.TestSuite",
 }
 
 
@@ -399,11 +400,11 @@ def test_the_innards_under_tasks_are_exactly_the_modules_no_coordinate_names():
 
     # assert: every module the catalogue names is really there, and the innards are exactly these
     assert named <= present, f"the catalogue names {sorted(named - present)}, which is not in tasks/"
-    assert innards == {"allure", "automerge", "binary", "buildcopy", "cachehandoff", "changepr", "cipipeline", "dockercontainer", "firneditor", "firnscreen", "gitops",
-                       "handoff", "homebrewclosure", "librarycode", "migratefirn", "migratewords", "packageserver", "profiles", "proxmoxapi", "pythonlock", "releasecells", "releasepipeline",
-                       "runreport", "surfacediff", "takeover", "uptodate"}, (
+    assert innards == {"allure", "artifactscan", "automerge", "binary", "buildcopy", "cachehandoff", "changepr", "cipipeline", "dockercontainer", "firneditor", "firnscreen", "gitops",
+                       "handoff", "homebrewclosure", "librarycode", "migratefirn", "migratelevels", "migratewords", "packageserver", "profiles", "proxmoxapi", "pythonlock", "releasecells", "releasepipeline",
+                       "runreport", "surfacediff", "takeover", "testoverview", "unittests", "uptodate"}, (
         f"the innards of simplon/tasks/ are now {sorted(innards)}; the website names allure, automerge, binary, "
-        f"buildcopy, changepr, cipipeline, dockercontainer, firneditor, firnscreen, gitops, handoff, homebrewclosure, librarycode, migratefirn, migratewords, packageserver, profiles, proxmoxapi, pythonlock, releasecells, releasepipeline, runreport, surfacediff, takeover and uptodate, and one of the two has to change - the page "
+        f"buildcopy, changepr, cipipeline, dockercontainer, firneditor, firnscreen, gitops, handoff, homebrewclosure, librarycode, migratefirn, migratelevels, migratewords, packageserver, profiles, proxmoxapi, pythonlock, releasecells, releasepipeline, runreport, surfacediff, takeover, unittests and uptodate, and one of the two has to change - the page "
         f"FIRST, then this list")
 
 
@@ -502,9 +503,9 @@ def test_the_tombstones_of_removed_paths_go_by_their_own_deadline():
         f"{len(moved.GONE)} tombstones still stand. Removing them is: empty simplon.kernel.moved.GONE and "
         f"GONE_PACKAGES, and drop the tombstone paragraph from {PAGE.relative_to(sitepages.ROOT)}.")
 
-    # si#1422: the metamodel frozen for `support:migrate` goes with them, and the pass that needs it
-    assert not (due and (modelwords.OLD_KERNEL in {f.name for f in (files("simplon") / "templates" / "delivery").iterdir()})), (
-        f"remove templates/delivery/{modelwords.OLD_KERNEL}, manifest/modelwords.py and tasks/migratefirn.py")
+    # si#1422: the metamodels frozen for `support:migrate` go with them, and the pass that needs them
+    assert not (due and set(modelwords.OLD_KERNELS) & {f.name for f in (files("simplon") / "templates" / "delivery").iterdir()}), (
+        f"remove templates/delivery/words-*.zip, manifest/modelwords.py and tasks/migratefirn.py")
 
 
 def test_the_release_page_sends_a_minor_release_to_the_record():

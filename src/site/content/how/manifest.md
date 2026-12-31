@@ -79,21 +79,36 @@ these is refused with the new name:
 | `docs:render` | `build:documents` | `ci: build:` |
 | `docs:workflows-census` | `support:workflows-census` | `support:` |
 
-The `command:` of a gate, of a workflow step and `logs_command:` are the words a person types, and did not change.
+And 0.101.0 gave the suites their own word, because a gate holds criteria and runs nothing, and made one command of the two
+that run pytest (si#450):
+
+| until 0.100.0 | since 0.101.0 |
+|---|---|
+| `test:gate` | `test:suite` |
+| `test:unit` | `test:suite`, with `level: unit` and `type: functional` |
+| `suites: gates:` | `suites: runs:` |
+
+Since then every test says its [level and its type](../../with-what/test-levels/#level-and-type), and a manifest with one that
+does not is refused. The migration writes the level where the name of the test says it (`system`, `acceptance-ui`), and
+prints a list of what a person has to write. Until that is written every command is refused with the same list, also the
+ones the migration prints, so do it first.
+
+The `command:` of a suite, of a workflow step and `logs_command:` are the words a person types, and did not change.
 
 **`words: 2` says that a file is written in these words**, directly below `product:`. A file without it is refused, and the
 message names the command that migrates it. The old and the new words are the same ones at other places, so without the
 line an old file could be read as another manifest. A firn model has no such line: the template writes it.
 
-**After a new pin, first run `./<product>.sh help`.** It installs the new version, refuses the manifest and prints the line to
-copy, `simplon manifest migrate`, for the venv and for the container. Run before that, the venv still holds the old simplon,
-which finds nothing to migrate and ends with 0. The migration rewrites a manifest in place. It loads none, so it also works on the one
+**After a new pin, first run `./<product>.sh support launchers`.** It installs the new version, refuses the manifest and prints the
+line to copy, `simplon manifest migrate`, for the venv and for the container. Run before that, the venv still holds the old
+simplon, which finds nothing to migrate and ends with 0. With a `requirements.lock` it is the only command that runs until the
+lock is written again, which it does itself once the manifest is accepted. The migration rewrites a manifest in place, and it works on one
 that is refused:
 
-- **YAML**: the three words, the five names and the new line change, and nothing else: comments, order, quotes and line endings stay. An
+- **YAML**: the words and names of these tables, the new line and the levels change, and nothing else: comments, order, quotes and line endings stay. An
   older form (`groups:`, `images:`) is brought up in the same run.
 - **a firn model**: the words change in every file below `src/firn/delivery/`, and firn has to prove it first. The old model, read
-  with the metamodel of 0.99.0, and the new one have to say the same, or nothing is written. So this needs docker, and the
+  with the metamodel of the release it was written for, and the new one have to say the same, or nothing is written. So this needs docker, and the
   container route needs the host's docker socket, as the printed command has it.
 
 The names are changed in the same run, also in a manifest that says `words: 2` already. **A task that stands in another
@@ -153,10 +168,20 @@ with `latest`, is refused.
 | the model is wrong | firn's own message follows, with the file and the line in the checkout |
 | firn gave no answer in time | the container was stopped; start again |
 | the file is not the manifest this run began with | start the command again |
+| the manifest another job made is missing, or was made from another commit, model, simplon or firn | run the job it names again, and this one after it |
 | firn accepts the model and says something, a warning above all | nothing has to be done for this run: the text is on stderr, once per run, and no exit code changes (si#1346) |
 
 A start that fails is an error, and no earlier result is used in its place. A model changed while a run is going on
 does not change that run: it keeps the manifest it began with.
+
+**On GitHub's macOS and Windows** (si#1458) the firn image cannot run. In the workflows the kernel writes, a Linux job of
+the same run, `delivery-model`, makes the manifest and hands it on, and each job with such a machine takes it before its
+first command: a `ci: platforms:` cell, an aggregate on `github-macos-arm64` or `github-windows-x64`, in a file of its own or
+in release.yml, a release per platform, and a job of your own under `workflows:`. The file carries the commit and the digests of
+the model and of simplon's metamodel, and the firn version. Every start in that job compares its checksum with the one the Linux job
+gave, and each of the others with its own checkout. One that differs or is missing is an error, and firn is not started
+instead. You write nothing for it. A job of yours that says `checkout: false` cannot take it and is refused when the workflows
+are written. A product on YAML gets no such job.
 
 **The model is a firn project of its own** (si#1365), so it can use another firn version than the product's other
 models. `firn.toml` beside it is for firn's editor, and for `firn fmt` or `firn validate` by hand; no start reads it,
@@ -240,12 +265,12 @@ The same body, placed twice, with different data:
 ci:
   test:
     tasks:
-      unit:   { command: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
-      system: { command: "test:gate", with: { name: "system" }, help: "Run the system suite." }
+      price:       { command: "test:suite", level: unit, type: functional, with: { name: "price" }, help: "The price rules." }
+      shop-system: { command: "test:suite", level: system, type: functional, with: { name: "lab" }, help: "The shop in the lab." }
 ```
 
 A pinned parameter is removed from the generated signature and supplied at call time, so it is absent
-from the command line entirely: `myctl test unit --name system` is not a command.
+from the command line entirely: `myctl test price --name lab` is not a command.
 
 A pinned value keeps the type YAML gave it, and nothing converts it on the way to the body. Where the
 body declares a parameter `str`, `bool`, `int` or `float`, a value of another type is refused when the
@@ -320,7 +345,53 @@ What is scanned is what `git ls-files` lists, path names and contents as they ar
 submodule by its path name only, which the run says; a symlink by the target it points at, never followed.
 A tracked file it cannot read, or a `git ls-files` that fails, is red, never a count of 0.
 
-What a text match cannot see: content is read as UTF-8, so a needle written in another encoding (UTF-16,
+**A finished artifact is read the same way** (si#1296) when the task consumes it. It then reads that artifact and no tracked
+file, so a product that also checks its sources has one task more:
+
+```yaml
+words:       { command: "test:denylist", with: { needles: &words [["ac", "me"]] } }
+words-image: { command: "test:denylist", with: { needles: *words }, consumes: { artifact: app } }
+```
+
+- **What is read:** every layer of an image on this machine, with its labels, its environment and the commands of its
+  history, or the file or directory at the artifact's `path:`: a binary, a wheel, a jar, a `.vsix`, a `.nupkg`, the
+  release notes. A file a later layer deletes is still shipped, so it counts.
+- **Archives are opened**, also one in another: zip, also one behind or in a program or a script, tar, `.deb`, a static library,
+  gzip, bzip2, xz and lzma. A path inside one is written `lib/app.jar!META-INF/NOTICE`, and an `exclude:` entry takes that
+  form or names the whole archive.
+- **What cannot be opened is red**, never a count of 0: an MSI, a cabinet, an RPM, a 7-Zip, RAR, zstd, lz4 or cpio file, an ISO,
+  squashfs or macOS disk image, a virtual disk, a broken or encrypted archive, the beginning of a zip without its end, and an
+  archive with something behind its end that is no archive of the same kind. Check what is in it before it is packed, and name it under `exclude:` with that reason.
+- **The scan has limits**, since a small file can unpack to any size. Past one the run is red and says which:
+
+  ```yaml
+  words-image:
+    command: "test:denylist"
+    consumes: { artifact: app }
+    with:
+      needles: *words
+      limits: { gigabytes: 200 }     # what is unpacked, each level counted; the default is 50
+  ```
+
+  `depth` is how many archives may lie in one another (8, at most 50), and `hits` how many matches are kept (100000). Write
+  one only where a product needs more.
+- **A name from an archive is printed with its control characters escaped**, so it cannot write a line of its own into a log.
+- **The word is looked for in UTF-8 and in UTF-16**, which Windows programs hold their texts in. An `allow` pattern sees
+  the 200 characters on either side of a match.
+- **Its level is `component`**, where a check of the sources is `unit`. Both are `security`.
+- **Foreign software holds words of its own.** An image names the vendors of its packages, and a program with a runtime
+  built in names many more. A path in `exclude:` answers the first; in a binary such a word cannot be told apart. A word of
+  three letters is found in any larger binary by chance, so give one of five letters or more.
+
+What it does not see: text that a format compresses by itself, in a PDF, a picture or a program that unpacks itself; and what
+an archive says beside its files: a zip's comment, the original name in a gzip, the owner's name and the extended attributes
+in a tar. Read as plain bytes, so that a word compressed in it is not found, are a `.lzma` file with other settings than the
+usual ones, a plain zlib stream, a thin `ar`, and any archive inside a program that is not a zip. A word in UTF-32 is not found.
+
+**A link:** an artifact whose `path:` is a link is read as the file or directory it points at. Of a link inside a directory or
+an archive only its name and the name of its target are read, also when the target lies outside.
+
+What a text match in tracked files cannot see: content is read as UTF-8, so a needle written in another encoding (UTF-16,
 Latin-1 with a non-ASCII letter) or another Unicode normal form (NFD, a letter followed by a combining
 accent) is not found in a file that was read. A path name that is not UTF-8 is scanned and opened under its
 own bytes.
@@ -418,6 +489,7 @@ ci:
     tasks:
       image:
         command: "test:image"
+        level: system
         consumes: { image: kernel }
         produces: { test-result: kernel-checked }
         with: { argv: "simplon --help", expect: "usage: simplon" }
@@ -809,7 +881,7 @@ website:
 `support github workflows` then adds the jobs `docs` and `pages` to release.yml. `docs` runs on the release job's machine, waits
 for `release` and for every derived job that writes an artefact of kind `published` (si#916: give the command
 that publishes what the site documents a `produces: { published: ... }`, so the site never documents a version
-nobody can install), cuts the tag on a dry run or requires the pushed one on a real run, runs `by:`,
+nobody can install) or that publishes an artifact a command of `by:` reads too (si#1458), cuts the tag on a dry run or requires the pushed one on a real run, runs `by:`,
 and uploads `output` as its last step. `pages` deploys that upload in a job of its own on GitHub-hosted
 Ubuntu, with `pages: write` and `id-token: write`, and skips only the deploy on a dry run. The split is
 si#851's: in one job `deploy-pages` listed the artifacts a second after the upload and found none, and
@@ -1155,7 +1227,7 @@ about every artifact a release publishes, so `release:maven` is placed with one 
 ci:
   test:
     tasks:
-      jars: { command: "test:maven", consumes: { maven: jar }, produces: { test-result: jar-check } }
+      jars: { command: "test:maven", level: component, consumes: { maven: jar }, produces: { test-result: jar-check } }
   release:
     tasks:
       maven: { command: "release:maven", consumes: { maven: jar, evidence: [jar-check] } }
@@ -1540,6 +1612,7 @@ LABEL com.example.app.revision=$REVISION com.example.app.tree=$SOURCE_TREE
 ```yaml
 provenance:
   command: "test:image-provenance"
+  level: system
   consumes: { image: app }
   with: { revision: com.example.app.revision, tree: com.example.app.tree }   # optional: source: <the label with the repository's address>
 ```
@@ -1917,7 +1990,7 @@ ci:
 - **Red is red.** A toolchain that fails, does not finish within `timeout:` or cannot be started; a green
   toolchain that left no file at `path:`; and a file whose ELF, Mach-O or PE header names another platform:
   each fails the command. A green run names the file's size and sha256.
-- **A test level runs against it.** `test:gate` takes an optional `binary` input port: a gate command with
+- **A test level runs against it.** `test:suite` takes an optional `binary` input port: a gate command with
   `consumes: { binary: <entry> }` hands its suite the binary's absolute path in `SIMPLON_BINARY` and its
   platform in `SIMPLON_BINARY_PLATFORM`, and the suite starts it from there. Before any test runs, the gate
   refuses a binary declared for another platform than the host's, one that is not at its `path:` yet, and a
@@ -1955,6 +2028,7 @@ ci:
     tasks:
       native-macos-version:
         command: "test:host-file"
+        level: system
         with: { argv: "--version", expect: "firn {tag}", timeout: 60 }
         consumes: { file: firn-darwin-arm64 }
         produces: { test-result: firn-darwin-arm64-runs }
@@ -1993,6 +2067,7 @@ ci:
   ```yaml
   native-windows-gen-03:
     command: "test:host-file"
+    level: system
     consumes: { file: firn-windows-amd64 }
     with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
             written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected }
@@ -2049,6 +2124,7 @@ ci:
   ```yaml
   native-windows-gen-03:
     command: "test:host-file"
+    level: system
     consumes: { file: firn-windows-amd64 }
     with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
             written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected,
@@ -2077,6 +2153,8 @@ ci:
   ```yaml
   native-windows-acceptance:
     command: "test:host-gradle"
+    level: acceptance
+    type: functional
     advisory: true
     produces: { test-result: firn-windows-acceptance }
     with: { tool: gradle, target: acceptanceTest, args: [-PnativeStatic=false], toolchains: [graalvm-windows, gradle-dist],
@@ -2191,6 +2269,7 @@ ci:
     tasks:
       msi-windows:
         command: "test:host-msi"
+        level: system
         consumes: { file: firn-windows-amd64-msi }
         produces: { test-result: firn-windows-amd64-msi-check }
         with: { timeout: 300 }
@@ -2283,6 +2362,7 @@ ci:
     tasks:
       choco-windows:
         command: "test:choco"
+        level: system
         consumes: { nuget: firn-choco }
         produces: { test-result: firn-choco-check }
         with: { timeout: 600 }
@@ -2370,7 +2450,7 @@ ci:
       site: { command: "build:site", produces: { site: firn-site } }
   test:
     tasks:
-      site: { command: "test:directory", consumes: { directory: firn-site },
+      site: { command: "test:directory", level: component, consumes: { directory: firn-site },
               produces: { test-result: firn-site-checked } }
   release:
     tasks:
@@ -2814,9 +2894,9 @@ What the kernel writes:
     own build and tests of the image, ahead of every command listed after them. What `depends_on:` lists before those, a tag
     or a package, is out before the parts can be joined, so list what publishes after the build and its tests. Where a
     promotion job pushes, `artifacts` builds on the tag, so the tag is already out. The image has to cross as an archive: `archive:` on the build and on the push.
-  - **A `test:report` in the aggregate** holds the results of its own job. A test level that ran in the native job, or in the
-    job of another host, stands there as "ran in" with that job's name: it was green, or the release job would not have
-    started, and its output is in that job's log. An `advisory: true` one may have been red there, and the report says so. A level that ran nowhere is still "NOT RUN".
+  - **The report is one over all jobs** (si#450). The native job, the job of another host and `release` hand their results
+    on, and a last job `test-report` makes [the one report](../../with-what/test-levels/#in-ci-one-report-per-workflow-run),
+    also when one of them is red. A `test:report` in the aggregate moves there.
   - **Machines and cost.** `linux/arm64` runs on `ubuntu-24.04-arm`, `linux/amd64` on `ubuntu-24.04`. They are free for a
     public repository; a private one pays for the minutes, which is why the kernel does not choose it for you. Name all
     but one platform of the image. A base image has to exist for the platform, as under emulation.
@@ -2978,7 +3058,7 @@ Every **leaf** of each named group that may run with nobody watching becomes a s
 manifest declares it. Leaves rather than aggregates, because a GitHub job stops at its first red step -
 emitting `test all` would collapse four verdicts into one and lose the order its members were written
 in. An aggregate is skipped without comment, because nothing is missing from the file; a leaf that is
-skipped **is named in the file**, with the reason, since a reader wondering where `test walk` went is
+skipped **is named in the file**, with the reason, since a reader wondering where `test simplon-acceptance` went is
 standing in the workflow and not in the kernel's source.
 
 Which leaves may run is the `unattended:` flag from [command and task](../task-and-command/), declared
@@ -3176,7 +3256,7 @@ refused: the file is yours, and nothing would read the key.
 **What runs** is the rule of `derive:`: every leaf of a `build` or `test` group of the `ci` area,
 nested groups included, that says `unattended: true`. Aggregates are passed over, because their members
 are leaves in their own right. A leaf that has not ruled on `unattended:` is refused by name; a leaf
-with `unattended: false` is left out and named in the file with that reason, as `test walk` is.
+with `unattended: false` is left out and named in the file with that reason, as `test simplon-acceptance` is.
 
 **`ci: { skip: "<reason>" }` on a command keeps one leaf out** and says why, in the file, beside the
 leaves left out for `unattended: false`. A skip wins even where `unattended:` is undeclared, which only
@@ -3191,7 +3271,7 @@ holds only [`gate:`](#gate-an-aggregate-that-runs-only-when-it-is-asked-for), wi
 ci:
   test:
     tasks:
-      lab: { command: "test:gate", ci: { skip: "needs a running lab; run by hand before a release" } }
+      shop-system: { command: "test:suite", level: system, type: functional, ci: { skip: "needs a running lab; run by hand before a release" } }
 ```
 
 **`cadence: tag` beside the skip runs the leaf on the tag alone** (si#1098). No ci file runs it, as for any
@@ -3211,6 +3291,7 @@ ci:
     tasks:
       builder-arm64:
         command: "test:image"
+        level: component
         ci: { skip: "native-image under QEMU, 9000 s: too slow for every push", cadence: tag }
         consumes: { image: firn-builder }
         produces: { test-result: firn-builder-check-arm64 }
@@ -3237,7 +3318,7 @@ before those two there.
 
 **A leaf whose command needs a parameter nothing binds is refused** (si#887). A derived step runs the
 command with nothing but its `ci: { params: }`, so a catalogue command that cannot run without a value
-(`test:unit`'s `paths` and `requirements`, `build:homebrew-formula`'s `source`, an artifact's `name` a
+(`build:homebrew-formula`'s `source`, an artifact's `name` a
 port would hand it) would be red in every run. When neither the command's `with:` (a `produces:` or
 `consumes:` binding counts, it is written there) nor `ci: { params: }` binds such a parameter, generating
 the workflow is refused, naming the command, the parameter and the two ways out: bind it for the derived
@@ -3357,8 +3438,8 @@ and the consumer's condition also asks `steps.<that id>.outcome == 'success'`: a
 its consumer skipped, not red. An artifact fetched from its `registry:` has no producer in the job and
 adds nothing to the condition.
 
-**`after_all: true` on a command puts its leaf last** and runs it `if: always()`: `test:report` says it,
-so the report is written over every verdict, red ones included. Its upload follows it, `if: always()`,
+**`after_all: true` on a command puts its leaf last** and runs it `if: always()`: `test:report`, which the kernel places
+in every product with a test, says it, so the report is written over every verdict, red ones included. Its upload follows it, `if: always()`,
 archiving the reports directory. Where the test levels run in several jobs or cells of the workflow, both move to a
 last job, `test-report` ([one report per run](../../with-what/test-levels/#in-ci-one-report-per-workflow-run)). An
 `after_all` leaf that produces what another leaf consumes is refused: last, it would run after its
@@ -3573,15 +3654,15 @@ read at load, and a value of the wrong shape is refused with the form it should 
 ci:
   test:
     tasks:
-      compose:  { command: "test:gate", ci: { cadence: nightly } }
-      weekly:   { command: "test:gate", ci: { cadence: "17 3 * * 1" } }
-      cells:    { command: "test:gate", ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
-      newest:   { command: "test:gate", ci: { python: ["3.14"] } }
-      routed:   { command: "test:gate", ci: { routes: [venv, container] } }
-      lab:      { command: "test:gate", ci: { timeout_minutes: 95 } }
-      foreign:  { command: "test:gate", ci: { emulates: [linux/arm64] } }
-      system:   { command: "test:gate", ci: { params: { name: system } } }
-      slow:     { command: "test:gate", ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
+      compose:  { command: "test:suite", level: system, type: functional, ci: { cadence: nightly } }
+      weekly:   { command: "test:suite", level: system, type: functional, ci: { cadence: "17 3 * * 1" } }
+      cells:    { command: "test:suite", level: system, type: functional, ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
+      newest:   { command: "test:suite", level: system, type: functional, ci: { python: ["3.14"] } }
+      routed:   { command: "test:suite", level: system, type: functional, ci: { routes: [venv, container] } }
+      lab:      { command: "test:suite", level: system, type: functional, ci: { timeout_minutes: 95 } }
+      foreign:  { command: "test:suite", level: system, type: functional, ci: { emulates: [linux/arm64] } }
+      system:   { command: "test:suite", level: system, type: functional, ci: { params: { name: system } } }
+      slow:     { command: "test:suite", level: system, type: functional, ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
 ```
 
 `platforms:`, `python:` and `routes:` are the three matrix axes, one per leaf; each gives the leaf a job of
@@ -3828,13 +3909,13 @@ dispatch, never on a push or a pull request:
 ci:
   test:
     tasks:
-      unit:       { command: "test:gate", with: { name: "unit" } }
-      system:     { command: "test:gate", with: { name: "system" } }
-      acceptance: { command: "test:gate", with: { name: "acceptance" } }
-      report:     { command: "test:report" }
+      price:           { command: "test:suite", level: unit, type: functional }
+      shop-system:     { command: "test:suite", level: system, type: functional }
+      shop-acceptance: { command: "test:suite", level: acceptance, type: functional }
+      report:          { command: "test:report" }
       nightly:
         help: "The complete test: system and acceptance."
-        depends_on: [system, acceptance, report]
+        depends_on: [shop-system, shop-acceptance, report]
         ci:
           cadence: nightly
           timeout_minutes: 75
@@ -4009,7 +4090,7 @@ ci:
   that step was skipped, as `<report name>-<command>` (`allure-report-test-lab-test-system`), with the gate's `junit:`,
   the JUnit XML of its `results_from:` and its own record. A job that meets its time limit in a step the runner does not
   end starts no later step, `always()` or not, so what is uploaded only at the end is lost. A member's gate is the one
-  its `test:gate` runs, the one whose `command:` it is, or the one it is named after as `test <gate>`. A member that ran
+  its `test:suite` runs, the one whose `command:` it is, or the one it is named after as `test <gate>`. A member that ran
   and left no file is a warning at the step named after it. A failed early upload is a warning too and decides nothing
   about the steps after it. The job's comment names every test member with
   no early upload, or only part of one, and why: it is no gate, it is `test:accept` (every gate in one step), its gate
@@ -4353,8 +4434,8 @@ reader, and a report that quietly moved looks exactly like a report that does no
 
 **`<output>/logs/` is written by a run made of STEPS, not by every command.** Measured, because "on every
 run" and "on a step run" are two different promises: the run transcript is written by the step pipeline -
-the TUI and the headless runner - and by `test walk`; a step's own log is written when that step CRASHES,
-or when an operator saves it from the TUI's palette. A gate invoked straight from the CLI (`test unit`)
+the TUI and the headless runner - and by `test simplon-acceptance`; a step's own log is written when that step CRASHES,
+or when an operator saves it from the TUI's palette. A gate invoked straight from the CLI (`test price`)
 runs the command body and no pipeline, so it writes neither, and a product that has only ever run gates
 correctly finds no `logs/` directory at all. Reported by a consumer who upgraded, looked for it, and did
 not find it.
@@ -4385,8 +4466,9 @@ layout:
 ```
 
 **The directory template (si#936, for the whole repository since si#1366)**: what you author stands in
-`src/<technology>/<component>`, your suites in `tests/`, and at the root only what a tool looks for there. The
-technology names, the root list and the kernel's own places are tables on [the template's page](../../with-what/layout/).
+`src/<technology>/<component>`, with the unit and component tests of a component in its `tests/` and its packaging in
+`pkg/<kind>/`. The integration, system and acceptance tests stand in `tests/<level>`, and at the root only what a tool looks
+for there. The technology names, the root list and the kernel's own places are tables on [the template's page](../../with-what/layout/).
 
 It is four more keys, all optional. `template: 1` is the marker (the int
 `1`, nothing else: `"1"`, `true` and `2` are refused). The three maps say where something stands instead. A key is
@@ -4898,8 +4980,10 @@ interface, and you switch it on in Proxmox.
   DROP too. Write what is to stay into `firewall:`. Then, in Proxmox, **switch the container's firewall off first** and only then remove the
   rules, because a firewall without rules lets nobody in. Run again right away: until then nothing is filtered.
 - **The machine that runs the command has to get in**, at 22 for SSH and at 9443 for Portainer. A `firewall:` that opens one of them to
-  nobody is refused at load. After the change the run connects to both. When it gets no answer, it switches a firewall that was off
-  before the run off again. One that was on stays on: correct the rule and run again, which goes through Proxmox and not through the
+  nobody is refused at load. The run connects to 22 after the change. When it gets no answer, it switches a firewall that was off before
+  the run off again. It connects to 9443 once Portainer listens there: behind Proxmox's firewall a port where nothing listens may stay
+  silent, like one that is shut. Without an answer there the firewall stays on, because Portainer is installed by then. One that was on
+  before the run stays on in both cases: correct the rule and run again, which goes through Proxmox and not through the
   container. A run that is stopped while it connects leaves the new firewall on, and the next one takes it for one that was on before.
 - **The switch for the datacenter is yours.** Without it Proxmox applies no rule at all, and with it the firewall of every guest that has
   one. The kernel never sets it. When it is off, the run warns as soon as the container has its address, goes on, and is red at its end.

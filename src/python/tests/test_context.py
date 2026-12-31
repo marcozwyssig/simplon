@@ -17,7 +17,7 @@ commands:
 ci:
   test:
     tasks:
-      lint: { command: "lint" }
+      lint: { command: "lint", level: system, type: functional }
 """
 
 
@@ -76,7 +76,7 @@ def test_manifest_parses_and_validates_the_command_taxonomy(tmp_path):
     # assert: the CLI engine gets the parsed taxonomy - the product's own command, plus the baseline
     # commands the kernel's catalogue places in every product (`ctx.manifest()` always passes it, which
     # is exactly what makes the loop the platform's rather than each manifest's)
-    assert mf.groups["test"] == ("lint",)
+    assert mf.groups["test"] == ("report", "lint")
     assert mf.spec_for("test", "lint").help == "Lint the thing."
     assert mf.groups["support.git"][0] == "commit"
 
@@ -95,7 +95,7 @@ def test_manifest_names_the_file_when_the_document_does_not_parse(tmp_path):
     assert "line 3, column 8" in str(caught.value)
 
 
-_GROUPS_MANIFEST = "product: sample\nwords: 2\ngroups:\n  test:\n    tasks:\n      lint: { command: lint }\n"
+_GROUPS_MANIFEST = "product: sample\nwords: 2\ngroups:\n  test:\n    tasks:\n      lint: { command: lint, level: system, type: functional }\n"
 
 
 def test_the_cut_message_names_the_launchers_real_paths(monkeypatch, tmp_path):

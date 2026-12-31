@@ -53,14 +53,14 @@ ci:
   code:
     tasks:
       fmt: { command: "fmt" }
-      lint: { command: "lint" }
+      lint: { command: "lint", level: system, type: functional }
   build:
     tasks:
       build: { command: "build" }
   test:
     tasks:
-      unit: { command: "unit" }
-      all: { command: "all" }
+      unit: { command: "unit", level: unit, type: functional }
+      all: { command: "all", level: system, type: functional }
 cd:
   deploy:
     tasks:
@@ -258,15 +258,15 @@ ci:
       all: { help: "All.", depends_on: ["build toolchain", "lint lint", "pack pack"] }
   lint:
     tasks:
-      lint: { command: lint }
+      lint: { command: lint, level: system, type: functional }
   pack:
     tasks:
       pack: { command: pack }
       diff: { command: diff }
   test:
     tasks:
-      lint: { command: lint-tests }
-      pack: { command: pack-tests }
+      lint: { command: lint-tests, level: system, type: functional }
+      pack: { command: pack-tests, level: system, type: functional }
 support:
   tasks:
     toolchain: { command: pin }
@@ -364,7 +364,7 @@ ci:
   code:
     tasks:
       fmt: { command: "fmt" }
-      lint: { command: "lint", hidden: true }
+      lint: { command: "lint", level: system, type: functional, hidden: true }
   package:
     tasks:
       package: { command: "package", hidden: true }
@@ -665,9 +665,9 @@ commands:
 ci:
   test:
     tasks:
-      system: { command: "system" }
-      smoke: { command: "smoke" }
-      lint: { command: "lint" }
+      system: { command: "system", level: system, type: functional }
+      smoke: { command: "smoke", level: system, type: functional }
+      lint: { command: "lint", level: system, type: functional }
 """
 
 
@@ -730,8 +730,8 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
-      report: { command: "report" }
+      unit: { command: "unit", level: unit, type: functional }
+      report: { command: "report", level: system, type: functional }
   git:
     tasks:
       commit: { command: "commit" }
@@ -1216,18 +1216,18 @@ def test_every_group_the_shipped_catalogue_describes_renders_that_description():
     commands:
       one: { impl: "demo_impls:fmt", help: "One." }
     ci:
-      build:   { tasks: { one: { command: one } } }
-      test:    { tasks: { one: { command: one } } }
-      release: { tasks: { one: { command: one } } }
+      build:   { tasks: { one: { command: one, level: system, type: functional } } }
+      test:    { tasks: { one: { command: one, level: system, type: functional } } }
+      release: { tasks: { one: { command: one, level: system, type: functional } } }
     cd:
-      deploy:  { tasks: { one: { command: one } } }
-      monitor: { tasks: { one: { command: one } } }
+      deploy:  { tasks: { one: { command: one, level: system, type: functional } } }
+      monitor: { tasks: { one: { command: one, level: system, type: functional } } }
     support:
       groups:
         # si#1194: declared with help and no command, so it renders only where a product places a member
-        runner: { tasks: { one: { command: one } } }
+        runner: { tasks: { one: { command: one, level: system, type: functional } } }
         # si#1061: likewise
-        firn: { tasks: { one: { command: one } } }
+        firn: { tasks: { one: { command: one, level: system, type: functional } } }
     """
     sys.modules["demo_impls"] = _impls_module()
     try:
@@ -1301,7 +1301,7 @@ def test_a_group_default_groups_blurb_stays_its_namesake_members_help():
             help: "Produce the artefacts."
             tasks:
               build: { command: "build" }
-              lint: { command: "lint" }
+              lint: { command: "lint", level: system, type: functional }
         """
         app = typer.Typer(add_completion=False, no_args_is_help=True)
         cli.assemble(app, manifest.load(textwrap.dedent(text)), product="demo")

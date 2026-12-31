@@ -149,6 +149,24 @@ def test_the_spliced_block_still_loads_and_assembles(scaffolded):
     assert mf.tasks["build"]["compile"].impl == "simplon.tasks.toolchain_run:ToolchainRun"   # si#400 4c
 
 
+@pytest.mark.parametrize("language, version", [("cpp", "19"), ("java", "25"), ("dotnet", "9.0"), ("python", "3.12")])
+def test_the_tests_of_a_scaffolded_language_say_their_level_and_type(scaffolded, monkeypatch, language, version):
+    # `python` asks the launcher where the block is
+    monkeypatch.setattr(context, "_current", context.ProductContext("cppdemo", scaffolded.parent, scaffolded))
+    toolchain.scaffold(language, version=version)
+    unit = manifest_mod.load(scaffolded.read_text(encoding="utf-8"), catalogue=catalogue.load()).tasks["build"]["unit"]
+    assert (unit.level, unit.type) == (("unit",), ("functional",))
+
+
+def test_the_lines_for_a_firn_model_say_the_level_of_the_tests_too(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(context, "_current", context.ProductContext("demo", tmp_path, tmp_path / "src/firn/delivery/demo.firn"))
+    with pytest.raises(SystemExit):
+        toolchain._refuse_a_model("cpp", tmp_path / "demo.firn", "", {"build": {
+            "unit": {"command": "toolchain:run", "level": "unit", "type": "functional", "with": {"image": "x:1", "argv": ["ctest"]}}}})
+    printed = capsys.readouterr().out
+    assert 'level = "unit"' in printed and 'type = "functional"' in printed
+
+
 def test_a_shape_the_splice_cannot_place_is_refused_with_the_block_to_paste(tmp_path, monkeypatch,
                                                                             capsys):
     # arrange: `ci:` in flow style - legal YAML, and no line for the splice to insert after
@@ -230,7 +248,7 @@ def test_the_report_names_each_firn_command_with_its_phase(two_phases, capsys):
     toolchain.scaffold("firn", version="0.2.0")
 
     # assert
-    assert ("wrote 6 command(s) - test model, build model, test model-format, test model-verify, test manifest-model, "
+    assert ("wrote 6 command(s) - test model, build model, test model-format, test model-output, test manifest-model, "
             "support firn editor"
             in capsys.readouterr().out)
 

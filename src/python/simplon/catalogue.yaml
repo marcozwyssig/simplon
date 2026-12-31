@@ -32,6 +32,10 @@ groups:
         help: "Produce the artefacts"
       test:
         help: "Verify the artefacts"
+        tasks:
+          report:
+            command: "test:report"
+            advisory: true
       release:
         help: "Publish the artefacts"
   cd:
@@ -190,47 +194,57 @@ commands:
     params:
       enabled_env: { help: "the environment variable that switches the guard off with 0 (normally pinned with `with:`)", metavar: "NAME" }
       min_free_env: { help: "the environment variable with the free percentage below which it prunes (default 15)", metavar: "NAME" }
-  test:gate:
-    help: "Run a declared pytest suite against the running lab"
+  test:suite:
+    help: "Run a declared suite, or the tests in given directories\n\nWith name: an entry of suites: runs:. With paths: and requirements: these directories, in a venv simplon provisions."
     unattended: true
     passthrough_args: true
     params:
       name: { help: "the declared suite level to run (normally pinned per command with `with:`)" }
+      paths: { help: "the test directories, a list relative to the product root, run in ONE pytest invocation; a root with no tests is red" }
+      requirements: { help: "with `paths`: the requirements file installed into the venv, relative to the product root; pytest is added only when it does not bring it" }
+      config: { help: "with `paths`: optional pytest configuration, relative to the product root, passed as `-c`" }
+      timeout: { help: "with `paths`: seconds the pytest run may take (default 1800); a run past it is red" }
       binary: { help: "the `binary` artifact the suite runs against, exported as SIMPLON_BINARY (normally bound with `consumes:`)" }
   test:typecheck-python:
     help: "Type-check the product's Python sources with mypy\n\nRuns in the host venv: no Docker, no lab."
     unattended: true
+    level: [unit]
+    type: [maintainability]
     params:
       config: { help: "path to the mypy configuration, relative to `workdir` (default mypy.ini)" }
       workdir: { help: "directory mypy runs in, relative to the product root (default: the root)" }
       python: { help: "interpreter to run mypy with, relative to `workdir` (default: the host venv the CLI runs in)" }
-  test:unit:
-    help: "Run the product's pytest suite in a provisioned venv\n\nsimplon provisions the venv."
-    unattended: true
-    params:
-      paths: { help: "the test directories, a list relative to the product root, run in ONE pytest invocation; a root with no tests is red" }
-      requirements: { help: "the requirements file installed into the venv, relative to the product root; pytest is added only when it does not bring it" }
-      config: { help: "optional pytest configuration, relative to the product root, passed as `-c`" }
-      timeout: { help: "seconds the pytest run may take (default 1800); a run past it is red" }
   test:generated:
     help: "Check that every generated file is up to date\n\nRuns the command of each generated: entry. Fails if that changes the entry's files, or leaves a file git does not track. A firn output no entry names is test:model-verify's to find."
     unattended: true
+    level: [integration]
+    type: [maintainability]
   test:release-notes:
     help: "Check the releases page against tags and merges\n\nCompares the product's releases page with the tags and merges its repository carries."
     unattended: true
+    level: [integration]
+    type: [maintainability]
   test:stale-branch:
     help: "Check that HEAD does not undo the default branch's work\n\nFails if HEAD deletes a file origin's default branch changed after the fork, rewinds a submodule, or cannot be checked."
     unattended: true
+    level: [integration]
+    type: [maintainability]
   test:kernel-pins:
     help: "Check that both simplon pins name the same version\n\nCompares the orchestrator's simplon== pin with the tag in image.pin."
     unattended: true
+    level: [integration]
+    type: [maintainability]
   test:denylist:
-    help: "Check that no tracked file or path names a forbidden word\n\nScans the path names and contents git ls-files lists, case-insensitive. Red above the ceiling, red below it, red on a file it could not read."
+    help: "Check that no tracked or shipped file has a forbidden word\n\nScans the path names and contents git ls-files lists, or with consumes: { artifact: ... } every layer, file and archive of that artifact, case-insensitive. Red above the ceiling, red below it, red on a file it could not read."
     unattended: true
+    level: [unit]
+    type: [security]
     params:
       needles: { help: "the forbidden words, a list; each a string or a list of pieces joined with nothing, so the manifest need not spell it, or { needle, allow } with a case-sensitive regular expression for the occurrences that do not count" }
       ceiling: { help: "the number of occurrences still tolerated (default 0); a count below it is red too, to be lowered" }
-      exclude: { help: "paths left out, a list of { path, reason }; a path is a file or a directory, and one under which nothing is tracked is red" }
+      exclude: { help: "paths left out, a list of { path, reason }; a path is a file or a directory, and one under which nothing is found is red" }
+      limits: { help: "where the reading of an artifact ends without a count, { gigabytes, depth, hits }: unpacked in all (default 50), archives in archives (8), matches (100000)" }
+      artifact: { help: "the artifact to read instead of the tracked files (normally bound with `consumes:`)" }
   test:report:
     help: "Merge the unit results into one Allure report\n\nRenders the HTML archive from the shared Allure results."
     unattended: true
@@ -250,6 +264,8 @@ commands:
   test:manifest-model:
     help: "Validate this product's manifest as a firn model\n\nExports the manifest fresh as a firn model and validates it against the metamodel simplon ships."
     unattended: true
+    level: [integration]
+    type: [functional]
     params:
       image: { help: "the pinned firn image" }
       network: { help: "the docker network firn runs on (default 'none')" }
@@ -258,6 +274,8 @@ commands:
   test:walk:
     help: "Walk the acceptance scenarios with a person answering"
     unattended: false
+    level: [acceptance]
+    type: [functional]
     params:
       source: { help: "directory holding the .feature files, relative to the product root (default tests/acceptance)" }
       tags: { help: "walk only the scenarios carrying one of these tags (comma- or space-separated; default all)" }
@@ -266,6 +284,8 @@ commands:
   test:model:
     help: "Validate this product's firn model\n\nfirn's exit code passes through, named."
     unattended: true
+    level: [unit]
+    type: [maintainability]
     params:
       image: { help: "the pinned firn image" }
       cwd: { help: "the directory under the root where firn.toml is (a plain relative path)" }
@@ -276,6 +296,8 @@ commands:
   test:model-format:
     help: "Check that the firn model is formatted as firn fmt would"
     unattended: true
+    level: [unit]
+    type: [maintainability]
     params:
       image: { help: "the pinned firn image" }
       cwd: { help: "the directory under the root where firn.toml is (a plain relative path)" }
@@ -285,6 +307,8 @@ commands:
   test:model-verify:
     help: "Check that the committed files are what firn gen writes\n\nWrites nothing. Finds what test:generated does not: a generated file no generated: entry names, one no template produces any more, and a model or template file firn fmt would change. test:generated runs each entry's command and also finds drift in what firn does not write, and files git does not track."
     unattended: true
+    level: [integration]
+    type: [maintainability]
     params:
       image: { help: "the pinned firn image" }
       cwd: { help: "the directory under the root where firn.toml is (a plain relative path)" }
@@ -296,6 +320,8 @@ commands:
   test:model-projects:
     help: "Check every firn project of the repository\n\nRuns the steps in each project firn-workspace.toml lists, dependencies first, with one verdict per project. A project whose dependency failed is skipped, and the run is red. No project is red too."
     unattended: true
+    level: [unit]
+    type: [maintainability]
     params:
       image: { help: "the pinned firn image; for the step binary firn-builder, which has Gradle" }
       steps: { help: "what to run in each project, in the order given: of binary, validate, verify and fmt (which only checks). A project with Java functions needs binary before the others" }
@@ -305,6 +331,8 @@ commands:
   test:plantuml:
     help: "Check that every PlantUML diagram renders\n\nRenders each .puml file and each [plantuml] block of the .adoc files, and names the ones PlantUML refuses with file and line. No diagram found is red. An edge to an alias nobody defined is no error to PlantUML and is not found."
     unattended: true
+    level: [unit]
+    type: [maintainability]
     params:
       image: { help: "the pinned PlantUML image, one whose entrypoint is plantuml.jar (plantuml/plantuml)" }
       cwd: { help: "the directory under the root below which .puml and .adoc files are looked for (a plain relative path; default the root)" }
@@ -313,6 +341,8 @@ commands:
   test:asciidoc:
     help: "Check that every AsciiDoc document converts\n\nConverts each document with Asciidoctor, diagrams included, and names each message with file and line: a broken table, a missing include, a dead link, a missing diagram program. No document found is red."
     unattended: true
+    level: [unit]
+    type: [maintainability]
     params:
       image: { help: "the pinned Asciidoctor image, one with Ruby's asciidoctor and asciidoctor-diagram (asciidoctor/docker-asciidoctor)" }
       documents: { help: "the documents, a list of files or patterns relative to the product root (default '**/*.adoc'); a file another one includes whole is checked as its part, and an entry without a file is red" }
@@ -429,6 +459,8 @@ commands:
   test:image:
     help: "Run the container image and check that it answers"
     unattended: true
+    level: [component]
+    type: [functional]
     params:
       name: { help: "the image to run (normally pinned per command with `with:`)" }
       tag: { help: "the tag to run, when it is not the one the build derives" }
@@ -445,6 +477,8 @@ commands:
   test:image-provenance:
     help: "Check that the container image was built from this checkout\n\nCompares the labels the Dockerfile writes from REVISION with git. An image without the label, or a tree with uncommitted or untracked files, is red as `cannot tell`."
     unattended: true
+    level: [component]
+    type: [security]
     params:
       name: { help: "the image to ask (normally bound with `consumes:`)" }
       tag: { help: "the tag to ask, when it is not the one the build derives" }
@@ -475,6 +509,8 @@ commands:
   test:file:
     help: "Run a bare file in a pinned libc-free container\n\nFor the platform its file entry names."
     unattended: true
+    level: [component]
+    type: [functional]
     params:
       file: { help: "the file artifact to run, whose `platform:` names the platform (normally bound with `consumes:`)" }
       argv: { help: "the arguments to run it with, as one string" }
@@ -487,6 +523,8 @@ commands:
   test:host-file:
     help: "Run a bare file on this host\n\nFor a file whose platform is this host's, built here; writes the result record. It runs without the caller's PYTHONPATH and PYTHONHOME, and with the user site off (PYTHONNOUSERSITE=1)."
     unattended: true
+    level: [component]
+    type: [functional]
     params:
       file: { help: "the file artifact to run, whose `platform:` must be this host's (normally bound with `consumes:`)" }
       argv: { help: "the arguments to run it with, as one string" }
@@ -515,6 +553,8 @@ commands:
   test:host-msi:
     help: "Install a Windows installer on this host, run it, remove it\n\nSilently; a fresh shell finds the command on PATH and its --version says the tag; after the uninstall the file and the PATH entry are gone."
     unattended: true
+    level: [component]
+    type: [portability]
     params:
       file: { help: "the msi artifact to install, whose `platform:` must be this host's (normally bound with `consumes:`)" }
       tag: { help: "the tag `--version` must say, when it is not the version the checkout derives" }
@@ -523,6 +563,8 @@ commands:
   test:choco:
     help: "Install a Chocolatey package on this host, run it, remove it\n\nFrom the local package directory; a fresh shell finds the command on PATH and its --version says the tag; after choco uninstall the package, the file and the PATH entry are gone."
     unattended: true
+    level: [component]
+    type: [portability]
     params:
       file: { help: "the nuget artifact `build:choco-pack` wrote, whose `path:` holds the package (normally bound with `consumes:`)" }
       tag: { help: "the tag `--version` must say, when it is not the version the checkout derives" }
@@ -537,12 +579,16 @@ commands:
   test:directory:
     help: "Check a directory or built site before it is attached\n\nNon-empty, and an index.html at a site's root; records its archive's sha256."
     unattended: true
+    level: [component]
+    type: [functional]
     params:
       directory: { help: "the directory or site artifact to check (normally bound with `consumes:`)" }
       results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
   test:vsix:
     help: "Check a .vsix the way VS Code reads it on install\n\nAt the version the tag names; writes the result record."
     unattended: true
+    level: [component]
+    type: [portability]
     params:
       file: { help: "the vsix artifact to check (normally bound with `consumes:`)" }
       tag: { help: "the release tag vX.Y.Z whose version the package must carry; without it, the committed package.json's version" }
@@ -772,6 +818,8 @@ commands:
     help: "Build an empty project against the packed NuGet package\n\nIn the artifact's SDK image, from the package file itself; records its sha256."
     unattended: true
     token: github
+    level: [component]
+    type: [portability]
     params:
       name: { help: "the nuget artifact whose packed package to test (normally bound with `consumes:`)" }
       tag: { help: "the release tag vX.Y.Z whose version X.Y.Z to test; without it, the entry's `tag:` as written" }
@@ -803,6 +851,8 @@ commands:
   test:maven:
     help: "Check the staged Maven modules before they are uploaded\n\nEach declared module's jar and POM at the version; no sources or javadoc jar, no .java entry. Records every staged file."
     unattended: true
+    level: [component]
+    type: [portability]
     params:
       name: { help: "the maven artifact to check (normally bound with `consumes:`)" }
       tag: { help: "the release tag vX.Y.Z whose version X.Y.Z to check; without it, the entry's `tag:` as written" }
@@ -833,6 +883,8 @@ commands:
   test:homebrew-formula:
     help: "Audit the Homebrew formula in the pinned brew image\n\nAlso checks its sha256s and records the result."
     unattended: true
+    level: [component]
+    type: [portability]
     params:
       formula: { help: "the homebrew-formula artifact to check (normally bound with `consumes:`)" }
       wheel: { help: "the directory artifact holding the wheel the formula was rendered from (normally bound with `consumes:`)" }
@@ -851,6 +903,8 @@ commands:
     help: "Check the Homebrew formula of a native binary\n\nInstalls a twin on the binary's machine, or audits and fetches the formula in the brew image."
     unattended: true
     token: github
+    level: [component]
+    type: [portability]
     params:
       binary: { help: "the binary artifact the formula installs (normally bound with `consumes:`)" }
       formula: { help: "the homebrew-formula artifact to check, for `where: image` (normally bound with `consumes:`)" }
@@ -891,6 +945,8 @@ commands:
   test:wheel:
     help: "Install the wheel into a clean venv and run it\n\nRuns one command from the venv and records the result."
     unattended: true
+    level: [component]
+    type: [portability]
     params:
       wheel: { help: "the directory artifact holding exactly one .whl (normally bound with `consumes:`)" }
       results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
@@ -977,6 +1033,8 @@ commands:
   support:model-show:
     help: "Print the manifest\n\nAs YAML on stdout: the file, or what firn makes of the product's model."
     unattended: true
+    params:
+      hand_on: { help: "write it below build/ for a macOS or Windows job of the same workflow run" }
   support:model:
     help: "Write the validated manifest as a firn model"
     unattended: true
@@ -1005,4 +1063,4 @@ commands:
       inputs: { help: "files and directories the output is made from: nothing runs when they, the image and the line are as at the last green run and the declared output is there" }
       prepare: { help: "`{ argv: [...], inputs: [...], makes: [...] }`: a line for the same container that runs first when its inputs changed or what it makes is not there" }
       tools: { help: "programs the image has to have; without one the command is refused by name before it starts" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,5ec764ff17098e25]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,4a5ef385e2747032]

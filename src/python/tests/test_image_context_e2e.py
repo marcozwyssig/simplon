@@ -37,9 +37,9 @@ artifacts:
   baked: { kind: image, registry: localhost/si964, repository: baked, dockerfile: Dockerfile, context: .,
            platforms: [linux/amd64] }
 suites:
-  gates:
-    - { name: unit, command: unit-tests, results: clear, results_from: tests/allure-results }
-    - { name: integration, command: it-tests, results_from: 'tests/run*1' }
+  runs:
+    - { name: unit, level: unit, type: functional, command: unit-tests, results: clear, results_from: tests/allure-results }
+    - { name: integration, level: integration, type: functional, command: it-tests, results_from: 'tests/run*1' }
 """
 
 #: Large enough that streaming it would be seen, small enough for a unit of the suite.

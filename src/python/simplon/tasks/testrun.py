@@ -93,7 +93,7 @@ import shutil
 import signal
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import FrameType
@@ -101,11 +101,11 @@ from typing import Any, Callable
 
 import typer
 
-from simplon.manifest import context, launcherenv, layout, outputs, signatures
+from simplon.manifest import context, launcherenv, layout, outputs, signatures, testlevels
 from simplon.model import work
 from simplon.kernel import log, verdict
 from simplon.adapters import pyvenv
-from simplon.tasks import allure, runreport
+from simplon.tasks import allure, runreport, unittests
 from simplon.tasks import binary as compiled
 from simplon.kernel.awake import keep_awake
 from simplon.model.work import Task, resolve_ref
@@ -114,32 +114,6 @@ from simplon.kernel.verdict import GateVerdict, RunVerdict, Verdict
 
 # The manifest section this module owns.
 SECTION = "suites"
-
-#: The normed test LEVELS (si#283). A gate's `name:` is one of these, optionally followed by `-<suite>`:
-#: `unit`, `acceptance-ui`, `acceptance-dataplane`. The level says what a failure MEANS; the suffix says
-#: which runner produced it, which is a different question and the reason both exist.
-#:
-#: WHY A SET AT ALL. The kernel checked a gate's name against the product's own manifest and nothing
-#: else, so two products could spell one level differently and a third could put a way of REACHING the
-#: product where a level goes. `with-what/test-levels.md` taught `ui` as a level for months, because
-#: there was no list to check it against - the page's own defect, found by si#196.
-#:
-#: MEASURED BEFORE IT WAS WRITTEN, over all eight manifests this family can reach: `unit` three times,
-#: `system` three times, `acceptance-dataplane` and `acceptance-ui` once each - and `delivery`
-#: (agile-cockpit) and `artefact` (secure-windows-images) once each, which this set does not carry.
-#: `integration` is normed and used by nobody. Both of those facts are deliberate and both are published:
-#: a taxonomy that is only the union of what exists is a report, and a report cannot tell a product that
-#: `ui` is not a level.
-#:
-#: The same measurement dissolved the question the ticket asked about `component` and `boot`. They are
-#: not levels because they are not gates: netctl's manifest declares `system`, `acceptance-dataplane`
-#: and `acceptance-ui`, and the six prefixes the site quoted are its GRADLE SOURCE SETS. The one
-#: taxonomy the documentation had was a report about directory names.
-LEVELS = ("unit", "integration", "system", "acceptance")
-
-#: What separates a level from the suite of it that a product runs. One character, named because the
-#: rule depends on it: `acceptance-ui` is legal and `acceptanceui` is not.
-LEVEL_SUFFIX = "-"
 
 #: Where a run's outputs go when the manifest names no `reports:`. It was REQUIRED until every product
 #: had written the same line, which is the point at which a universal answer has been masquerading as a
@@ -192,7 +166,7 @@ SETUP_MARKER_ENV = "SIMPLON_SETUP_FAILED"
 
 #: si#447: the coordinate whose `binary` input port a command binds, and the two variables the suite reads the
 #: bound binary from - its absolute path and its `<os>/<arch>`. Unset when no binary is bound.
-GATE_COORDINATE = "test:gate"
+GATE_COORDINATE = "test:suite"
 BINARY_ENV = "SIMPLON_BINARY"
 BINARY_PLATFORM_ENV = "SIMPLON_BINARY_PLATFORM"
 #: The rc a setup failure gets when the thing that failed left none of its own - a suite that dropped the
@@ -246,7 +220,7 @@ SETUP_COMMAND_DETAIL = ("'{setup}' failed, so '{command}' never ran - which is w
 
 
 @dataclass(frozen=True)
-class Gate:
+class SuiteRun:
     """One test level, as the product's manifest declares it.
 
     Exactly one of `suite` (a pytest root the kernel runs), `impl` (a product-owned runner the kernel
@@ -293,6 +267,9 @@ class Gate:
     precondition: str = ""
     preamble: str = ""
     announce: str = ""
+    #: si#450: as written here alone; what a task says for it is `testlevels.of`'s to add.
+    level: tuple[str, ...] = ()
+    type: tuple[str, ...] = ()
 
     @property
     def clears(self) -> bool:
@@ -306,7 +283,7 @@ class Suites:
 
     reports: str
     filtered_results: str
-    gates: tuple[Gate, ...]
+    runs: tuple[SuiteRun, ...]
     merge: tuple[str, ...]
     parent_suite: str
     precondition: str = ""
@@ -325,17 +302,17 @@ class Suites:
         report step merges and (si#1114) the logs dir. si#964: `build:image` keeps them out of an image's build
         context."""
         named = [self.reports, posixpath.join(self.reports, self.filtered_results),
-                 *(gate.results_from for gate in self.gates), *self.merge, self.logs]
+                 *(gate.results_from for gate in self.runs), *self.merge, self.logs]
         return tuple(dict.fromkeys(path for path in named if path))
 
-    def gate(self, name: str) -> Gate:
+    def gate(self, name: str) -> SuiteRun:
         """The gate a command name addresses, or a loud error naming the section - a command bound to this
         module with no matching gate is a manifest typo, not a runtime condition to limp along with."""
-        for gate in self.gates:
+        for gate in self.runs:
             if gate.name == name:
                 return gate
-        raise ValueError(f"'{SECTION}.gates' declares no gate '{name}' "
-                         f"(declared: {', '.join(g.name for g in self.gates) or 'none'})")
+        raise ValueError(f"'{SECTION}.runs' declares no suite '{name}' "
+                         f"(declared: {', '.join(g.name for g in self.runs) or 'none'})")
 
 
 def _str(body: Mapping, key: str, where: str, *, required: bool = False) -> str:
@@ -349,41 +326,7 @@ def _str(body: Mapping, key: str, where: str, *, required: bool = False) -> str:
     return value.strip()
 
 
-def level_of(name: str) -> str:
-    """The normed level a gate name claims, or `""` when it claims none.
-
-    `unit` -> unit. `acceptance-ui` -> acceptance. `delivery` -> "". The split is on the FIRST separator,
-    so a suffix may itself carry one (`acceptance-ui-firefox` is still acceptance).
-    """
-    head = name.split(LEVEL_SUFFIX, 1)[0]
-    return head if head in LEVELS else ""
-
-
-def warn_off_the_norm(name: str, where: str) -> str:
-    """Say so when a gate's name is not a normed level, and hand back what was said.
-
-    A WARNING AND NOT A REFUSAL, decided before it was built. Two manifests this family can reach declare
-    a gate this set does not carry - `delivery` and `artefact` - and a norm that breaks an existing
-    manifest on upgrade is not shippable. The product is told; the run goes on.
-
-    The message names the SET rather than a guess at what was meant. A "did you mean" over four words is
-    a spelling correction pretending to be a taxonomy, and the two real cases are not misspellings of
-    anything: `artefact` tests a built OVA and `delivery` tests a pipeline, and only those products can
-    say which level that is.
-
-    It returns the text so the page quoting it can be pinned against the code that raises it rather than
-    against somebody's memory of it (si#136's rule, and the half si#196 had to repair by hand on that
-    very page).
-    """
-    said = (f"{where}: gate '{name}' is not one of the test levels ({', '.join(LEVELS)}). A level says "
-            f"what a failure MEANS; a suite of one is that level, a '-' and a name of your own "
-            f"('acceptance-ui'). Nothing is refused here - rename it, or say on the ticket why this "
-            f"product needs a level the platform does not carry")
-    log.warn(said)
-    return said
-
-
-def _gate(body: object, where: str) -> Gate:
+def _gate(body: object, where: str) -> SuiteRun:
     """One validated gate entry. Every rule names the offending key, and the exactly-one-kind lock is
     checked here so a half-declared level fails at load time rather than as a confusing empty pytest run.
 
@@ -394,10 +337,8 @@ def _gate(body: object, where: str) -> Gate:
     a body of its own, can the gate supply its parameters - lives in `_command` at run time, in one place,
     rather than half here and half there."""
     if not isinstance(body, Mapping):
-        raise ValueError(f"{where}: each gate must be a mapping")
+        raise ValueError(f"{where}: each suite must be a mapping")
     name = _str(body, "name", where, required=True)
-    if not level_of(name):
-        warn_off_the_norm(name, where)
     where = f"{where} ('{name}')"
     suite, impl = _str(body, "suite", where), _str(body, "impl", where)
     command = _str(body, "command", where)
@@ -436,7 +377,7 @@ def _gate(body: object, where: str) -> Gate:
         inert = ("junit", "args", "preamble") if impl else ("junit", "args")
         stray = [key for key in inert if key in body]
         if stray:
-            raise ValueError(f"{where}: {article} '{kind}' gate cannot declare "
+            raise ValueError(f"{where}: {article} '{kind}' suite cannot declare "
                              f"{', '.join(repr(k) for k in stray)} "
                              f"- the kernel only calls its runner for the rc")
     results = _str(body, "results", where) or APPEND
@@ -444,13 +385,13 @@ def _gate(body: object, where: str) -> Gate:
         raise ValueError(f"{where}: 'results' must be '{CLEAR}' or '{APPEND}', got '{results}'")
     junit = _str(body, "junit", where)
     if suite and not junit:
-        raise ValueError(f"{where}: a pytest gate must declare its own 'junit' file name")
-    return Gate(name=name, suite=suite, impl=impl, command=command, results=results,
+        raise ValueError(f"{where}: a pytest suite must declare its own 'junit' file name")
+    return SuiteRun(name=name, suite=suite, impl=impl, command=command, results=results,
                 results_from=_str(body, "results_from", where), junit=junit,
                 args=bool(body.get("args", False)),
                 precondition=_str(body, "precondition", where),
                 preamble=_str(body, "preamble", where),
-                announce=_str(body, "announce", where))
+                announce=_str(body, "announce", where), **testlevels.kind_of(body)._asdict())
 
 
 def declared(data: Mapping[str, object], source: str = "manifest") -> Suites:
@@ -477,28 +418,28 @@ def declared(data: Mapping[str, object], source: str = "manifest") -> Suites:
                    else declared_layout.reports)
     filtered = _str(section, "filtered_results", f"{source}: '{SECTION}'") or f"{RESULTS}-filtered"
 
-    raw_gates = section.get("gates")
-    if not isinstance(raw_gates, (list, tuple)) or not raw_gates:
-        raise ValueError(f"{source}: '{SECTION}.gates' must be a non-empty list, in the order they run")
-    gates = tuple(_gate(body, f"{source}: '{SECTION}.gates[{i}]'") for i, body in enumerate(raw_gates))
+    raw_runs = section.get("runs")
+    if not isinstance(raw_runs, (list, tuple)) or not raw_runs:
+        raise ValueError(f"{source}: '{SECTION}.runs' must be a non-empty list, in the order they run")
+    gates = tuple(_gate(body, f"{source}: '{SECTION}.runs[{i}]'") for i, body in enumerate(raw_runs))
     names = [gate.name for gate in gates]
     if len(set(names)) != len(names):
-        raise ValueError(f"{source}: '{SECTION}.gates' declares a duplicate gate name")
+        raise ValueError(f"{source}: '{SECTION}.runs' names a suite twice")
     # The passthrough args belong to ONE gate. Two would each receive the same `-k <expr>` verbatim, and
     # an expression written for one suite filters a different suite down to nothing while still reporting
     # green - a partial run that does not look like one.
     taking = [gate.name for gate in gates if gate.args]
     if len(taking) > 1:
-        raise ValueError(f"{source}: at most one gate may declare args: true; got {taking}")
+        raise ValueError(f"{source}: at most one suite may declare args: true; got {taking}")
     clearing = [gate.name for gate in gates if gate.clears]
     if len(clearing) != 1:
-        raise ValueError(f"{source}: exactly one gate must declare results: {CLEAR} "
-                         f"(the first one to run); got {clearing or 'none'}. Any gate may carry it, an "
-                         f"'impl' one included - that gate then opens the run's results dir without "
+        raise ValueError(f"{source}: exactly one suite must declare results: {CLEAR} "
+                         f"(the first one to run); got {clearing or 'none'}. Any suite may carry it, an "
+                         f"'impl' one included - that suite then opens the run's results dir without "
                          f"writing into it.")
     if not gates[0].clears:
-        raise ValueError(f"{source}: '{clearing[0]}' clears the shared results but is not the FIRST gate; "
-                         f"a later clear deletes what the gates before it wrote")
+        raise ValueError(f"{source}: '{clearing[0]}' clears the shared results but is not the FIRST suite; "
+                         f"a later clear deletes what the suites before it wrote")
 
     report = section.get("report") or {}
     if not isinstance(report, Mapping):
@@ -517,7 +458,7 @@ def declared(data: Mapping[str, object], source: str = "manifest") -> Suites:
     if logs_command and not logs:
         raise ValueError(f"{source}: '{SECTION}.logs_command' names the command that writes the logs, and nothing "
                          f"says where it leaves them: add '{SECTION}.logs', the directory")
-    return Suites(reports=reports, filtered_results=filtered, gates=gates,
+    return Suites(reports=reports, filtered_results=filtered, runs=gates,
                   merge=tuple(entry.strip() for entry in merge),
                   parent_suite=_str(report, "parent_suite", f"{source}: '{SECTION}.report'") or "Unit",
                   precondition=_str(section, "precondition", f"{source}: '{SECTION}'"),
@@ -574,7 +515,7 @@ def _hook(ref: str, where: str) -> Callable[..., int]:
     return call
 
 
-def _setup(gate: Gate, ref: str, stage: str) -> Callable[[], int]:
+def _setup(gate: SuiteRun, ref: str, stage: str) -> Callable[[], int]:
     """One of a gate's setup hooks, resolved BY THE GATE'S KIND (si#106).
 
     A command gate's hooks are commands and every other gate's are "module:function" refs, and the choice
@@ -582,7 +523,7 @@ def _setup(gate: Gate, ref: str, stage: str) -> Callable[[], int]:
     gives: a hook is a hook whether it is a precondition or a preamble, and two call sites that answer
     this question separately are two answers waiting to disagree.
     """
-    at = f"gates.{gate.name}.{stage}"
+    at = f"runs.{gate.name}.{stage}"
     return _command(ref, at) if gate.command else _hook(ref, at)
 
 
@@ -633,9 +574,9 @@ class GateContext:
     def __getattr__(self, name: str) -> object:
         if name.startswith("__") and name.endswith("__"):
             raise AttributeError(name)
-        raise ValueError(f"{self.where or 'a gate'}: '{self.command_path}' reads 'ctx.{name}' off its "
-                         f"CLI context, and a gate is not a CLI invocation - it has a command path and "
-                         f"no command line, so there is nothing true to answer with. A command a gate "
+        raise ValueError(f"{self.where or 'a suite'}: '{self.command_path}' reads 'ctx.{name}' off its "
+                         f"CLI context, and a suite is not a CLI invocation - it has a command path and "
+                         f"no command line, so there is nothing true to answer with. A command a suite "
                          f"backs may read only 'ctx.command_path'.")
 
 
@@ -682,17 +623,17 @@ def _command(path: str, where: str) -> Callable[[], int]:
                          f"(declared: {known or 'none'})")
     if not isinstance(spec, Task):
         raise ValueError(f"{where}: '{path}' plans other commands and runs no body of its own, so there "
-                         f"is no single rc for a gate to report - name one of the tasks it plans")
+                         f"is no single rc for a suite to report - name one of the tasks it plans")
     if spec.depends_on:
         # si#1126: a leaf that plans runs its plan when it is typed; called here, in process, it would run its
         # body without what it plans - a rc about a different thing than the command a person runs.
-        raise ValueError(f"{where}: '{path}' plans {', '.join(spec.depends_on)} before its own command, and a gate "
+        raise ValueError(f"{where}: '{path}' plans {', '.join(spec.depends_on)} before its own command, and a suite "
                          f"calls a body in this process without its plan - name one of the tasks it plans, "
                          f"or the task alone that runs its command")
     body = work.body_of(spec, where=f"{where} ('{path}')")
     pinned = dict(spec.with_ or {})
     if _runs_gates(body):
-        raise ValueError(f"{where}: '{path}' is the command that RUNS the gates, so a gate naming it "
+        raise ValueError(f"{where}: '{path}' is the command that RUNS the suites, so a suite naming it "
                          f"would run itself until the interpreter stopped it - name the command whose "
                          f"rc this level is about instead")
     bindable = signatures.bindable(body)
@@ -715,7 +656,7 @@ def _command(path: str, where: str) -> Callable[[], int]:
                and (p.required or isinstance(p.default, typer.models.ParameterInfo))]
     if missing:
         raise ValueError(f"{where}: '{path}' needs {', '.join(missing)}, which its `with:` does not pin - "
-                         f"a gate has no command line to supply them on, so pin them there")
+                         f"a suite has no command line to supply them on, so pin them there")
 
     # A body's leading context is supplied HERE and never through `pinned`: `signatures.bindable` drops
     # it, so it is not a parameter a `with:` block may name, and a manifest that named it would be
@@ -848,7 +789,7 @@ def _say_merge(merged: allure.Merge, label: str = "per-module results") -> None:
      or merged.self_sourced else log.ok)(f"{label}: {merged.line}")
 
 
-def _harvested(gv: GateVerdict, gate: Gate, cfg: Suites, results: str, since: float) -> GateVerdict:
+def _harvested(gv: GateVerdict, gate: SuiteRun, cfg: Suites, results: str, since: float) -> GateVerdict:
     """Merge what THIS gate's runner wrote into this run's results, and refuse a green gate that
     contributed nothing (si#133).
 
@@ -928,7 +869,7 @@ def _started() -> float:
     return float(int(time.time()))
 
 
-def _assessed(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
+def _assessed(gate: SuiteRun, cfg: Suites, extra: list[str], *, filtered: bool,
               earlier: tuple[GateVerdict, ...] = ()) -> GateVerdict:
     """Run ONE gate and say not only whether it was red but whether it was red ABOUT anything (#30).
 
@@ -1011,8 +952,8 @@ def _assessed(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
         # discovered HERE - and a gate that clears would otherwise have deleted the last real run's
         # archive on the way to raising about a typo. Nothing is emptied for a gate that cannot start.
         setup = _setup(gate, gate.preamble, "preamble") if gate.preamble else None
-        runner = (_hook(gate.impl, f"gates.{gate.name}.impl") if gate.impl
-                  else _command(gate.command, f"gates.{gate.name}.command"))
+        runner = (_hook(gate.impl, f"runs.{gate.name}.impl") if gate.impl
+                  else _command(gate.command, f"runs.{gate.name}.command"))
         if gate.clears:
             _clear_results(results, reports)
         # NOT `verdict.of_subprocess`: this rc is a Python callable's return value, not a child's wait
@@ -1053,7 +994,7 @@ def _assessed(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
                                       else COMMAND_DETAIL.format(command=gate.command)),
                           gate, cfg, results, since)
 
-    log.info(gate.announce or f"{gate.name} gate: {gate.suite} against the running lab")
+    log.info(gate.announce or f"{gate.name}: {gate.suite} against the running lab")
     suite_dir = str(context.current().root / gate.suite)
     if layout.declared(context.current().manifest_data()).templated:
         # si#936: the venv leaves the source tree; one per suite, the path flattened so two suites never share.
@@ -1106,6 +1047,8 @@ def _assessed(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
     gv = verdict.of_pytest(gate.name, rc)
     if not gv.verdict.ran:
         return _written(gv, results, earlier, filtered)
+    if gv.ok and (looked := verdict.looks_only(extra)):
+        return _written(replace(gv, detail=f"`{looked}` ran no test, so this says nothing about the product"), results, earlier, filtered)
     log.ok(f"{gate.name} results written to {results}")
     # AFTER the checks above, deliberately: a suite that was shot reported nothing and a suite whose
     # own setup broke never ran, so neither has results to be judged on and both would meet an empty
@@ -1116,7 +1059,7 @@ def _assessed(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
 #: What a gate a stop ended says (si#667). `killed` is the outcome that already means "ended by a signal,
 #: reported nothing about the product"; this names WHERE the signal came from, because the default sentence
 #: is written for a suite that was shot and here the whole run was asked to stop.
-STOPPED_DETAIL = "the run was stopped while this gate ran, so this says nothing about the product"
+STOPPED_DETAIL = "it was stopped while it ran, so this says nothing about the product"
 
 
 class _Stopped(BaseException):
@@ -1139,7 +1082,7 @@ def _writing_results() -> Iterator[None]:
         raise
 
 
-def assess_gate(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
+def assess_gate(gate: SuiteRun, cfg: Suites, extra: list[str], *, filtered: bool,
                 earlier: tuple[GateVerdict, ...] = ()) -> GateVerdict:
     """Run ONE gate and leave its own record beside its JUnit report (si#1165, `verdict.write_gate_record`).
 
@@ -1151,8 +1094,8 @@ def assess_gate(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
     verdict.clear_gate_record(reports, gate.name, filtered=filtered)
     # si#1368: the gate's results for the one report of the run; an exploratory run is quarantined and hands nothing in.
     results = Path(results_dir(cfg, filtered=filtered))
-    level = runreport.Entry(gate.name, level_of(gate.name), gate.name, ())
-    handin = None if filtered else runreport.begin(level, cfg=cfg, results=results, search=not gate.suite)
+    level = next(entry for entry in runreport.entries(context.current().manifest(), cfg) if entry.slug == gate.name)
+    handin = None if filtered else runreport.begin(level, cfg=cfg, results=results, search=not (gate.suite or gate.results_from))
     try:
         gv = _stoppable(gate, cfg, extra, filtered=filtered, earlier=earlier)
     except BaseException as raised:  # left open, the next level of this process would write into this one's hand-in
@@ -1164,7 +1107,7 @@ def assess_gate(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
     return gv
 
 
-def _stoppable(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
+def _stoppable(gate: SuiteRun, cfg: Suites, extra: list[str], *, filtered: bool,
                earlier: tuple[GateVerdict, ...] = ()) -> GateVerdict:
     """Run ONE gate (`_assessed` says how) and, when a stop ends it, RECORD it before the stop goes on.
 
@@ -1242,7 +1185,7 @@ def _written(gv: GateVerdict, results: str, earlier: tuple[GateVerdict, ...], fi
     return gv
 
 
-def run_gate(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool) -> int:
+def run_gate(gate: SuiteRun, cfg: Suites, extra: list[str], *, filtered: bool) -> int:
     """Run ONE gate and return its rc - `assess_gate` for a caller that only wants the exit code.
 
     The rc stays exactly what it was before #30: zero or not, with no reserved value carrying the reason.
@@ -1375,11 +1318,11 @@ def accept(extra: list[str], cfg: Suites | None = None) -> int:
             return rc
     if filtered:
         _warn_filtered(cfg)
-    log.info(f"accept: running the lab-based suites ({' + '.join(g.name for g in cfg.gates)} + report)")
+    log.info(f"accept: running the lab-based suites ({' + '.join(g.name for g in cfg.runs)} + report)")
     verdicts: list[GateVerdict] = []
-    step = cfg.gates[0].name
+    step = cfg.runs[0].name
     try:
-        for gate in cfg.gates:
+        for gate in cfg.runs:
             step = gate.name
             verdicts.append(assess_gate(gate, cfg, extra if gate.args else [], filtered=filtered,
                                         earlier=tuple(verdicts)))
@@ -1452,7 +1395,8 @@ def _warn_filtered(cfg: Suites) -> None:
 # shared by several commands cannot carry per-command help in its docstring, so `simplon.cli.assemble`
 # takes the help from each command's manifest `help:` instead; that is the product's own wording anyway.
 
-def gate(ctx: typer.Context, name: str = "", binary: str = "") -> int:
+def gate(ctx: typer.Context, name: str = "", binary: str = "", paths: Sequence[str] = (), requirements: str = "",
+         config: str = "", timeout: int = unittests.UNIT_TIMEOUT) -> int:
     """Run one declared test level against the running lab. Which suite that is, where its results go and
     whether it clears or appends to the shared allure results comes from the product manifest's `suites`
     section; trailing args reach pytest verbatim where the level declares `args: true`.
@@ -1464,7 +1408,7 @@ def gate(ctx: typer.Context, name: str = "", binary: str = "") -> int:
     THE `or ctx.info_name` FALLBACK SURVIVED THE FLAT FORM'S DELETION (si#33), and deliberately - the
     docstring here used to say plan 3 would take it along. It would have been the wrong deletion. The
     fallback exists for a command that does not PIN `name`, and that is still a legal command in the tree
-    form: `unit: { task: "test:gate" }` with no `with:` names its suite by the only thing it has, the name
+    form: `unit: { task: "test:suite" }` with no `with:` names its suite by the only thing it has, the name
     it was invoked as. What went with the flat form is the reason the fallback used to be called
     transitional, not the case it answers.
 
@@ -1482,7 +1426,12 @@ def gate(ctx: typer.Context, name: str = "", binary: str = "") -> int:
     platform in `BINARY_PLATFORM_ENV`. The suite reads them itself: the kernel does not know how a product's
     tests start a binary, and an environment variable is how this gate already speaks to its suite
     (`SETUP_MARKER_ENV`).
+
+    WITH `paths` it runs those directories instead (`simplon.tasks.unittests`, si#450): no `suites:`, no lab. The loader
+    refuses a task that mixes the two, and neither has an option for what only the other takes (`testlevels.left_out`).
     """
+    if paths or requirements:
+        return unittests.run(paths, requirements, config, timeout, ctx.args)
     if binary:
         ready = compiled.for_this_host(binary, GATE_COORDINATE, "binary")
         if ready is None:

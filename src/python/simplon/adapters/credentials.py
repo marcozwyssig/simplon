@@ -3,11 +3,11 @@
 WHY A LIBRARY AND NOT A PRODUCT'S BUSINESS. Every product that reaches a protected repository faces the
 same three decisions, and getting any of them wrong is expensive in a way that is invisible until it
 happens: whether to ask at all, where the answer may be written, and what to do when there is nobody to
-ask. asbundle reached them first, for the Actifsource Enterprise P2 repository; the NEXT product to need
+ask. asbundle reached them first, for a vendor's protected P2 repository; the NEXT product to need
 a password should inherit the answers rather than rediscover them.
 
-THE CONVENTION. A credential is named by a PREFIX. `ACTIFSOURCE` means `ACTIFSOURCE_USER` and
-`ACTIFSOURCE_PASSWORD`, and a manifest names the prefix instead of holding a secret - so the file says
+THE CONVENTION. A credential is named by a PREFIX. `VENDOR` means `VENDOR_USER` and
+`VENDOR_PASSWORD`, and a manifest names the prefix instead of holding a secret - so the file says
 WHERE the credential lives and has no field one could be written into. A product repository leaked a
 token out of a committed YAML file once; leaving no such field is what stops that repeating.
 

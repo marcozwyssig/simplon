@@ -61,6 +61,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     outputs:
+      attempt: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
       commit: ${{ steps.commit.outputs.commit }}
       newest: ${{ steps.newest.outputs.newest }}
     permissions:
@@ -72,6 +73,8 @@ jobs:
     # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_TEST_JOB: release
+      DELIVERY_TEST_ATTEMPT: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
       DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
@@ -286,7 +289,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.32.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -666,6 +669,17 @@ jobs:
         run: |
           echo "dry run: no draft, no tag pushed, nothing published. The notes for $RELEASE_VERSION:"
           cat build/release/notes.md
+      # si#1368: the results of the test levels of this job, for the one report the job `test-report`
+      # makes. A failed upload is named there and never changes this job's verdict.
+      - name: Hand the test results to the report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-release-release-${{ github.run_attempt }}
+          path: build/reports/levels/
+          if-no-files-found: warn
+          retention-days: 7
 
   # si#789: the release's producers, run once more on the tag after `release` cut it (design 4.3):
   # the build and test leaves whose artifact a step of this workflow consumes, and the tests whose evidence
@@ -675,12 +689,16 @@ jobs:
   artifacts:
     runs-on: ubuntu-latest
     needs: release
+    outputs:
+      attempt: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
     permissions:
       contents: read
       packages: read
     timeout-minutes: 120
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_TEST_JOB: artifacts
+      DELIVERY_TEST_ATTEMPT: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -905,7 +923,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.32.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -1074,6 +1092,17 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ inputs.dry_run && 1 || 7 }}
           overwrite: true
+      # si#1368: the results of the test levels of this job, for the one report the job `test-report`
+      # makes. A failed upload is named there and never changes this job's verdict.
+      - name: Hand the test results to the report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-release-artifacts-${{ github.run_attempt }}
+          path: build/reports/levels/
+          if-no-files-found: warn
+          retention-days: 7
 
   # si#916: `release pypi` promotes what this run built, in a job of its own: a publishing command of the
   # release group that `release all` does not plan. It waits for `release` and `artifacts`, so its checkout
@@ -1321,7 +1350,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.32.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -1818,7 +1847,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.32.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -2372,7 +2401,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.32.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -2591,6 +2620,8 @@ jobs:
       - artifacts
       - pypi
     if: needs.release.outputs.newest == 'true'
+    outputs:
+      attempt: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
     permissions:
       contents: read
       packages: read
@@ -2599,6 +2630,8 @@ jobs:
     # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_TEST_JOB: homebrew-tap
+      DELIVERY_TEST_ATTEMPT: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
       DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
@@ -2823,7 +2856,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.32.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -3112,18 +3145,33 @@ jobs:
         env:
           GH_APP_TOKEN: ${{ steps.app-token-8.outputs.token }}
         run: exec ./simplon.sh release homebrew-tap
+      # si#1368: the results of the test levels of this job, for the one report the job `test-report`
+      # makes. A failed upload is named there and never changes this job's verdict.
+      - name: Hand the test results to the report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-release-homebrew-tap-${{ github.run_attempt }}
+          path: build/reports/levels/
+          if-no-files-found: warn
+          retention-days: 7
 
   # The website, built by `build docs` (`website: by:`) and uploaded into the run for the `pages` job. It
   # waits for `release` and for `pypi`, the jobs that write a `published` artefact (si#916), so the site
   # never documents a version they have not published, and a job that publishes nothing the site describes
-  # cannot skip it by failing. The upload is the LAST step (si#851): no step after it can turn this job red
-  # with the artifact already made, so a rerun of this job never meets an upload of its own. It reads the
-  # checkout and writes nothing outside the run; the Pages rights are the `pages` job's.
+  # cannot skip it by failing. It waits for `push-image` too, which publishes what a command of this job
+  # reads (si#1458), so the site never names what nobody can fetch. The upload is the LAST step (si#851): no
+  # step after it can turn this job red with the artifact already made, so a rerun of this job never meets
+  # an upload of its own. It reads the checkout and writes nothing outside the run; the Pages rights are the
+  # `pages` job's.
   docs:
     runs-on: ubuntu-latest
     needs:
       - release
       - pypi
+      - push-image
+      - artifacts
     if: needs.release.outputs.newest == 'true'
     outputs:
       newest: ${{ steps.newest.outputs.newest }}
@@ -3357,7 +3405,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.32.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -3406,6 +3454,144 @@ jobs:
           done
           echo "the login is gone with $config: no later step of this job holds the run's token"
           exit "$refused"
+      # si#344 C.4: 'dist' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/simplon-received-dist
+      # si#1311: what crosses is a file another job wrote, after that job ran a build. So it is downloaded into a
+      # directory of its own, and only the one archive expected there is taken from it. The archive is unpacked in an empty directory, and only the declared path goes on into this checkout;
+      # whatever else it holds stays behind. The step is red when the download holds anything but that archive, when a part
+      # of the declared path is a link, when the path holds anything but files, directories and links, or when a link
+      # in it leads out of it. This says nothing about what the files contain: that is the consuming step's to check,
+      # against the test record it reads.
+      - name: Take dist into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-dist
+          HANDOFF_ARCHIVE: simplon-handoff-dist.tar
+          HANDOFF_PATH: dist
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
+      # si#344 C.4: 'kernel-oci' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kernel-oci
+          path: ${{ runner.temp }}/simplon-received-kernel-oci
+      - name: Take kernel-oci into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-kernel-oci
+          HANDOFF_ARCHIVE: simplon-handoff-kernel-oci.tar
+          HANDOFF_PATH: build/image
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
       # si#491 decision 5, on a REHEARSAL only: the release job's own cut. A dry run pushes no
       # tag, and without it the site would be built for a version the checkout does not carry.
       - name: Cut the tag in this checkout
@@ -3512,3 +3698,281 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
         if: ${{ !inputs.dry_run }}
+
+  # si#450: one report for this release. Its tests run in several jobs, so each hands its results on and this
+  # job, after all of them and also when one is red, renders one report by level. Nothing waits for it: what is published
+  # was decided by the jobs before it.
+  test-report:
+    runs-on: ubuntu-latest
+    needs:
+      - release
+      - artifacts
+      - homebrew-tap
+    if: '${{ !cancelled() }}'
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 20
+    env:
+      DELIVERY_TEST_ATTEMPT: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
+      DELIVERY_TEST_PLAN: '[{"name": "release", "needs": "release", "output": "attempt", "levels": ["test-maven-m2"]},
+        {"name": "artifacts", "needs": "artifacts", "output": "attempt", "levels": ["test-image", "test-wheel"]},
+        {"name": "homebrew-tap", "needs": "homebrew-tap", "output": "attempt", "levels": ["test-homebrew-formula"]}]'
+      DELIVERY_TEST_NEEDS: ${{ toJSON(needs) }}
+    steps:
+      # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
+      # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
+      # handler, and on a machine that outlives the job the container runs on - into the next job's checkout,
+      # which actions/checkout is about to clean. So this runs FIRST, before the checkout.
+      #
+      # It removes a container only when BOTH hold: it carries `simplon.run=simplon`, the label the kernel puts on
+      # every container it starts for this product, and one of its bind mounts lies in this job's workspace. The
+      # runner runs one job at a time and this step runs before this job has started anything, so such a
+      # container is an orphan by definition; a container of another checkout or of a developer's gate on the
+      # same daemon mounts something else and is left alone. A mount given through a symlink is not matched.
+      #
+      # Three outcomes, kept apart: removed (each one named), nothing to remove (green, says 0), and could not
+      # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
+      # because the job's own first docker step meets the same daemon and says why.
+      #
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
+      # `rm --force` fails the step: it would be writing into this job's checkout.
+      - name: Remove the containers a cancelled job left running
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
+            exit 0
+          fi
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
+          if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
+            echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 0
+          fi
+          rm -f "$err"
+          # Gone only when docker SAYS so: a `ps` that fails is not an empty answer.
+          gone() { out="$("$d" ps --all --quiet --no-trunc --filter "id=$1" 2>/dev/null)" && [ -z "$out" ]; }
+          removed=0
+          left=0
+          for id in $ids; do
+            if ! sources="$("$d" inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' "$id" 2>/dev/null)"; then
+              gone "$id" && continue
+              echo "::error::could not read the mounts of container $id, so it was neither kept nor removed knowingly"
+              left=$((left + 1))
+              continue
+            fi
+            printf '%s' "$sources" | awk -v ws="$ws" '$0 == ws || index($0, ws "/") == 1 { hit = 1 } END { exit !hit }' || continue
+            echo "orphan: $("$d" inspect --format '{{.Name}} {{.Config.Image}} started {{.State.StartedAt}}' "$id" 2>/dev/null || echo "$id")"
+            "$d" rm --force "$id" >/dev/null 2>&1 || true
+            waited=0
+            until gone "$id" || [ "$waited" -ge 10 ]; do sleep 1; waited=$((waited + 1)); done
+            if gone "$id"; then
+              echo "  removed"
+              removed=$((removed + 1))
+            else
+              echo "::error::orphan $id is still there 10 s after docker rm --force"
+              left=$((left + 1))
+            fi
+          done
+          echo "$removed orphaned container(s) removed"
+          if [ "$left" -ne 0 ]; then
+            echo "::error::$left orphaned container(s) could not be removed; they would write into this job's checkout"
+            exit 1
+          fi
+      # si#991 (si#899, netctl#478): a container that ran as root leaves root-owned files in the
+      # workspace, and on a machine that outlives the job the next job's actions/checkout dies in its own
+      # cleanup with EACCES. Removing the container (the step above) does not give its files back, and a
+      # product step after the checkout comes too late. So this runs before the checkout, wherever the reap
+      # runs, and the product writes nothing.
+      #
+      # It acts only when `find` names a path in the workspace that the runner's user does not own, and then
+      # gives the whole workspace back to that user with `sudo -n chown -hR` (`-h`: a link is changed, never
+      # what it points at). Three outcomes, kept apart: nothing to reclaim (green, says so), reclaimed (green,
+      # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
+      # path still foreign after the chown - which fails here, naming the way out, rather than three steps
+      # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
+      - name: Reclaim the workspace from files another user left
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          me="$(id -u):$(id -g)"
+          uid="$(id -u)"
+          if [ ! -e "$ws" ]; then
+            echo "nothing to reclaim: $ws does not exist yet"
+            exit 0
+          fi
+          # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
+          # A `find` that fails before it names anything is not an empty answer.
+          if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
+            echo "::error::the workspace was NOT looked through for files another user left: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 1
+          fi
+          if [ -z "$first" ]; then
+            rm -f "$err"
+            echo "nothing to reclaim: every path in $ws belongs to uid $uid"
+            exit 0
+          fi
+          echo "not owned by uid $uid: $(ls -ld "$first" 2>/dev/null || echo "$first")"
+          if ! sudo -n chown -hR "$me" "$ws" 2>"$err"; then
+            echo "::error::$ws holds files another user left (first: $first), and the runner's user cannot take them back: 'sudo -n chown' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            echo "::error::actions/checkout would fail on them with EACCES. Way out: give the runner's user passwordless sudo for chown on this machine, or run 'sudo chown -hR $me $ws' by hand"
+            rm -f "$err"
+            exit 1
+          fi
+          rm -f "$err"
+          if left="$(find "$ws" ! -user "$uid" -print -quit 2>/dev/null)" && [ -z "$left" ]; then
+            echo "reclaimed: every path in $ws now belongs to $me"
+            exit 0
+          fi
+          echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
+          exit 1
+      # An empty `ref:` would check out the run's own commit rather than the one handed on, and actions/checkout does not refuse it (si#1170).
+      - name: The commit to check out is named
+        env:
+          CHECKOUT_REF: ${{ needs.release.outputs.commit }}
+        run: |
+          if [ -z "$CHECKOUT_REF" ]; then
+            echo "::error::no commit to check out: the job that names it handed on nothing, and an empty ref would check out the run's own commit instead. Re-run the whole run"
+            exit 1
+          fi
+      # The full history, and it is a precondition rather than an optimisation.
+      # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
+      # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
+      # by the generator rather than declared per job, so a workflow written later inherits the
+      # rule instead of somebody having to remember it.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          ref: '${{ needs.release.outputs.commit }}'
+          # si#622: the job's token is not left in .git/config for every step, build and tests
+          # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
+          persist-credentials: false
+      # si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image, and a
+      # private image pulls only with a login. So this stands before the job's first start: it logs in with the run's own
+      # token, pulls that image and any the job's leaves run from ghcr.io, and deletes the login before it ends (si#1135):
+      # a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and nothing exported to a later
+      # step. The later steps find the images on the daemon. A pull that fails is red here, named, with the way out.
+      - name: Pull the images this job runs from ghcr.io with the run's token, and keep no login
+        id: prepare_registry
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.32.0
+        run: |
+          set -euo pipefail
+          if [ -z "${IMAGES//[[:space:]]/}" ]; then
+            echo "::error::the step \"Pull the images this job runs from ghcr.io with the run's token, and keep no login\" was handed no image to pull: the kernel renders it only for a job whose leaves name an image the manifest pins on ghcr.io, so this is a defect of the generated workflow - regenerate it, and report it if it stays"
+            exit 1
+          fi
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
+          trap 'rm -rf "$config"' EXIT
+          chmod 700 "$config"
+          if [ -d "$own/contexts" ]; then
+            ln -s "$own/contexts" "$config/contexts"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
+          ')"
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
+          import json, os, sys
+          try:
+              with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
+                  runner = json.load(kept)
+          except (OSError, ValueError):
+              runner = {}
+          config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
+          config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
+          json.dump(config, sys.stdout)
+          PY
+            )
+          else
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
+          ' "$auth" > "$config/config.json")
+          fi
+          unset auth
+          if ! command -v docker >/dev/null 2>&1; then
+            echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Every start of the launcher runs a container to read this product's model, so the launcher cannot provide docker here: install docker on this runner, or run the job where it is installed"
+            exit 1
+          fi
+          refused=0
+          for image in $IMAGES; do
+            if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
+              echo "$image: pulled with this run's token"
+              continue
+            fi
+            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read. In a pull request from a fork the change itself may be fine: such a run may be refused a private package, and a maintainer runs the change from a branch of $GITHUB_REPOSITORY."
+            refused=1
+          done
+          echo "the login is gone with $config: no later step of this job holds the run's token"
+          exit "$refused"
+      - name: Fetch the test results of every job
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-results-release-*
+          path: build/reports/jobs
+      - if: always()
+        run: exec ./simplon.sh test report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload_report
+        if: always()
+        continue-on-error: true
+        with:
+          name: allure-report
+          path: build/reports/*.html
+          if-no-files-found: error
+          retention-days: 90
+      - name: Say that the report was not uploaded
+        if: ${{ always() && steps.upload_report.outcome == 'failure' }}
+        shell: bash
+        env:
+          ARCHIVE: allure-report
+          NEEDED: build/reports/allure-*.html
+        run: |
+          if [ -n "$NEEDED" ] && ! compgen -G "$NEEDED" > /dev/null; then
+            echo "::error title=There is no $ARCHIVE::Nothing was there to upload: no file matches $NEEDED. The step that writes it says why."
+            echo "There is no \`$ARCHIVE\`: no file matches \`$NEEDED\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "::warning title=$ARCHIVE was not uploaded::The upload failed; the step above says why. No job reads this file, so the run goes on, and the verdict of the tests is their own steps'."
+          echo "\`$ARCHIVE\` is missing: its upload failed, and the log of that step says why. The verdict of the tests is not affected." >> "$GITHUB_STEP_SUMMARY"

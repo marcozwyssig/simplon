@@ -72,6 +72,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -90,6 +91,16 @@ STAMP_FILTERED = "test-verdict-filtered.json"
 # The setup stages the KERNEL itself sequences and can therefore name on its own.
 PRECONDITION = "precondition"
 PREAMBLE = "preamble"
+
+
+#: The options with which pytest looks at the tests and runs none, and ends 0.
+RUNS_NOTHING = ("--collect-only", "--collectonly", "--co", "--fixtures", "--funcargs", "--fixtures-per-test", "--markers", "--setup-plan",
+                "--help", "-h", "--version", "-V", "--cache-show")
+
+
+def looks_only(extra: Sequence[str]) -> str:
+    """The option in `extra` with which pytest runs no test, "" for none. Its exit 0 is no verdict."""
+    return next((word for word in extra if word.split("=")[0] in RUNS_NOTHING), "")
 
 
 class Verdict(str, Enum):
@@ -209,7 +220,7 @@ class GateVerdict:
         outcome and the rc are the value object's to state, the sentence about WHAT ran is the producer's.
         """
         if self.verdict is Verdict.PASSED:
-            return "passed"
+            return self.detail or "passed"   # a detail here says that no test ran (`looks_only`)
         if self.verdict is Verdict.FAILED:
             return f"failed (rc {self.rc}) - {self.detail or 'the suite ran and reported failures'}"
         if self.verdict is Verdict.KILLED:
@@ -329,7 +340,8 @@ class RunVerdict:
         This is the half a later reader actually meets. The report is the artefact that outlives the
         terminal, so the distinction has to be legible INSIDE it and not only beside it.
         """
-        env = {"verdict": self.verdict.value, "verdict.summary": self.line}
+        looked = self.verdict is Verdict.PASSED and any(gate.detail for gate in self.gates)   # `looks_only`
+        env = {"verdict": "no test ran" if looked else self.verdict.value, "verdict.summary": self.line}
         if self.filtered:
             env["verdict.partial"] = "true"
         for gate in self.gates:
@@ -399,7 +411,7 @@ PYTEST_NOT_RUN: dict[int, tuple[str, str]] = {
 }
 
 #: The codes at which the suite DID run and the session is red for a reason other than a failing test, each
-#: with the name `test:unit` gives it and the sentence a `failed` record carries.
+#: with the name `tasks.unittests` gives it and the sentence a `failed` record carries.
 PYTEST_RAN_RED: dict[int, tuple[str, str]] = {
     6: ("pytest warnings over the limit",
         "every test passed, but the session raised more warnings than `--max-warnings` allows; pytest's summary "

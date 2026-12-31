@@ -47,8 +47,10 @@ toolchains:
 #               looks like it answers and does not: `workdir:` is the path your tree is MOUNTED at, so
 #               naming a subdirectory there relocates the whole tree instead of descending into it. If
 #               your Gradle or CMake build root is not the repository root, say so here.
-#   template    1 opts into the directory template: sources under src/<technology>/<project>, tests under
-#               tests/<level>, outputs under build/. src/README.md names the command that shows your tree against it.
+#   template    1 opts into the directory template: sources under src/<technology>/<project>, with the unit
+#               and component tests of each in its tests/ and its packaging in pkg/<kind>/; the integration, system and
+#               acceptance tests under tests/<level>, outputs under build/. src/README.md names the command that shows
+#               your tree against it.
 #   tests       the directory holding the tests above the acceptance line - where a merged report lands
 #               and where acceptance scenarios are read from.
 #
@@ -80,7 +82,7 @@ layout:
 # to run. Each fails and says so. Replace them, in one of two ways:
 #
 #   - a body the KERNEL has: drop the command here and let the task below name a catalogue coordinate
-#     (`command: "test:gate"`). `./@@PRODUCT@@.sh support tasks catalogue` lists them.
+#     (`command: "test:suite"`). `./@@PRODUCT@@.sh support tasks catalogue` lists them.
 #   - a body of YOUR OWN: write a function that returns an exit code into a module under
 #     @@PKG_DIR@@/, e.g. `build` in tasks.py there, and name it: `impl: "orchestrator.tasks:build"`.
 #     That module is also where a deployment backend of your own is registered (`simplon.adapters.backend`).
@@ -111,10 +113,13 @@ ci:
       build: { command: build }
   test:
     tasks:
-      # WHAT YOU CHECK, and one task per level rather than one that runs everything: `test unit`,
-      # `test system`, `test typecheck-python`. The kernel's `test:gate` runs a declared pytest suite,
-      # `test:typecheck-python` runs mypy - declare a task for either the day you have its config.
-      check: { command: check }
+      # WHAT YOU CHECK: one task per test object, named after what it tests. Every test says its `level:` (unit,
+      # component, integration, system, acceptance) and its `type:` (functional, security, ...), one word or a list,
+      # and is refused without them; the name is never read for either. A catalogue command says what it knows:
+      # `test:typecheck-python` needs neither key, `test:suite` (a declared pytest suite) needs both.
+      #   backend:         { command: "test:suite", level: component, type: functional }
+      #   shop-acceptance: { command: "test:suite", level: acceptance, type: functional }
+      check: { command: check, level: system, type: functional }
       # THREE WORKFLOWS, DERIVED (si#1167): `ci` runs on every check-in, `release` cuts a version, tests it
       # and publishes it, and a NIGHTLY runs the complete test once a night. Unit and integration levels
       # are plain leaves here, so ci.yml runs them per push; the system and acceptance levels go into one
@@ -122,7 +127,7 @@ ci:
       # own (ci-test-nightly.yml), run at 02:17 UTC and on dispatch, never on a pull request:
       #   nightly:
       #     help: "The complete test: system and acceptance."
-      #     depends_on: [system, acceptance]
+      #     depends_on: [shop-system, shop-acceptance]
       #     ci: { cadence: nightly, timeout_minutes: 90 }
   release:
     tasks:

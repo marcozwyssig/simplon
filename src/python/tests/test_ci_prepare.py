@@ -16,6 +16,9 @@ from simplon.tasks import cipipeline, workflowgen
 
 import ownmanifest
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 _HEAD = """
 product: demo
 words: 2
@@ -37,7 +40,7 @@ ci:
       one: { command: ship, unattended: true }
   test:
     tasks:
-      two: { command: ship, unattended: true, ci: { python: ["3.12"] } }
+      two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }
 """
 
 
@@ -161,8 +164,8 @@ def test_a_route_cell_job_runs_every_named_command_too():
 
 def test_a_cadence_job_runs_the_named_commands_too():
     text = _text("prepare: [support install]").replace(
-        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
-        "two: { command: ship, unattended: true }\n      three: { command: ship, unattended: true, ci: { cadence: nightly } }")
+        'two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }',
+        "two: { command: ship, level: system, type: functional, unattended: true }\n      three: { command: ship, level: system, type: functional, unattended: true, ci: { cadence: nightly } }")
     loaded = _load(text)
     data = yaml.safe_load(text)
     files = {wf.path: wf for wf in cipipeline.workflows(loaded, data, product="demo")}
@@ -176,8 +179,8 @@ def test_a_cadence_job_runs_the_named_commands_too():
 def test_a_gate_job_runs_the_named_commands_too_and_its_later_members_wait_for_them():
     """A gate's file (si#861): the gated job runs the preparation before its members, the decide job does not."""
     text = _text("prepare: [support install]").replace(
-        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
-        "x: { command: ship, unattended: true }\n      y: { command: ship, unattended: true }\n"
+        'two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }',
+        "x: { command: ship, level: system, type: functional, unattended: true }\n      y: { command: ship, level: system, type: functional, unattended: true }\n"
         '      lab: { depends_on: [x, y], help: "Lab.", ci: { gate: { label: lab } } }')
     loaded = _load(text)
     data = yaml.safe_load(text)
@@ -208,9 +211,9 @@ def _file(text: str, name: str) -> dict:
                                              source="demo.yaml", artifacts={}, reports="tests/reports"))
 
 
-_HOSTED = """two: { command: ship, unattended: true }
-      host-a: { command: ship, unattended: true }
-      host-b: { command: ship, unattended: true }
+_HOSTED = """two: { command: ship, level: system, type: functional, unattended: true }
+      host-a: { command: ship, level: system, type: functional, unattended: true }
+      host-b: { command: ship, level: system, type: functional, unattended: true }
       native: { depends_on: [host-a, host-b], stop_on_failure: true, help: "Native.", ci: { cadence: manual, runner: RUNNER } }"""
 
 
@@ -221,7 +224,7 @@ def test_a_scheduled_aggregate_on_a_platform_runner_kind_runs_no_named_command(r
     which has no docker, and every leaf waited for it. A job on a runner kind that is a platform cell runs none of
     the commands `ci: prepare:` names, its first member waits for nothing, and the file says why."""
     text = _text("prepare: [support warm, support install]").replace(
-        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }', _HOSTED.replace("RUNNER", runner))
+        'two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }', _HOSTED.replace("RUNNER", runner))
     (job,) = _file(text, "ci-test-native.yml")["jobs"].values()
     assert _installs(job) == []
     assert not any(step.get("run", "").endswith(("support warm", "support install")) for step in job["steps"])
@@ -240,7 +243,7 @@ def test_a_scheduled_aggregate_on_a_platform_runner_kind_runs_no_named_command(r
 def test_a_scheduled_aggregate_on_a_linux_runner_kind_still_runs_the_named_commands():
     """The machine decides, not the `ci: runner:` key: a Linux kind is no platform cell, and prepares."""
     text = _text("prepare: [support install]").replace(
-        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }', _HOSTED.replace("RUNNER", "github-ubuntu"))
+        'two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }', _HOSTED.replace("RUNNER", "github-ubuntu"))
     (job,) = _file(text, "ci-test-native.yml")["jobs"].values()
     assert _installs(job) == ["prepare_install"]
 
@@ -250,9 +253,9 @@ def test_a_platform_cell_job_names_the_missing_preparation_only_where_ci_prepare
     """si#1247 review: "no `ci: prepare:`, no note". A platform cell job of a product that writes no `ci: prepare:`
     has nothing left out, so its file says nothing about a preparation (si#1003's rule for the absent key)."""
     text = _text(prepare).replace(
-        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
-        "two: { command: ship, unattended: true, ci: { platforms: [macos-arm64] } }\n"
-        + "      " + _HOSTED.replace("RUNNER", "github-macos-arm64").replace("two: { command: ship, unattended: true }\n      ", ""))
+        'two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }',
+        "two: { command: ship, level: system, type: functional, unattended: true, ci: { platforms: [macos-arm64] } }\n"
+        + "      " + _HOSTED.replace("RUNNER", "github-macos-arm64").replace("two: { command: ship, level: system, type: functional, unattended: true }\n      ", ""))
     loaded, data = _load(text), yaml.safe_load(text)
     rendered = "".join(workflowgen.render(wf, manifest=loaded, product="demo", source="demo.yaml", artifacts={},
                                           reports="tests/reports")
@@ -265,7 +268,7 @@ def test_a_gated_aggregate_on_a_platform_runner_kind_runs_no_named_command():
     """si#1247 review: a gate's file (si#861) with `ci: runner: github-macos-arm64`: the gated job runs on the
     platform cell and runs none of them; the decide job runs on the product's machine and never prepared."""
     text = _text("prepare: [support install]").replace(
-        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
+        'two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }',
         _HOSTED.replace("cadence: manual, runner: RUNNER", "gate: { label: native }, runner: github-macos-arm64"))
     jobs = _file(text, "ci-test-native.yml")["jobs"]
     assert set(jobs) == {"decide", "test-native"}
@@ -278,9 +281,9 @@ def test_a_platforms_cell_job_runs_no_named_command_and_a_python_cell_still_does
     """si#1247 C1: every `ci: platforms:` cell, a Linux one included, runs none of them; a `python:` cell runs on
     GitHub-hosted Ubuntu as the product's stand-in and keeps them."""
     text = _text("prepare: [support install]").replace(
-        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
-        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }\n'
-        "      three: { command: ship, unattended: true, ci: { platforms: [linux-x64, macos-arm64] } }")
+        'two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }',
+        'two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }\n'
+        "      three: { command: ship, level: system, type: functional, unattended: true, ci: { platforms: [linux-x64, macos-arm64] } }")
     jobs, out = _jobs(text)
     assert _installs(jobs["test-two-python"]) == ["prepare_install"]
     assert _installs(jobs["test-three-platforms"]) == []
@@ -292,9 +295,9 @@ def test_a_platforms_cell_job_runs_no_named_command_and_a_python_cell_still_does
 def test_an_aggregate_platforms_cell_job_runs_no_named_command():
     """si#993's matrix job of an aggregate, on platform cells: the same rule as a leaf's."""
     text = _text("prepare: [support install]").replace(
-        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
-        "two: { command: ship, unattended: true }\n      x: { command: ship, unattended: true }\n"
-        "      y: { command: ship, unattended: true }\n"
+        'two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }',
+        "two: { command: ship, level: system, type: functional, unattended: true }\n      x: { command: ship, level: system, type: functional, unattended: true }\n"
+        "      y: { command: ship, level: system, type: functional, unattended: true }\n"
         '      cells: { depends_on: [x, y], help: "Cells.", ci: { platforms: [linux-x64, windows-x64] } }')
     jobs, _ = _jobs(text)
     cells = next(job for key, job in jobs.items() if key != "ci")
@@ -332,7 +335,7 @@ def test_an_aggregates_matrix_job_runs_every_named_command_and_its_members_wait_
         "      one: { command: ship, unattended: true }\n",
         "      one: { command: ship, unattended: true }\n      also: { command: ship, unattended: true }\n"
         "      chain: { depends_on: [one, also], help: \"The chain.\", ci: { python: [\"3.12\"] } }\n").replace(
-        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }', "two: { command: ship, unattended: true }")
+        'two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }', "two: { command: ship, level: system, type: functional, unattended: true }")
     jobs, _ = _jobs(text)
     job = jobs["build-chain-python"]
     assert [(step["id"], step["run"]) for step in job["steps"]
@@ -436,7 +439,7 @@ def test_on_a_platform_runner_neither_ci_yml_nor_release_yml_prepares(text, prod
         runs = [step["run"] for step in job["steps"] if str(step.get("run", "")).endswith(" support install")]
         if key in on_cell:
             assert runs == [], key
-        elif key not in ("pages", "rollout"):
+        elif key not in ("pages", "rollout", "test-report"):
             assert len(runs) == 1, key
     loaded = _load_as(written, product)
     workflow = cipipeline.to_workflow(cipipeline.derive(loaded, yaml.safe_load(written)), loaded,
@@ -488,8 +491,8 @@ def test_the_step_carries_the_commands_secrets_in_the_main_job_and_a_cell(runner
 
 def test_the_step_carries_them_in_a_cadence_file_and_a_gates_file():
     text = _passing(_text("prepare: [support warm]")).replace(
-        'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }',
-        "x: { command: ship, unattended: true }\n      y: { command: ship, unattended: true, ci: { cadence: nightly } }\n"
+        'two: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12"] } }',
+        "x: { command: ship, level: system, type: functional, unattended: true }\n      y: { command: ship, level: system, type: functional, unattended: true, ci: { cadence: nightly } }\n"
         '      lab: { depends_on: [x], help: "Lab.", ci: { gate: { label: lab } } }')
     for name in ("ci-nightly.yml", "ci-test-lab.yml"):
         envs = _prepare_envs(_file(text, name)["jobs"], "support warm")

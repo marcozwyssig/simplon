@@ -35,7 +35,7 @@ def flat_alias(group: str, name: str) -> str:
     """The hidden root shortcut of command `name` in group PATH `group` (si#1060): every segment of the path
     below the top-level group, then the name, joined with `-`.
 
-    A member of a top-level group keeps its bare name (`test suite` -> `suite`), as it always has. A member
+    A member of a top-level group keeps its bare name (`test simplon` -> `suite`), as it always has. A member
     of a subgroup carries the subgroup (`support claude md` -> `claude-md`, `support git commit` ->
     `git-commit`): the bare leaf (`md`, `plugins`, `editor`, `workflows`) is generic enough to collide with
     a product's own command, and the prefixed word is what the si#867 commands were called before they were

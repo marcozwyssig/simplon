@@ -17,6 +17,9 @@ from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import workflowgen, workflows
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 _PRODUCT = """
 product: app
 words: 2
@@ -39,10 +42,10 @@ ci:
       build: { command: "build:image", produces: { image: app, archive: app-oci } }
   test:
     tasks:
-      unit: { command: ship }
-      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
+      unit: { command: ship, level: unit, type: functional }
+      image: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked },
                with: { argv: "app --help", expect: "usage" } }
-      system: { command: ship }
+      system: { command: ship, level: system, type: functional }
 NIGHTLIES
   release:
     tasks:

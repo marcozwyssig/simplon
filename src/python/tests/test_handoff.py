@@ -37,7 +37,7 @@ ci:
       back: { command: "copy", consumes: { source: right }, produces: { target: left } }
   test:
     tasks:
-      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+      image: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked } }
   release:
     tasks:
       push-image: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
@@ -395,7 +395,7 @@ UNVERIFIED = ARCHIVED.replace("commands:\n", """commands:
     impl: "simplon.test_impls:nullary"
     help: "Read an image and a directory."
     input: { image: { accepts: image }, bundle: { accepts: directory } }
-""", 1).replace("  release:\n", "      inspect: { command: \"inspect\", consumes: { image: app, bundle: app-oci } }\n  release:\n", 1)
+""", 1).replace("  release:\n", "      inspect: { command: \"inspect\", level: system, type: functional, consumes: { image: app, bundle: app-oci } }\n  release:\n", 1)
 
 
 def test_an_image_crosses_with_its_archive_only_into_a_port_that_verifies_against_the_evidence():

@@ -207,9 +207,9 @@ This is also the rib where families land most, and simplon's own `build` is the 
 
 Its commands: [`test`](../coordinates/#test).
 
-**What a product brings itself.** A `suites:` section naming its levels, and a `mypy.ini` if it wants
-the type gate. `test:gate` is the clearest case in the catalogue of one body under several names: a
-product declares one command per level and pins the level with `with:`, so `test unit` and `test system`
+**What a product brings itself.** A `suites:` section naming its suites, the [level and type](../test-levels/#level-and-type) of each test, and a `mypy.ini` if it wants
+the type gate. `test:suite` is the clearest case in the catalogue of one body under several names: a
+product declares one task per suite and pins the suite with `with:`, so `test price` and `test shop-system`
 are two commands over one template. That mechanism is in [Test levels](../test-levels/).
 
 **Most of them run something; some only read the repository.** `test:release-notes` declares no
@@ -237,7 +237,8 @@ occurrences still tolerated while a cleanup runs in phases (`ceiling`, default 0
 each with its reason, are the command's `with:` values; a word can be given in pieces, so the manifest that
 names it does not trip the check, and can carry an `allow` pattern for the identifiers that may keep it. Its verdict is an equality: above the ceiling is red and names the files
 with the most, below it is red and says what to lower it to, and a tracked file it could not read is red,
-never a count of 0. The form is in [The manifest](../../how/manifest/#pinning-values-with-with).
+never a count of 0. With `consumes: { artifact: <name> }` it reads that image, file or directory instead, with every layer and
+every archive in it (si#1296). The form is in [The manifest](../../how/manifest/#pinning-values-with-with).
 
 `test:plantuml` (si#1328) renders every PlantUML diagram and names each one that does not render, with its
 file, its line and PlantUML's message. A diagram with a syntax error otherwise turns into an error picture in
@@ -325,7 +326,7 @@ whose templates stop matching, stays green with "0 output files". A product whos
 (si#1375):
 
 ```yaml
-model-verify: { command: "test:model-verify", with: { image: "ghcr.io/marcozwyssig/firn:v0.27.1", expect_output: true } }
+model-output: { command: "test:model-verify", with: { image: "ghcr.io/marcozwyssig/firn:v0.27.1", expect_output: true } }
 ```
 
 Then a run that compared 0 output files is red, and so is one whose count the kernel cannot read. It rules on the whole
@@ -339,12 +340,12 @@ command runs firn's steps in each:
 ci:
   build:
     tasks:
-      projects: { command: "build:model-projects", with: { image: "ghcr.io/marcozwyssig/firn:v0.30.0", steps: [gen] } }
+      projects: { command: "build:model-projects", with: { image: "ghcr.io/marcozwyssig/firn:v0.32.0", steps: [gen] } }
   test:
     tasks:
       projects:
         command: "test:model-projects"
-        with: { image: "ghcr.io/marcozwyssig/firn:v0.30.0", steps: [validate, verify, fmt] }
+        with: { image: "ghcr.io/marcozwyssig/firn:v0.32.0", steps: [validate, verify, fmt] }
 ```
 
 - It is `firn projects run`: dependencies first, independent projects at once (`jobs`), and one verdict per project with
@@ -370,7 +371,7 @@ runner's result join instead of merely resembling each other. The scenarios are 
 A step the person REFUSES becomes a bug ticket, worded by the product through a
 [`tracker:` section](../../how/manifest/#tracker---where-a-refused-step-becomes-a-ticket).
 
-**`test:unit` runs a product's own pytest suite** (si#859). The product names the data and the kernel
+**`test:suite` with `paths:` runs test directories of the product** (si#859), without a `suites:` section or a lab. The product names the data and the kernel
 supplies the mechanism: a venv it provisions itself, the requirements installed into it, pytest over the
 test roots. It is the command for the two hand-written CI lines most Python products carry
 (`pip install pytest -r requirements.txt`, then `python -m pytest <root>`), placed under the `ci test`
@@ -380,8 +381,10 @@ group like any other test task:
 ci:
   test:
     tasks:
-      unit:
-        command: "test:unit"
+      price:
+        command: "test:suite"
+        level: unit
+        type: functional
         with:
           paths: [tests, tools/tests]
           requirements: requirements.txt
@@ -397,7 +400,7 @@ ci:
   when the requirements do not bring it, and the run says so; a product's own pin wins. The stamp keeps
   that fallback pytest on a developer's checkout until the requirements change. On a CI run (`CI` or
   `GITHUB_ACTIONS` set to `true`) every job builds the venv fresh, so the fallback is the current release
-  in every CI job. That is intended. It is rebuilt on every `test:unit` step of the job, not once per job.
+  in every CI job. That is intended. It is rebuilt on every such step of the job, not once per job.
 - **The venv lives outside the product tree** (si#1069), in the kernel's cache root (the one the directory
   caches use: `DELIVERY_DIR_CACHE`, else `$RUNNER_TOOL_CACHE/simplon/caches` on a CI runner, else
   `${XDG_CACHE_HOME:-~/.cache}/simplon/caches`), at `<product>/venvs/unit/<requirements path>-<checkout>-<digest>`.
@@ -833,7 +836,8 @@ E537 and the lines are moved by hand.
 `support:model-show` (`support model show`, si#1333) prints the manifest a start works with as YAML on stdout: the
 file, or what firn makes of the product's model
 ([The manifest as a firn model](../../how/manifest/#the-manifest-as-a-firn-model)). Two commits compare by
-redirecting it.
+redirecting it. With `--hand-on` it writes it to `build/firn/handed/manifest.json` instead, with the commit and the digests
+of what it was made from: the workflows the kernel writes call it so for their macOS and Windows jobs (si#1458).
 
 `support:model-migrate` (`support model migrate`, si#1219) replaces `<product>.yaml` with the firn model the product
 writes from then on, `src/firn/delivery/<product>.firn`
@@ -1086,7 +1090,7 @@ si#95 design's own command table had put at `test unit` and `test analyse`. The 
 not build-versus-test by subject matter but **rc versus verdict**: a `toolchain:run` command runs a
 pinned image over the tree and hands back the container's exit code, and that is all it does, while a
 gate under `test` turns one of those commands into a verdict with a setup marker and an archive
-([Test levels](../test-levels/#a-gate-may-name-a-command-in-your-own-tree)). Filing the bare `ctest` at
+([Test levels](../test-levels/#a-suite-may-name-a-command-in-your-own-tree)). Filing the bare `ctest` at
 `test unit` would stand a number with no verdict beside a verdict under one group, and the number is
 exactly the one that reports last week's binaries as a full green suite. `toolchain:run` remains a
 family for the reason above and not for this one: a product may file it anywhere it needs, and the C++

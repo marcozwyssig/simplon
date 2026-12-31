@@ -8,7 +8,7 @@ import textwrap
 import pytest
 
 from conftest import docker_is_usable
-from simplon.manifest import context
+from simplon.manifest import context, testlevels
 from simplon.manifest.context import ProductContext
 from simplon.tasks import runreport
 from test_suites_results_from_e2e import _archive, _embedded
@@ -20,13 +20,13 @@ MANIFEST = textwrap.dedent("""\
     words: 2
     layout: { template: 1 }
     suites:
-      gates:
-        - { name: system, suite: tests/system, results: clear, junit: system.xml }
-        - { name: acceptance, suite: tests/acceptance, junit: acceptance.xml }
+      runs:
+        - { name: system, level: system, type: functional, suite: tests/system, results: clear, junit: system.xml }
+        - { name: acceptance, level: acceptance, type: functional, suite: tests/acceptance, junit: acceptance.xml }
     ci:
       test:
         tasks:
-          unit: { command: "toolchain:run", with: { image: "x:1", argv: [any] } }
+          unit: { command: "toolchain:run", level: unit, type: functional, with: { image: "x:1", argv: [any] } }
     """)
 
 TRX = ('<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results><UnitTestResult executionId="1" testId="1" '
@@ -67,7 +67,12 @@ def test_the_rendered_report_has_one_group_per_level_and_names_what_did_not_run(
     assert groups["system"]["passed"] == 1
     assert groups["acceptance: NOT RUN"]["skipped"] == 1
     said = {item["name"]: item["values"] for item in _embedded(archive, "widgets/environment.json")}
-    assert said["level.acceptance"][0].startswith("NOT RUN")
+    assert said["test.acceptance"][0].startswith("NOT RUN") and said["level.component"]
+    # si#450: the page in front names the five levels and links each test into the archive by the id it has there
+    page = next((tmp_path / "build/reports").glob("tests-*.html")).read_text(encoding="utf-8")
+    ids = {child["name"]: child["uid"] for child in _embedded(archive, "data/suites.json")["children"]}
+    assert f'<a href="{archive.name}#suites/{ids["unit"]}">unit</a>' in page
+    assert [level for level in testlevels.LEVELS if f">{level}</th>" in page] == list(testlevels.LEVELS)
 
 
 def test_a_red_test_of_one_module_is_not_hidden_by_the_same_green_test_of_another(monkeypatch, tmp_path):

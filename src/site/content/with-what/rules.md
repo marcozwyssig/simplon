@@ -71,9 +71,17 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 757 | nothing - the declaration had no working meaning |
-| expression rule | 110 | something it could otherwise have said |
-| **all load-time refusals** | **867** | |
+| diagnosis | 762 | nothing - the declaration had no working meaning |
+| expression rule | 111 | something it could otherwise have said |
+| **all load-time refusals** | **873** | |
+
+si#1296 added two diagnoses: `test:denylist` over an artifact that `artifacts:` does not declare, and over one that has nothing on this
+machine to read.
+
+si#450 added two diagnoses and one expression rule around `level:` and `type:`, what a test looks at and for what. The
+expression rule: **every test says both**, since a report leaves out what it cannot place. The same refusal names a word that
+is no level or type, or is there twice, so that one run lists everything there is to write. The diagnoses: either key on a
+task that only plans others, and a `test:suite` that runs neither an entry of `suites:` nor directories of its own.
 
 si#1451 added four diagnoses and one expression rule for `token_reads:`, what the run's token reads for a task. The
 expression rule: **a write is refused there**. GitHub would grant it, but a job that may write is derived from a command of
@@ -160,8 +168,9 @@ si#1324 added two diagnoses around `suites: logs_command:`, the command that col
 phases: one that names no command of the manifest, and one without `suites: logs:`, the directory it leaves them in.
 
 si#1334 added one diagnosis: a product with a firn model and a job that starts its launcher on GitHub's macOS or
-Windows. Every start runs a Linux container to read the model, which such a machine cannot. It goes when these cells
-are handed the manifest of their run (si#456, M2.4).
+Windows. Every start runs a Linux container to read the model, which such a machine cannot. Since si#1458 a Linux job of the
+run hands such a job the manifest, and what is still refused is one that says `checkout: false`: the manifest goes into the
+checkout the kernel makes.
 
 si#1057 added two diagnoses around a `kind: file` entry's `token_from:`: a value that is no variable's name, a token
 written there included (the message does not repeat it), and a `url:` that is no release asset on github.com, which no
@@ -774,7 +783,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 95 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 96 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 15 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
@@ -798,7 +807,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **128** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **127** coordinates and its own tree places
 **23** of them; those 23 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 23 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

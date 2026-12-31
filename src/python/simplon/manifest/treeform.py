@@ -17,9 +17,9 @@ Pure functions over plain dicts: no pydantic, no I/O, no import of any body.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 
-from simplon.manifest import artifactsection, ports, yamlwords
+from simplon.manifest import artifactsection, ports, testlevels, yamlwords
 from simplon.manifest.commandkeys import COMMAND_KEYS, INHERITED
 from simplon.model.artifactschema import BODIES as IMPLS, PORTS
 
@@ -768,6 +768,9 @@ def _resolve_one(spec: dict, where: str, product_commands: dict, catalogue_comma
     for key, side in bound.items():
         if side:
             out[key] = side
+    for port_name in bound["consumes"]:
+        if (ref, port_name) in ports.PORT_LEVEL:      # si#1296: what the bound port makes of the test
+            out.setdefault("level", [ports.PORT_LEVEL[ref, port_name]])
     for key in INHERITED:
         if key not in out and key in template:
             out[key] = template[key]
@@ -1135,6 +1138,12 @@ def check_words(data: object, manifest_path: str | None) -> None:
         raise ValueError(
             f"{name} says `{key}: {version}` and writes `{yamlwords.OLD_BODIES}:` at the top level, where nothing reads "
             f"it: in these words it is `{yamlwords.BODIES}:`")
+    suites = data.get(yamlwords.SUITES)
+    if isinstance(suites, dict) and yamlwords.OLD_SUITE_RUNS in suites:
+        raise ValueError(
+            f"{name} writes `{yamlwords.SUITES}: {yamlwords.OLD_SUITE_RUNS}:`, and that list is called "
+            f"`{yamlwords.SUITES}: {yamlwords.SUITE_RUNS}:` since si#450: what it names runs tests, and a gate holds "
+            f"criteria.\n{how}")
     for path, node in _group_nodes(data):
         if yamlwords.OLD_MEMBERS in node:
             raise ValueError(
@@ -1151,7 +1160,7 @@ def check_words(data: object, manifest_path: str | None) -> None:
             if isinstance(ran, str) and ran in yamlwords.COORDINATES:
                 raise ValueError(
                     f"{name} runs `{ran}` in `{written_at(path)} {yamlwords.MEMBERS}: {entry}:`, and that command is "
-                    f"called `{yamlwords.COORDINATES[ran]}` since si#1422.\n{how}")
+                    f"called `{yamlwords.COORDINATES[ran]}` since {yamlwords.MOVED_WITH.get(ran, 'si#1422')}.\n{how}")
 
 
 def check_no_pre_si344_form(data: dict, manifest_path: str | None) -> None:
@@ -1388,6 +1397,44 @@ def yield_shelves(kernel: dict, product: dict, *, product_commands: dict, catalo
             if not node[yamlwords.MEMBERS]:
                 del node[yamlwords.MEMBERS]
     return out
+
+
+def yield_report(kernel: dict, product: dict, *, product_commands: dict, catalogue_commands: dict) -> dict:
+    """The kernel's tree without its `test report` (si#450) where the product places that body itself, under whatever name,
+    where another task or group of its own has the name, and where it has no test to report on."""
+    area, group, name = "ci", "test", "report"
+    groups = (kernel.get(area) or {}).get("groups") or {}
+    members = (groups.get(group) or {}).get(yamlwords.MEMBERS) or {}
+    if name not in members:
+        return kernel
+    own = (((product.get(area) or {}).get("groups") or {}).get(group)) or {}
+    written = own.get(yamlwords.MEMBERS) or {}
+    if _refines(written.get(name), name in written) or (
+            name not in written and name not in (own.get("groups") or {}) and _has_a_test(product)
+            and _impl_of(str(members[name].get(yamlwords.RUNS)), product_commands, catalogue_commands)
+            not in placed_bodies({"groups": product}, product_commands, catalogue_commands)):
+        return kernel
+    kept = {key: held for key, held in groups[group].items() if key != yamlwords.MEMBERS}
+    if rest := {key: spec for key, spec in members.items() if key != name}:
+        kept[yamlwords.MEMBERS] = rest
+    return {**kernel, area: {**kernel[area], "groups": {**groups, group: kept}}}
+
+
+def _has_a_test(tree: Mapping[str, object], path: tuple[str, ...] = ()) -> bool:
+    """Whether a tree of groups holds a test, asked of what is written; `testlevels.is_test` asks it of what is loaded."""
+    for name, node in tree.items():
+        if not isinstance(node, dict):
+            continue
+        here = (*path, name)
+        for task, spec in (node.get(yamlwords.MEMBERS) or {}).items():
+            runs = str(spec.get(yamlwords.RUNS) or "") if isinstance(spec, dict) else ""
+            if runs and runs not in testlevels.NO_TESTS and (
+                    here[1:2] == ("test",) or runs.startswith("test:") or f"{' '.join(here[1:])} {task}" == testlevels.SCAFFOLDED
+                    or testlevels.LEVEL in spec):
+                return True
+        if _has_a_test(node.get("groups") or {}, here):
+            return True
+    return False
 
 
 def _refines(spec: object, written: bool) -> bool:

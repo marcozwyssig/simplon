@@ -25,6 +25,9 @@ from simplon.manifest import load as manifest_mod
 from simplon.model.work import EnvValue
 from simplon.tasks import hostnative, taskgen, workflowgen, workflows
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 _PRODUCT = """
 product: app
 words: 2
@@ -52,14 +55,16 @@ ci:
         with: { tool: gradle, target: ":cli:nativeCompile", toolchains: [graalvm-windows], timeout: 1800 }
   test:
     tasks:
-      unit: { command: ship }
+      unit: { command: ship, level: unit, type: functional }
       native-macos-version:
         command: "test:host-file"
+        level: system
         consumes: { file: app-darwin-arm64 }
         produces: { test-result: app-darwin-version }
         with: { argv: "--version", expect: "app {tag}", timeout: 60 }
       native-windows-version:
         command: "test:host-file"
+        level: system
         consumes: { file: app-windows-amd64 }
         produces: { test-result: app-windows-version }
         with: { argv: "--version", expect: "app {tag}", timeout: 60 }
@@ -226,7 +231,7 @@ def test_the_binaries_and_their_smoke_records_cross_into_the_release_and_nothing
     for host in ("test-native-macos", "test-native-windows"):
         uploaded = [step["with"]["name"] for step in release["jobs"][host]["steps"]
                     if "upload-artifact" in step.get("uses", "")]
-        assert len(uploaded) == 2
+        assert len(uploaded) == 3 and uploaded[-1].startswith(f"test-results-release-{host}-")
     attach = next(run for run in _runs(job) if "release attach" in run)
     assert attach
 
@@ -241,7 +246,7 @@ _WITH_MSI = (_PRODUCT
                       "  graalvm-windows:")
              .replace("      native-macos-version:\n",
                       "      msi-windows:\n"
-                      "        command: \"test:host-msi\"\n"
+                      "        command: \"test:host-msi\"\n        level: system\n"
                       "        consumes: { file: app-windows-msi }\n"
                       "        produces: { test-result: app-windows-msi-check }\n"
                       "        with: { timeout: 300 }\n"
@@ -290,7 +295,7 @@ _WITH_CHOCO = (_WITH_MSI
                         "  graalvm-windows:", 1)
                .replace("      native-macos-version:\n",
                         "      choco-windows:\n"
-                        "        command: \"test:choco\"\n"
+                        "        command: \"test:choco\"\n        level: system\n"
                         "        consumes: { nuget: app-choco }\n"
                         "        produces: { test-result: app-choco-check }\n"
                         "        with: { timeout: 600 }\n"
@@ -359,7 +364,7 @@ def test_a_member_whose_runner_is_a_linux_kind_stays_in_the_release_job_and_deri
 @pytest.mark.parametrize("nested", [False, True])
 def test_a_platforms_aggregate_in_the_release_is_refused_as_it_would_run_on_one_platform(tmp_path, nested):
     """si#1319: it was folded into the one `release` job, so of the declared cells one ran and nothing said so."""
-    text = _PRODUCT.replace("      unit: { command: ship }", "      unit: { command: ship }\n      probe: { command: ship }\n"
+    text = _PRODUCT.replace("      unit: { command: ship, level: unit, type: functional }", "      unit: { command: ship, level: unit, type: functional }\n      probe: { command: ship, level: system, type: functional }\n"
                             "      cells: { depends_on: [probe], help: c, ci: { platforms: [linux-x64, macos-arm64], "
                             "cadence: manual } }\n      outer: { depends_on: [cells], help: o }")
     text = text.replace("depends_on: [check, notes,", f"depends_on: [check, {'outer' if nested else 'cells'}, notes,")
@@ -376,9 +381,9 @@ def test_a_platforms_aggregate_in_the_release_is_refused_as_it_would_run_on_one_
 def test_a_member_with_an_axis_is_refused_whether_it_is_a_leaf_or_an_aggregate(tmp_path, axis, values, aggregate):
     """si#1319: a leaf with cells of its own ran once in the `release` job, exactly as the aggregate did."""
     own = f"ci: {{ {axis}: {values} }}"
-    text = _PRODUCT.replace("      unit: { command: ship }", "      unit: { command: ship }\n" + (
-        f"      probe: {{ depends_on: [one], help: P, {own} }}\n      one: {{ command: ship }}" if aggregate else
-        f"      probe: {{ command: ship, {own} }}")).replace("depends_on: [check, notes,", "depends_on: [check, probe, notes,")
+    text = _PRODUCT.replace("      unit: { command: ship, level: unit, type: functional }", "      unit: { command: ship, level: unit, type: functional }\n" + (
+        f"      probe: {{ depends_on: [one], help: P, {own} }}\n      one: {{ command: ship, level: system, type: functional }}" if aggregate else
+        f"      probe: {{ command: ship, level: system, type: functional, {own} }}")).replace("depends_on: [check, notes,", "depends_on: [check, probe, notes,")
 
     with pytest.raises(ValueError, match=f"'release all': 'test probe' declares `ci: {axis}:`.*it would run once"):
         _rendered(text, tmp_path)
@@ -386,7 +391,7 @@ def test_a_member_with_an_axis_is_refused_whether_it_is_a_leaf_or_an_aggregate(t
 
 def test_a_machine_named_deeper_in_the_plan_gets_no_job_and_is_refused(tmp_path):
     """`hosted` reads the release's own `depends_on:`, so one planned through another aggregate ran on Linux."""
-    text = _PRODUCT.replace("      unit: { command: ship }", "      unit: { command: ship }\n"
+    text = _PRODUCT.replace("      unit: { command: ship, level: unit, type: functional }", "      unit: { command: ship, level: unit, type: functional }\n"
                             "      outer: { depends_on: [inner], help: o }\n      inner: { depends_on: [unit], help: i, "
                             "ci: { cadence: manual, runner: github-macos-arm64 } }").replace(
         "depends_on: [check, notes,", "depends_on: [check, outer, notes,")
@@ -407,7 +412,7 @@ def test_a_publishing_member_of_a_hosted_aggregate_is_refused_before_it_could_pu
 
 def test_a_member_of_a_hosted_aggregate_that_is_not_unattended_is_refused(tmp_path):
     """A skipped member would release past it; refused, like the publishing one, by the CI derivation first."""
-    text = _PRODUCT.replace("      unit: { command: ship }", "      unit: { command: ship }\n      ask: { command: asked }"
+    text = _PRODUCT.replace("      unit: { command: ship, level: unit, type: functional }", "      unit: { command: ship, level: unit, type: functional }\n      ask: { command: asked, level: system, type: functional }"
                             ).replace("depends_on: [native-macos-bin, native-macos-version]",
                                       "depends_on: [native-macos-bin, native-macos-version, ask]").replace(
         '  ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true }',
@@ -590,7 +595,7 @@ _ADVISORY = (_PRODUCT
                       "  app-windows-version: { kind: test-result", 1)
              .replace("      native-windows:\n        depends_on: [native-windows-bin, native-windows-version]\n",
                       "      native-windows-acceptance:\n"
-                      "        command: \"test:host-gradle\"\n"
+                      "        command: \"test:host-gradle\"\n        level: system\n        type: functional\n"
                       "        advisory: true\n"
                       "        produces: { test-result: app-windows-acceptance }\n"
                       "        with: { tool: gradle, target: acceptanceTest, args: [-PnativeStatic=false],\n"
@@ -640,7 +645,7 @@ def test_an_advisory_test_about_a_released_binary_is_no_evidence_the_release_mus
                      "  app-windows-version: { kind: test-result", 1)
             .replace("      native-windows:\n        depends_on: [native-windows-bin, native-windows-version]\n",
                      "      native-windows-lsp:\n"
-                     "        command: \"test:host-file\"\n"
+                     "        command: \"test:host-file\"\n        level: system\n"
                      "        advisory: true\n"
                      "        consumes: { file: app-windows-amd64 }\n"
                      "        produces: { test-result: app-windows-lsp }\n"
@@ -673,7 +678,7 @@ _ACROSS = (_ADVISORY
                     "  app-darwin-version: { kind: test-result", 1)
            .replace("      native-macos:\n        depends_on: [native-macos-bin, native-macos-version]\n",
                     "      native-macos-acceptance:\n"
-                    "        command: \"test:host-gradle\"\n"
+                    "        command: \"test:host-gradle\"\n        level: system\n        type: functional\n"
                     "        advisory: true\n"
                     "        produces: { test-result: app-darwin-acceptance }\n"
                     "        with: { tool: gradle, target: acceptanceTest,\n"
@@ -789,17 +794,15 @@ def test_one_advisory_leaf_in_two_host_aggregates_crosses_as_two_records_compare
     assert len({cell["dir"] for cell in cells}) == 2
 
 
-@pytest.mark.parametrize("key, verdict", [("", "green"), ("advisory: true, ", "advisory")])
-def test_a_level_a_host_job_ran_is_named_for_the_releases_report(tmp_path, key, verdict):
-    """si#1321: the host jobs end green before `release` starts too, so its `test:report` names them the same way."""
-    text = _PRODUCT.replace("      unit: { command: ship }", f"""      unit: {{ command: ship }}
-      acceptance: {{ {key}command: ship }}
-      report: {{ command: "test:report" }}""").replace(
-        "depends_on: [native-macos-bin, native-macos-version]", "depends_on: [native-macos-bin, native-macos-version, acceptance]").replace(
-        "native-windows, attach,", "native-windows, test report, attach,").replace("\nci:\n", """
-suites:
-  gates: [{ name: system, suite: tests/system, results: clear, junit: system.xml }]
-ci:
-""", 1)
-    job = _rendered(text, tmp_path)["release.yml"]["jobs"]["release"]
-    assert json.loads(job["env"]["DELIVERY_TEST_ELSEWHERE"]) == {"test-acceptance": {"test-native-macos": verdict}}
+def test_the_host_jobs_hand_their_results_to_the_releases_report(tmp_path):
+    """si#450: the host jobs run tests too, so a last job reports on all of them, whether the release started or not."""
+    text = _PRODUCT.replace("      unit: { command: ship, level: unit, type: functional }", """      unit: { command: ship, level: unit, type: functional }
+      report: { command: "test:report" }""")
+    jobs = _rendered(text, tmp_path)["release.yml"]["jobs"]
+    report = jobs["test-report"]
+    plan = {unit["name"]: unit["levels"] for unit in json.loads(report["env"]["DELIVERY_TEST_PLAN"])}
+    assert plan == {"test-native-macos": ["test-native-macos-version"], "test-native-windows": ["test-native-windows-version"]}
+    assert report["needs"] == ["commit", "test-native-macos", "test-native-windows"] and report["if"] == "${{ !cancelled() }}"
+    for host in plan:
+        assert jobs[host]["env"]["DELIVERY_TEST_JOB"] == host and jobs[host]["outputs"]["attempt"]
+    assert "continue-on-error" not in report     # the product asked for it, so a missing one is red

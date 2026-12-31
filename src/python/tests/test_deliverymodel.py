@@ -51,9 +51,9 @@ def test_every_manifest_in_the_repository_is_exported_with_every_comment(name):
 
 
 def test_a_key_the_m2_knows_is_a_property_and_any_other_an_entry():
-    body = _body("suites:\n  gates: [{ name: unit, suite: tests/unit, made_up: 3 }]\n")
+    body = _body("suites:\n  runs: [{ name: unit, suite: tests/unit, made_up: 3 }]\n")
 
-    assert 'gates unit {\nsuite = "tests/unit"\nentry made_up {\nnumber = 3\n}\n}' in body
+    assert 'runs unit {\nsuite = "tests/unit"\nentry made_up {\nnumber = 3\n}\n}' in body
 
 
 def test_the_layout_version_is_a_number_in_the_model():
@@ -66,13 +66,13 @@ def test_the_layout_version_is_a_number_in_the_model():
 
 def test_a_value_of_another_shape_than_its_property_is_an_entry():
     # arrange: `args` is a flag in the M2, and the loader is who judges what a manifest may say
-    body = _body('suites:\n  gates: [{ name: unit, args: "yes" }]\n')
+    body = _body('suites:\n  runs: [{ name: unit, args: "yes" }]\n')
 
     assert 'entry args {\ntext = "yes"\n}' in body and "args = " not in body
 
 
 def test_a_text_of_two_lines_is_an_entry_where_the_property_holds_one_line():
-    body = _body('suites:\n  gates: [{ name: unit, suite: "a\\nb" }]\n')
+    body = _body('suites:\n  runs: [{ name: unit, suite: "a\\nb" }]\n')
 
     assert 'entry suite {\ntext = "a\\nb"\n}' in body and "\nsuite = " not in body
 

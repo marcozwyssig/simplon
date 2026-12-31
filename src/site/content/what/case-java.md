@@ -219,7 +219,7 @@ What belongs **here** is the whole taxonomy of a Java product, which fits in nin
 ```yaml
 suites:
   reports: "build/reports"
-  gates:
+  runs:
     - name: "unit"
       impl: "orchestrator.gradle:test"
       results: "clear"

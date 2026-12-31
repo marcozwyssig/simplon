@@ -7,11 +7,10 @@ told from one nobody ran. One function (`assemble`) makes a report out of hand-i
 of a run on a workstation, `test:report`, `test:accept`, or the last job of a derived workflow, which gets every
 other job's hand-ins as artifacts.
 
-WHAT IS A LEVEL'S COMMAND (`entries`): each gate of `suites:`, whichever command runs it; each `test:unit` command;
-and a command of the `test` group named after a level, or `build unit`, where the kernel's own scaffold puts it (not
-`build acceptance`: that writes a document). Nothing of it is declared twice.
+WHAT IS IN IT (`entries`): each run of `suites:`, whichever task executes it, and every other test the manifest declares
+(`simplon.manifest.testlevels`, which also says the level and the type). Nothing of it is declared twice.
 
-WHERE A RUNNER'S RESULTS ARE. `test:unit` hands pytest a JUnit path inside the hand-in, which needs no plugin. For any
+WHERE A RUNNER'S RESULTS ARE. `test:suite` with `paths:` hands pytest a JUnit path inside the hand-in, which needs no plugin. For any
 other runner the kernel knows result FORMATS (`allure.COUNTABLE`) and not places: after the command it takes every
 JUnit or TRX file below the product root written since the command started - Gradle's `build/test-results/*/TEST-*.xml`
 in any module, Maven's surefire reports, a `ctest --output-junit` or `jest-junit` file. A directory the product names
@@ -33,7 +32,11 @@ at the end of a run takes the hand-ins of that id and no other (si#70). `test:re
 behind it and takes what is there, as it always did, with the time of each.
 
 IN CI every step is a start of its own, so nothing is rendered at the end of each: `test:report` does it, in the one
-job or in a last one (`cipipeline`).
+job or in a last one (`cipipeline`). The derived workflow says which tests it runs (`HERE_ENV`, `NEEDS_ENV`), so that one
+another workflow runs reads "not in this workflow" (si#450).
+
+THE FIVE LEVELS are a page of their own beside allure's (`testoverview`, si#450), made of the same lines: a level nobody
+tested is a line with its reason there, which allure has no place for.
 
 A REPORT NEVER CHANGES A VERDICT. A hand-in or an automatic report that cannot be written is said loudly and the
 command keeps its exit code; `test:report` and `test:accept` stay red on a failed render (si#6), since that is their
@@ -58,9 +61,10 @@ from xml.etree import ElementTree
 
 from simplon.adapters import hostinstall
 from simplon.kernel import log, secrets
-from simplon.manifest import context, outputs
+from simplon.manifest import context, outputs, signatures, testlevels
+from simplon.model import work
 from simplon.model.work import Task
-from simplon.tasks import allure
+from simplon.tasks import allure, testoverview
 
 if TYPE_CHECKING:
     from simplon.manifest.load import Manifest
@@ -70,10 +74,12 @@ if TYPE_CHECKING:
 #: workflow finds the other jobs' hand-ins.
 HANDINS, ASSEMBLED, JOBS = "levels", "allure-run", "jobs"
 RECORD = "level.json"
-#: What `test:unit` lets pytest write into its hand-in.
+#: What `test:suite` with `paths:` lets pytest write into its hand-in.
 JUNIT = "junit.xml"
 #: Beside the hand-ins: which run rendered a report, and from which of them.
 RENDERED = "report.json"
+#: What the name of the page with the levels begins with, beside `allure-<stamp>.html`.
+OVERVIEW = "tests"
 
 #: The id of the run this process belongs to, `<epoch second>-<random>`; the outermost start of the launcher sets it.
 RUN_ENV = "DELIVERY_RUN"
@@ -83,17 +89,14 @@ ATTEMPT_ENV = "DELIVERY_TEST_ATTEMPT"
 #: Its last job: what each job was to run (`Unit` as JSON), and GitHub's `needs` context.
 PLAN_ENV = "DELIVERY_TEST_PLAN"
 NEEDS_ENV = "DELIVERY_TEST_NEEDS"
-#: In a release job (si#1321): the levels the jobs before it ran, as JSON: hand-in -> {job: `green` or `advisory`}, with
-#: "" for this job where it runs the level too. It starts only after those jobs ended green.
-ELSEWHERE_ENV = "DELIVERY_TEST_ELSEWHERE"
+#: In a workflow whose one job runs every test: the hand-ins the job was to leave, as a JSON list. Any other test is none of
+#: this workflow, and one of these without a hand-in was stopped before it.
+HERE_ENV = "DELIVERY_TEST_HERE"
 
-STARTED, PASSED, FAILED, NOT_RUN = "started", "passed", "failed", "not-run"
-#: What a line says of a level another job ran: it is no result of this job's, and not a level nobody ran either.
-RAN_ELSEWHERE = "ran-elsewhere"
-_SAID_FIRST = {NOT_RUN: "NOT RUN - ", RAN_ELSEWHERE: "RAN ELSEWHERE - "}
-
-#: The levels a reader looks for whatever the product declares (`integration` only where one does).
-EXPECTED = ("unit", "system", "acceptance")
+STARTED, PASSED, FAILED, NOT_RUN = testoverview.STARTED, testoverview.PASSED, testoverview.FAILED, testoverview.NOT_RUN
+Line = testoverview.Line
+#: Why a test has no result in the report of a workflow that does not run it.
+NOT_IN_THIS_WORKFLOW = "not in this workflow"
 
 #: Directories no runner leaves its results in, and where a search would cost the most or find another tool's files.
 _NOT_SEARCHED = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", "site-packages", ".gradle"})
@@ -105,46 +108,58 @@ _OUTPUT_DIRS = frozenset({"build", "target", "bin", "out"})
 #: What the report calls the module that is the product itself.
 ROOT_MODULE = "the product root"
 
+BESIDE_HINT = ("Two tests that leave their files anywhere cannot run at once and be told apart: run one after the other (no "
+               "`parallel:`), or make it an entry of `suites: runs:` with `results_from:`")
 NO_FILE_HINT = ("No JUnit or TRX file was written while it ran. Let the runner write one (pytest `--junit-xml=`, ctest "
                 "`--output-junit`, dotnet test `--logger trx`), or name its directory under `suites: report: merge:`. "
                 "A runner that found everything up to date (Gradle) writes none either")
 
 
 class Entry(NamedTuple):
-    """One test level command of the product: its hand-in's directory name, its level ("" off the norm), what the
-    report calls it, and the command words that run it."""
+    """One test of the product: its hand-in's directory name, what the report calls it, its levels and types, and the
+    command words that run it. `counts`: whether its runner is expected to leave result files; a check of the kernel's
+    that starts no runner is its own verdict."""
 
     slug: str
-    level: str
     heading: str
-    words: tuple[str, ...]
+    level: tuple[str, ...] = ()
+    type: tuple[str, ...] = ()
+    words: tuple[str, ...] = ()
+    counts: bool = True
+    advisory: bool = False      # every task that runs it is one whose red decides nothing
+
+    @property
+    def finds(self) -> bool:
+        """Whether it may write result files whose place nobody declared: not a check of the kernel's, and not a linter."""
+        return self.counts and self.type != ("maintainability",)
+
+
+#: The kernel's tests that run a product's test runner, whose result files the report takes.
+RUNS_A_RUNNER = frozenset({testlevels.SUITE, "test:host-gradle"})
+
+
+def _advisory(leaf: testlevels.Leaf) -> bool:
+    return bool(getattr(leaf.spec, "advisory", False))
 
 
 def entries(mf: "Manifest", cfg: "Suites | None") -> tuple[Entry, ...]:
-    """Every test level command the manifest declares, the gates first and in their order."""
-    from simplon.tasks import testrun  # lazy: it builds on this module
-    leaves = [(group.split(".", 1)[0], name, f"{group.replace('.', ' ')} {name}", spec)
-              for group, members in mf.tasks.items() for name, spec in members.items()
-              if isinstance(spec, Task)]
+    """Every test the manifest declares (`testlevels.is_test`), the suites first and in their order."""
+    runs = [testlevels.Run(run.name, run.command, testlevels.Kind(run.level, run.type)) for run in (cfg.runs if cfg else ())]
+    kinds = testlevels.of(mf.tasks, runs, cfg.logs_command if cfg else "")
+    leaves = testlevels.leaves(mf.tasks)
     out: list[Entry] = []
     taken: set[str] = set()
-    for gate in cfg.gates if cfg else ():
-        words = tuple(said for top, name, said, spec in leaves if said == gate.command
-                      or (spec.command == testrun.GATE_COORDINATE and (spec.with_ or {}).get("name", name) == gate.name)
-                      or (top == "test" and name == gate.name))
+    for run in runs:
+        by = [leaf for leaf in leaves if leaf.stands_for(run)]
+        words = tuple(leaf.words for leaf in by)
         taken.update(words)
-        out.append(Entry(gate.name, testrun.level_of(gate.name), gate.name, words))
-    for top, name, said, spec in leaves:
-        level = testrun.level_of(name)
-        if spec.command == "test:unit":
-            level = "unit"
-        elif not (level and (top == "test" or (top == "build" and name == "unit"))):
-            continue
-        if said not in taken:
-            named = testrun.level_of(name) == level
-            slug = re.sub(r"[^A-Za-z0-9._-]", "-", said)
-            out.append(Entry(slug, level, name if named else f"{level} ({said})", (said,)))
-    # Two commands of one name are two entries and need two names in the report: a gate or the `test` group keeps it.
+        out.append(Entry(run.name, run.name, *kinds.runs[run.name], words, advisory=bool(by) and all(_advisory(leaf) for leaf in by)))
+    for leaf in leaves:
+        if leaf.words in kinds.tasks and leaf.words not in taken:
+            counts = not leaf.spec.command.startswith("test:") or leaf.spec.command in RUNS_A_RUNNER
+            out.append(Entry(re.sub(r"[^A-Za-z0-9._-]", "-", leaf.words), leaf.name, *kinds.tasks[leaf.words],
+                             (leaf.words,), counts, _advisory(leaf)))
+    # Two tasks of one name are two entries and need two names in the report: a suite or the `test` group keeps it.
     plain: dict[str, str] = {}
     for entry in sorted(out, key=lambda entry: entry.slug.startswith("build-")):
         plain.setdefault(entry.heading, entry.slug)
@@ -208,7 +223,7 @@ def _named_dirs(cfg: "Suites | None", root: Path) -> list[Path]:
     """The directories the product itself names as holding results."""
     if cfg is None:
         return []
-    named = [*cfg.merge, *(gate.results_from for gate in cfg.gates if gate.results_from)]
+    named = [*cfg.merge, *(gate.results_from for gate in cfg.runs if gate.results_from)]
     return [root / name for name in dict.fromkeys(named)]
 
 
@@ -249,15 +264,34 @@ class HandIn:
     def open(self) -> None:
         shutil.rmtree(self.directory, ignore_errors=True)
         self.directory.mkdir(parents=True)
-        self.record = {"slug": self.entry.slug, "level": self.entry.level, "heading": self.entry.heading,
+        self.record = {"slug": self.entry.slug, "level": self.entry.level, "type": self.entry.type, "heading": self.entry.heading,
                        "run": os.environ.get(RUN_ENV, ""), "job": os.environ.get(JOB_ENV, ""),
                        "attempt": os.environ.get(ATTEMPT_ENV, ""), "started": self.since, "state": STARTED,
-                       "line": "started, and did not end", "cases": 0, "red": 0, "uncounted": 0, "claims": []}
+                       "line": "started, and did not end", "cases": 0, "red": 0, "uncounted": 0, "claims": [],
+                       "counts": self.entry.counts, "finds": self.search and self.entry.finds}
         self._write()
 
     def _write(self) -> None:
         (self.directory / RECORD).write_text(secrets.redact(json.dumps(self.record, indent=1)) + "\n",
                                              encoding="utf-8")
+
+    def own_place(self) -> str:
+        """Where the runner is told to write its JUnit XML. Nobody has to look for its files then."""
+        self.record["finds"] = False
+        self._write()
+        return str(self.directory / JUNIT)
+
+    def _beside(self) -> str:
+        """The other test that ran while this one did (`parallel: true`) and whose files could be the ones found here, ""
+        for none. A test that has its own place for them is none, and neither is one whose files are taken already. A
+        linter, which writes none as a rule, stands back from every other test."""
+        for _, other in _read(self.directory.parent):
+            if other.get("run") != self.record["run"] or other.get("slug") == self.entry.slug or not (
+                    other.get("finds") or not self.entry.finds):
+                continue
+            if other.get("state") == STARTED or (other.get("beside") and float(str(other.get("ended") or 0)) >= self.since):
+                return str(other.get("heading"))
+        return ""
 
     def _take(self, files: Sequence[Path]) -> None:
         modules: dict[str, str] = {}
@@ -280,8 +314,10 @@ class HandIn:
                     for path in _files(directory)
                     if path.stat().st_mtime >= self.since and _stamp(path) not in claimed]
         mine: list[Path] = []
-        searched = False
+        searched, beside = False, ""
         if state != NOT_RUN:
+            if beside := self._beside():
+                declared = []
             if results is not None and results.is_dir() and self.before is not None:
                 mine = [path for path in _files(results) if self.before.get(path.name) != path.stat().st_mtime_ns]
             own = self.directory / JUNIT
@@ -289,11 +325,13 @@ class HandIn:
                 own.unlink(missing_ok=True)
                 mine = declared
             elif not mine and not own.is_file():
-                searched = self.search and bool(self.entry.heading)
+                searched = self.search and bool(self.entry.heading) and self.entry.counts and not beside
                 if searched:
                     mine = [path for path in _written_since(self.root, self.since, [
                         self.directory.parent.parent, outputs.root() / outputs.HOME, outputs.root() / "cache"])
                         if _stamp(path) not in claimed]
+            if mine or own.is_file():
+                beside = ""
         self._take(mine)
         names = {path.name for path in mine}  # every one of `mine` is in it, and a declared copy of one
         self.record["claims"] = [_stamp(path) for path in dict.fromkeys((*mine, *declared)) if path.name in names]
@@ -302,7 +340,8 @@ class HandIn:
                 cases, red = _tally(path)
                 for key, more in (("cases", cases or 0), ("red", red), ("uncounted", int(cases is None))):
                     self.record[key] = int(str(self.record[key])) + more
-        self.record.update(state=state, line=line, searched=searched, parent=self.cfg.parent_suite if self.cfg else "")
+        self.record.update(state=state, line=line, searched=searched, beside=beside if self.entry.finds else "",
+                           ended=time.time(), parent=self.cfg.parent_suite if self.cfg else "")
         self._write()
 
 
@@ -374,8 +413,8 @@ def end(handin: "HandIn | None", state: str, line: str, results: "Path | None" =
 
 
 def junit_file() -> "str | None":
-    """Where the level now running may write a JUnit XML, or None when nothing collects it."""
-    return str(_open[-1].directory / JUNIT) if _open else None
+    """Where the level now running writes its JUnit XML, or None when nothing collects it. Asked by who will write there."""
+    return _open[-1].own_place() if _open else None
 
 
 # --- the report --------------------------------------------------------------------------------------------------
@@ -389,14 +428,6 @@ class Unit(NamedTuple):
     needs: str
     output: str
     levels: tuple[str, ...]
-
-
-class Line(NamedTuple):
-    """What the report says about one level: its name there, how it ended, and the sentence."""
-
-    heading: str
-    state: str
-    said: str
 
 
 def _junit_name(element: ElementTree.Element) -> str:
@@ -524,9 +555,14 @@ def _place(directory: Path, record: Mapping[str, object], dst: Path, heading: st
     if dated:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(str(record.get("started") or 0))))
         line = f"{line}, at {when}"
+    uncounted = bool(record.get("uncounted"))
+    ended, began = record.get("ended"), record.get("started")
+    base = Line(heading, state, line, slug=str(record.get("slug")), group=heading, red=int(str(record.get("red") or 0)),
+                cases=int(str(record["cases"])) if record.get("cases") and not uncounted else None,
+                seconds=float(str(ended)) - float(str(began)) if ended and began else None, whole=not uncounted)
     if state == NOT_RUN:
         _statement(dst, f"{heading}: NOT RUN", "skipped", line)
-        return Line(heading, NOT_RUN, line)
+        return base
     said = record.get("modules")
     modules = {str(name): str(module) for name, module in said.items()} if isinstance(said, dict) else {}
     several = _in_several(directory, modules)
@@ -537,24 +573,34 @@ def _place(directory: Path, record: Mapping[str, object], dst: Path, heading: st
             _grouped(path, dst, heading, str(record.get("parent") or ""), seen, module, several if module else frozenset(),
                      retries=state == PASSED)
     if not heading:  # `merge:` files of a command that is no level: they come under their own names
-        return Line("", state, line)
+        return base
+    if not record.get("counts", True) and state in (PASSED, FAILED) and not (record.get("cases") or record.get("uncounted")):
+        _statement(dst, heading, "passed" if state == PASSED else "broken", f"{line}; one check, with no tests to count")
+        return base
     if not (record.get("cases") or record.get("uncounted")):
         why = line if state == STARTED else f"{line}, and left no results"
-        hint = f"{NO_FILE_HINT}. " if state == PASSED and record.get("searched") else ""
+        if record.get("beside"):
+            why = f"{line}; {record['beside']} ran beside it, so no file written meanwhile is known to be its own"
+        hint = ((f"{BESIDE_HINT}. " if record.get("beside") else f"{NO_FILE_HINT}. " if record.get("searched") else "")
+                if state == PASSED else "")
         _statement(dst, f"{heading}: NO RESULTS", "unknown" if state == PASSED else "broken", why, hint)
         if hint:
             log.info(f"{heading}: {hint.strip()}")
-        return Line(heading, FAILED if state == FAILED else STARTED, why)
+        return base._replace(state=FAILED if state == FAILED else STARTED, said=why, group=f"{heading}: NO RESULTS")
     if state != PASSED and not record.get("red"):
         # Every test that reported is green and the level is not: killed half way, or red for another reason.
         _statement(dst, heading, "broken", line)
-    return Line(heading, state, f"{line} ({record.get('cases')} tests, {record.get('red')} red)")
+    if state == PASSED and record.get("red"):
+        return base._replace(state=FAILED, said=f"ended green with {record.get('red')} red of {record.get('cases')} tests: one that "
+                                                f"was run again, or one its runner does not count")
+    return base._replace(said=f"{line} ({record.get('cases')} tests, {record.get('red')} red)")
 
 
 def assemble(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, object]]], expected: Sequence[Entry],
              run: str = "", since: "float | None" = None) -> list[Line]:
     """The report's input from local hand-ins: those of `run`, without one those started since `since`, and without
-    either all of them, each with its time. A level the jobs before a release job ran (`ELSEWHERE_ENV`) names them."""
+    either all of them, each with its time. In a derived workflow the job's own list (`HERE_ENV`) tells a test that was
+    stopped before it began from one the workflow does not run."""
     shutil.rmtree(dst, ignore_errors=True)
     dst.mkdir(parents=True)
     seen: set[tuple[str, str, str]] = set()
@@ -563,19 +609,20 @@ def assemble(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, object]]],
               for path, record in taken]
     lines = [line for line in placed if line.heading]
     there = {record.get("slug") for _, record in taken}
-    elsewhere = json.loads(os.environ.get(ELSEWHERE_ENV) or "{}")
+    said_here = os.environ.get(HERE_ENV)
+    here = json.loads(said_here) if said_here else None
     for entry in expected:
-        jobs = elsewhere.get(entry.slug, {})
-        for job in filter(None, jobs):
-            how = ("as advisory, so it may have been red there" if jobs[job] == "advisory" else
-                   "which ended green before this job started")
-            said = f"ran in the job {job}, {how}; its output is in that job's log"
-            _statement(dst, f"{entry.heading}: RAN IN {job}", "unknown", said)
-            lines.append(Line(f"{entry.heading} ({job})", RAN_ELSEWHERE, said))
-        if entry.slug not in there and (not jobs or "" in jobs):
-            said = "not run in this run" if run or since is not None else "there are no results of it"
-            _statement(dst, f"{entry.heading}: NOT RUN", "skipped", said)
-            lines.append(Line(entry.heading, NOT_RUN, said))
+        if entry.slug in there:
+            continue
+        if here is not None and entry.slug in here:
+            said = "its step did not start: one before it failed, or the job was stopped"
+            _statement(dst, f"{entry.heading}: NO RESULTS", "broken", said)
+            lines.append(Line(entry.heading, STARTED, said, entry.slug, group=f"{entry.heading}: NO RESULTS"))
+            continue
+        said = (NOT_IN_THIS_WORKFLOW if here is not None else "not run in this run" if run or since is not None else
+                "there are no results of it")
+        _statement(dst, f"{entry.heading}: NOT RUN", "skipped", said)
+        lines.append(Line(entry.heading, NOT_RUN, said, entry.slug))
     return lines
 
 
@@ -603,7 +650,8 @@ def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, objec
         body = need if isinstance(need, Mapping) else {}
         result = str(body.get("result") or "unknown")
         given = body.get("outputs")
-        attempt = str((given if isinstance(given, Mapping) else {}).get(unit.output) or first)
+        attempt_said = str((given if isinstance(given, Mapping) else {}).get(unit.output) or "")
+        attempt = attempt_said or first
         of_job = [(path, record) for path, record in handins if record.get("job") == unit.name]
         mine = {str(record.get("slug")): (path, record) for path, record in of_job
                 if attempt and record.get("attempt") == attempt}
@@ -618,7 +666,12 @@ def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, objec
             elif result == "skipped":
                 said = f"its job {unit.name} was skipped"
                 _statement(dst, f"{heading}: NOT RUN", "skipped", said)
-                lines.append(Line(heading, NOT_RUN, said))
+                lines.append(Line(heading, NOT_RUN, said, slug))
+            elif result == "cancelled" and (mine or not attempt_said):
+                # A test writes its record before it starts, and a job that was never started says no attempt.
+                said = f"its job {unit.name} was cancelled before {'this test' if mine else 'it'} started"
+                _statement(dst, f"{heading}: NOT RUN", "skipped", said)
+                lines.append(Line(heading, NOT_RUN, said, slug))
             else:
                 old = sorted({str(record.get("attempt")).rsplit(".", 1)[-1] for _, record in of_job if record.get("slug") == slug})
                 said = (f"no results arrived from job {unit.name}, which ended with '{result}'"
@@ -626,36 +679,46 @@ def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, objec
                         if not mine else
                         f"job {unit.name} ended with '{result}' without starting it")
                 _statement(dst, f"{heading}: NO RESULTS", "broken", said)
-                lines.append(Line(heading, STARTED, said))
+                lines.append(Line(heading, STARTED, said, slug, group=f"{heading}: NO RESULTS"))
     for entry in expected:
         if entry.slug not in often:
-            said = "no job of this workflow runs it"
-            _statement(dst, f"{entry.heading}: NOT RUN", "skipped", said)
-            lines.append(Line(entry.heading, NOT_RUN, said))
+            _statement(dst, f"{entry.heading}: NOT RUN", "skipped", NOT_IN_THIS_WORKFLOW)
+            lines.append(Line(entry.heading, NOT_RUN, NOT_IN_THIS_WORKFLOW, entry.slug))
     return lines
 
 
 def _say(lines: Sequence[Line], dst: Path, expected: Sequence[Entry]) -> None:
     """The same sentences in the report's Environment, on the terminal and on the workflow run's page."""
-    held = {entry.level for entry in expected}
-    said = {line.heading: _SAID_FIRST.get(line.state, "") + line.said for line in lines}
+    held = {level for entry in expected for level in entry.level}
+    said = {line.heading: ("NOT RUN - " if line.state == NOT_RUN else "") + line.said for line in lines}
+    none = {level: testoverview.NO_TEST for level in testlevels.LEVELS if level not in held}
+    idle = [line for line in lines if line.state == NOT_RUN]
     for line in lines:
-        (log.ok if line.state == PASSED else log.warn)(f"report: {line.heading}: {said[line.heading]}")
-    said.update({level: "this product declares none" for level in EXPECTED if level not in held})
-    # A properties file ends a key at the first blank, so `unit (ci)` and `unit (nightly)` would be one line.
-    allure.write_environment(str(dst), {"level." + re.sub(r"[\s=:]+", "-", name): text for name, text in said.items()})
+        if line.state != NOT_RUN or len(idle) < 3:
+            (log.ok if line.state == PASSED else log.warn)(f"report: {line.heading}: {said[line.heading]}")
+    if len(idle) > 2:   # one test alone, in a product with many
+        log.warn(f"report: {len(idle)} tests did NOT RUN: {', '.join(line.heading for line in idle)}")
+    if none:
+        log.info(f"report: {', '.join(none)}: {testoverview.NO_TEST}")
+    # A test may be called like a level, so each has a key of its own. A properties file ends a key at the first blank, so
+    # `unit (ci)` and `unit (nightly)` would be one line.
+    allure.write_environment(str(dst), {
+        **{f"level.{level}": text for level, text in none.items()},
+        **{"test." + re.sub(r"[\s=:]+", "-", name): text for name, text in said.items()}})
     page = os.environ.get("GITHUB_STEP_SUMMARY")
     if page:
         with _guarded("the run's summary page has no list of the test levels"), open(page, "a", encoding="utf-8") as stream:
-            stream.write(secrets.redact("## Test levels\n\n| level | result |\n|---|---|\n" + "".join(
-                f"| {name} | {text.replace('|', '/')} |\n" for name, text in said.items()) + "\n"))
+            stream.write(secrets.redact(testoverview.markdown(lines, expected)))
 
 
-def _expected(cfg: "Suites | None" = None) -> tuple[Entry, ...]:
-    """The levels a report answers for. `build unit` beside a unit level of the `test` group or a gate is a second way
-    to the same tests, so it is not missed when the other one ran."""
+def _every(cfg: "Suites | None" = None) -> tuple[Entry, ...]:
     ctx = context.current()
-    every = entries(ctx.manifest(), cfg or suites_of(ctx.manifest_data(), str(ctx.manifest_path)))
+    return entries(ctx.manifest(), cfg or suites_of(ctx.manifest_data(), str(ctx.manifest_path)))
+
+
+def _expected(every: Sequence[Entry]) -> tuple[Entry, ...]:
+    """The tests a report answers for. One of the `build` group beside a test of its level elsewhere is a second way to
+    the same tests, so it is not missed when the other one ran."""
     second = [entry for entry in every if entry.words and entry.slug.startswith("build-")
               and any(other.level == entry.level and not other.slug.startswith("build-") for other in every)]
     return tuple(entry for entry in every if entry not in second)
@@ -667,7 +730,8 @@ def render(cfg: "Suites | None", *, run: str = "", since: "float | None" = None)
     root = context.current().root
     reports = _reports(cfg)
     dst = reports / ASSEMBLED
-    expected = _expected(cfg)
+    every = _every(cfg)
+    expected = _expected(every)
     handins = _read(reports / HANDINS)
     lines = assemble(dst, handins=handins, expected=expected, run=run, since=since)
     shared = reports / "allure-results"
@@ -683,19 +747,34 @@ def render(cfg: "Suites | None", *, run: str = "", since: "float | None" = None)
         environment = shared / allure.ENVIRONMENT
         if environment.is_file() and (since is None or environment.stat().st_mtime >= since):
             allure.write_environment(str(dst), allure.read_environment(str(environment)))
-    return _rendered(reports, dst, lines, expected, run,
+    return _rendered(reports, dst, lines, every, run,
                      [str(record.get("slug")) for _, record in handins if record.get("run") == run])
 
 
-def _rendered(reports: Path, dst: Path, lines: Sequence[Line], expected: Sequence[Entry], run: str,
+def _rendered(reports: Path, dst: Path, lines: Sequence[Line], every: Sequence[Entry], run: str,
               slugs: Sequence[str]) -> allure.Render:
-    _say(lines, dst, expected)
+    advisory = {entry.slug for entry in every if entry.advisory}
+    lines = [line._replace(advisory=line.slug in advisory) for line in lines]
+    _say(lines, dst, every)
     got = allure.render_report(str(reports), str(dst))
+    with _guarded("the report has no page with the levels of test"):
+        _overview(reports, got, lines, every)
     if got.ok:
         shutil.rmtree(dst, ignore_errors=True)
         (reports / HANDINS).mkdir(parents=True, exist_ok=True)
         (reports / HANDINS / RENDERED).write_text(json.dumps({"run": run, "levels": sorted(slugs)}), encoding="utf-8")
     return got
+
+
+def _overview(reports: Path, got: allure.Render, lines: Sequence[Line], expected: Sequence[Entry]) -> None:
+    """The page in front (`testoverview`), written whether or not there is an Allure file to link to."""
+    file = Path(got.report) if got.report else None
+    page = reports / (f"{OVERVIEW}{file.name.removeprefix('allure')}" if file else allure.report_filename(prefix=OVERVIEW))
+    groups = testoverview.groups_of(file.read_text(encoding="utf-8", errors="replace")) if file else {}
+    page.write_text(secrets.redact(testoverview.html(
+        lines, expected, title=f"Tests of {context.current().name}", allure=file.name if file else "", groups=groups)),
+        encoding="utf-8")
+    log.ok(f"tests by level: {page}")
 
 
 def of_jobs() -> bool:
@@ -710,9 +789,10 @@ def render_jobs() -> allure.Render:
              for body in json.loads(os.environ[PLAN_ENV])]
     needs = json.loads(os.environ.get(NEEDS_ENV) or "{}")
     dst = reports / ASSEMBLED
-    expected = _expected()
+    every = _every()
+    expected = _expected(every)
     lines = assemble_jobs(dst, handins=_read(reports / JOBS), expected=expected, units=units, needs=needs)
-    return _rendered(reports, dst, lines, expected, "", ())
+    return _rendered(reports, dst, lines, every, "", ())
 
 
 # --- a run -------------------------------------------------------------------------------------------------------
@@ -786,6 +866,16 @@ def of_run(argv: Sequence[str]) -> Iterator[None]:
             os.environ.pop(RUN_ENV, None)
 
 
+def _beyond(typed: Sequence[str], spec: Task, words: str) -> list[str]:
+    """What was typed for the tool behind the task. Its own options narrow nothing, and in CI the line is the one the manifest
+    writes (`ci: params:`)."""
+    if not typed or (spec.ci.params and hostinstall.ci_variable(os.environ)):
+        return []
+    hidden = {*(spec.with_ or {}), *testlevels.left_out(spec)}
+    params = [param for param in signatures.bindable(work.body_of(spec, where=words)) if param.name not in hidden]
+    return signatures.typed_beyond(typed, params, spec.params or {})
+
+
 def _begun(argv: Sequence[str]) -> "HandIn | None":
     """The hand-in of the command `argv` types, or None when it is none this wrapper collects for."""
     from simplon.tasks import testrun
@@ -793,15 +883,16 @@ def _begun(argv: Sequence[str]) -> "HandIn | None":
     mf = ctx.manifest()
     words = _command_of(argv, mf)
     spec = _spec(mf, words) if words else None
-    if not isinstance(spec, Task) or spec.command in (testrun.GATE_COORDINATE, "test:accept", "test:report"):
+    if not isinstance(spec, Task) or testlevels.suite_of(spec, words.rpartition(" ")[2]) \
+            or spec.command in ("test:accept", "test:report"):
         return None  # a gate hands in by itself (`testrun.assess_gate`)
     cfg = suites_of(ctx.manifest_data(), str(ctx.manifest_path))
     entry = next((entry for entry in entries(mf, cfg) if words in entry.words), None)
     if entry is None:
         if cfg is None or not cfg.merge or words.split(" ", 1)[0] not in ("build", "test"):
             return None
-        entry = Entry("merge-" + re.sub(r"[^A-Za-z0-9._-]", "-", words), "", "", (words,))
-    elif spec.passthrough_args and len(argv) > len(words.split(" ")) and argv[0] == words.split(" ")[0]:
+        entry = Entry("merge-" + re.sub(r"[^A-Za-z0-9._-]", "-", words), "", words=(words,))
+    elif spec.passthrough_args and argv[0] == words.split(" ")[0] and _beyond(argv[len(words.split(" ")):], spec, words):
         log.info(f"`{words}` got arguments of its own, so it may run a part of its tests: it is not in the report")
         return None
     return begin(entry, cfg=cfg)
@@ -810,10 +901,11 @@ def _begun(argv: Sequence[str]) -> "HandIn | None":
 def _finish(run: str) -> None:
     """The report at the end of a run, unless a step of it made one over the same levels, or nothing ran."""
     reports = _reports()
-    mine = {str(record.get("slug")) for _, record in _read(reports / HANDINS)
-            if record.get("run") == run and record.get("heading")}
-    if not mine:
-        return
+    records = [record for _, record in _read(reports / HANDINS) if record.get("run") == run and record.get("heading")]
+    mine = {str(record.get("slug")) for record in records}
+    if not any(record.get("counts", True) and (record.get("cases") or record.get("uncounted")
+                                               or record.get("type") != ["maintainability"]) for record in records):
+        return  # a type checker or a linter by itself has said everything on the terminal
     done = reports / HANDINS / RENDERED
     if done.is_file():
         made = json.loads(done.read_text(encoding="utf-8"))

@@ -15,6 +15,9 @@ from simplon.manifest import load as manifest
 
 from conftest import ROOT
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 #: netctl-shaped: a self-hosted machine, a push leaf, and a gate on `test lab` with a label.
 _NETCTL = """
 words: 2
@@ -25,8 +28,8 @@ runner: { kind: self-hosted-debian, labels: ghr-1 }
 ci:
   test:
     tasks:
-      unit: { command: ship, unattended: true }
-      system: { command: ship, unattended: true }
+      unit: { command: ship, level: unit, type: functional, unattended: true }
+      system: { command: ship, level: system, type: functional, unattended: true }
       lab:
         depends_on: [system]
         help: "Lab."
@@ -279,7 +282,7 @@ def test_condition_and_permissions_are_the_policys():
 def test_no_ci_workflow_is_refused():
     # Every push leaf is a gate member and another workflow is declared, so no ci.yml is derived and none declared.
     text = _text(tail="workflows:\n  docs:\n    exception: ours\n    jobs:\n      d: { runs-on: ubuntu-latest, steps: [ { command: test system } ] }\n"
-                 ).replace("      unit: { command: ship, unattended: true }\n", "")
+                 ).replace("      unit: { command: ship, level: unit, type: functional, unattended: true }\n", "")
     with pytest.raises(ValueError, match=r"merge: auto.*no CI workflow.*nothing gates the merge"):
         _workflows(text)
 

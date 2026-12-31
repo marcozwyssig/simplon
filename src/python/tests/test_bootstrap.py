@@ -80,7 +80,7 @@ def test_generated_manifest_validates_through_the_delivery_loader():
     # come from the catalogue with no line in the scaffold at all.
     assert set(mf.tasks) >= {"build", "test", "release", "deploy", "monitor", "support"}
     assert mf.groups["build"] == ("build",)
-    assert mf.groups["test"] == ("check",)
+    assert mf.groups["test"] == ("report", "check")     # `report` is the kernel's own, for a product with a test (si#450)
     assert mf.groups["release"] == ("tag",)
     assert mf.groups["monitor"] == ("status",)
     assert set(mf.tasks["deploy"]) == {"up", "down", "all"}

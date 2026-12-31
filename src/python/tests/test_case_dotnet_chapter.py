@@ -61,7 +61,7 @@ from simplon.manifest import catalogue as catalogue_mod
 from simplon import cli as simplon_cli
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import profiles, toolchain
-from simplon.tasks.testrun import Gate
+from simplon.tasks.testrun import SuiteRun
 
 import sitepages
 from conftest import FIXTURES, ROOT
@@ -390,8 +390,8 @@ def test_the_command_the_chapter_says_does_not_exist_really_does_not():
     assert "`test unit`" in _text(), (
         "the chapter no longer names the command the design promises and this product does not have")
 
-    # assert: and the assembled product really has no `test` group at all
-    assert "test" not in product.groups, (
+    # assert: and the assembled product really has nothing in `test` but the kernel's own report (si#450)
+    assert product.groups.get("test", ()) == ("report",), (
         f"dotnetdemo now assembles a `test` group ({sorted(product.groups.get('test', ()))}); the "
         f"chapter's claim that the toolchain commands land under `build` has to be rewritten")
 
@@ -657,7 +657,7 @@ def test_a_toolchain_command_is_something_a_gate_can_name():
     what has to be read off the value object is that the block would load: a gate really does take a
     `command:`, which is the only thing making the section's answer more than prose."""
     # arrange
-    kinds = {name for name in Gate.__dataclass_fields__ if name in ("suite", "impl", "command")}
+    kinds = {name for name in SuiteRun.__dataclass_fields__ if name in ("suite", "impl", "command")}
 
     # act / assert
     assert kinds == {"suite", "impl", "command"}, (

@@ -17,6 +17,7 @@ import pytest
 from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
 from simplon.manifest import signatures
+from simplon.manifest import testlevels
 from simplon.manifest import treeform
 from simplon.manifest import yamlkeys
 from simplon.model import work
@@ -27,7 +28,7 @@ _CATALOGUE = """
 commands:
   vcs:commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
   vcs:push:   { impl: "simplon.test_impls:nullary",    help: "Push." }
-  test:gate:  { impl: "simplon.test_impls:gradle",     help: "Run a suite.", passthrough_args: true }
+  test:suite:  { impl: "simplon.test_impls:gradle",     help: "Run a suite.", passthrough_args: true }
 """
 
 
@@ -317,10 +318,11 @@ def test_an_override_wins_over_the_catalogues_own_declaration():
     # arrange: an entry without `impl:` defines nothing and overrides what the catalogue declared
     text = """
 words: 2
+suites: { runs: [{ name: gate, suite: tests/system, junit: s.xml, results: clear }] }
 ci:
   test:
     tasks:
-      gate: { command: "test:gate", help: "SYSTEM gate." }
+      gate: { command: "test:suite", level: system, type: functional, help: "SYSTEM gate." }
 """
 
     # act
@@ -752,7 +754,7 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
 
     # act: walk the WHOLE tree, not just support.git and tasks - the mistake this guards against would
     # realistically place a product-data task under a group this narrower walk never inspected (e.g.
-    # `test:gate` under `test:`), and a two-branch walk would stay green while that happened
+    # `test:suite` under `test:`), and a two-branch walk would stay green while that happened
     git = cat.groups["support"]["groups"]["git"]["tasks"]
     tasks = cat.groups["support"]["groups"]["tasks"]["tasks"]
     placed = _placed_tasks(cat.groups)
@@ -801,7 +803,9 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
     # `runner:disk-preflight` and `runner:disk-cleanup` (si#1437): a generated job on a machine that outlives it calls
     # both, and they need no privilege and no product data. The docker probe beside them the same way, in the jobs of a
     # product whose CI names an image.
-    assert placed == {"runner:disk-preflight", "runner:disk-cleanup", "runner:docker-preflight", "vcs:commit", "vcs:push", "vcs:prune-branches", "vcs:clean",
+    # `test:report` (si#450) has product data to need, a test, and the loader takes it back where there is none
+    # (`test_placed_report.py`).
+    assert placed == {"test:report", "runner:disk-preflight", "runner:disk-cleanup", "runner:docker-preflight", "vcs:commit", "vcs:push", "vcs:prune-branches", "vcs:clean",
                       "vcs:auth-scopes", "support:install", "support:completion", "support:migrate",
                       "support:model", "support:model-show", "support:model-migrate",
                       "support:claude-plugins", "support:claude-md", "support:toolchain",
@@ -817,7 +821,7 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
 
 
 def test_the_shipped_gate_task_documents_name_while_every_real_instantiation_pins_it():
-    # arrange: catalogue.yaml's `test:gate` declares `params: { name: ... }` to document the option for a
+    # arrange: catalogue.yaml's `test:suite` declares `params: { name: ... }` to document the option for a
     # caller that leaves it unpinned, while netctl's two real commands each pin `name` with `with:`. The
     # question this proves an answer to (netctl#1469 vocabulary review, item F5): `treeform.resolve` only
     # rejects a COMMAND's OWN `params:` for a key it also pins - never the TEMPLATE's - so a task
@@ -825,11 +829,15 @@ def test_the_shipped_gate_task_documents_name_while_every_real_instantiation_pin
     cat = catalogue.load()
     text = """
 words: 2
+suites:
+  runs:
+    - { name: system, level: system, suite: tests/system, junit: s.xml, results: clear }
+    - { name: acceptance-dataplane, level: acceptance, suite: tests/acceptance, junit: a.xml, results: clear }
 ci:
   test:
     tasks:
-      system:              { command: "test:gate", with: { name: system } }
-      acceptance-dataplane: { command: "test:gate", with: { name: acceptance-dataplane } }
+      system:              { command: "test:suite", type: functional, with: { name: system } }
+      acceptance-dataplane: { command: "test:suite", type: functional, with: { name: acceptance-dataplane } }
 """
 
     # act
@@ -838,10 +846,10 @@ ci:
     # assert: both resolve, each keeps its own pin, and `name` renders as a stray option for neither
     system = mf.spec_for("test", "system")
     dataplane = mf.spec_for("test", "acceptance-dataplane")
-    # (si#447: the template's `binary` port parameter is documented too and pinned by neither, so it is the one
-    # parameter the template still presents; `name` is not among them)
-    assert system.with_ == {"name": "system"} and set(system.params) == {"binary"}
-    assert dataplane.with_ == {"name": "acceptance-dataplane"} and set(dataplane.params) == {"binary"}
+    # (si#447: the template's `binary` port parameter is documented too and pinned by neither, so it stays; what only a suite
+    # over directories takes is not offered, si#450)
+    assert system.with_ == {"name": "system"} and set(system.params) - set(testlevels.left_out(system)) == {"binary"}
+    assert dataplane.with_ == {"name": "acceptance-dataplane"} and "name" not in dataplane.params
 
 
 def test_the_shipped_catalogue_declares_the_whole_ci_cd_loop():

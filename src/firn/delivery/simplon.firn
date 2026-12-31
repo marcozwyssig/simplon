@@ -56,12 +56,6 @@ simplon typeOf Product {
         text = "Acceptance scenarios"
       }
     }
-    run site typeOf Task {
-      command = build_site
-      input pages typeOf Binding {
-        artifact = command-reference, acceptance-page
-      }
-    }
     // The kernel's own container image (si#200). simplon has carried `build:image` and `release:image`
     // in the catalogue since #31 and had never placed either for itself - the same gap si#8 found in
     // the type gate and si#89 in the notes guard, and the same repair: a step never run in its own
@@ -104,6 +98,34 @@ simplon typeOf Product {
         }
       }
     }
+    // The one-line installer (si#1458): install.sh and install.ps1 with the version and the checksum of the wheel in `dist`
+    // and the digest of the image in `kernel-oci`, written beside the site's static files. In the release those are what PyPI and
+    // ghcr.io get: the derived `docs` job takes both over from `artifacts`, and waits for no push of the image.
+    run installer typeOf Task {
+      command = simplon.installer
+      input wheel typeOf Binding {
+        artifact = dist
+      }
+      input image typeOf Binding {
+        artifact = kernel-oci
+      }
+      output shell typeOf Binding {
+        artifact = install-sh
+      }
+      output powershell typeOf Binding {
+        artifact = install-ps1
+      }
+    }
+    // The packages simplon needs to run, out of the orchestrator's lock; the wheel carries it and the installer goes by it.
+    run install-lock typeOf Task {
+      command = simplon.install-lock
+    }
+    run site typeOf Task {
+      command = build_site
+      input pages typeOf Binding {
+        artifact = command-reference, acceptance-page, install-sh, install-ps1
+      }
+    }
     // The documentation website, as ONE command, and an impl-less AGGREGATE rather than a leaf (#2, task
     // 3). `reference` writes src/site/content/with-what/commands.md by reading the assembled CLI; `site`
     // runs Hugo over src/site/ and publishes into build/site/ (si#314: `<output>/site`). The first WRITES a page the second READS, so
@@ -126,8 +148,10 @@ simplon typeOf Product {
     // own verdict is still worth seeing - the site simply renders without that one page - and the
     // aggregate takes the worst rc either way, so nothing is hidden by letting the second step run.
     plan docs typeOf AggregateTask {
-      help = "Write the command reference, then build the site from it"
-      depends_on = reference, acceptance, site
+      help = """Write the command reference and the installer, then build the site from them
+
+The installer names the wheel in dist/, so in a checkout `build wheel` comes first."""
+      depends_on = reference, acceptance, build.installer, site
     }
     // The Homebrew formula (si#537), rendered by the kernel from the wheel in `dist` (si#536). Its URL and
     // sha256 are not here: `source` says where they come from, PyPI on a real run and the local wheel on a
@@ -218,7 +242,7 @@ simplon typeOf Product {
 Writes the catalogue (kinds, groups, commands), the artifact schema, one class per catalogue command and the kinds page. Model first: change the .firn model or template, run this, then write the code and manifest that read the new generated names - every command, this one too, loads the manifest first."""
       command = build_model
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/firn:v0.30.0"
+        text = "ghcr.io/marcozwyssig/firn:v0.32.0"
       }
       with network typeOf Value {
         text = "none"
@@ -230,7 +254,7 @@ Writes the catalogue (kinds, groups, commands), the artifact schema, one class p
     run architecture typeOf Task {
       help = """Generate the architecture's data and page from simplon's arc42 model
 
-The model is src/firn/architecture. Its image is private: without access to it, this command, `test architecture`, `test generated` and `test all`, which runs both, end red for that reason. Everything else works, `test suite`, `test typecheck-python` and `test model-verify` among it, and a maintainer runs the rest."""
+The model is src/firn/architecture. Its image is private: without access to it, this command, `test architecture`, `test generated` and `test all`, which runs both, end red for that reason. Everything else works, `test simplon`, `test typecheck-python` and `test model-output` among it, and a maintainer runs the rest."""
       command = build_model
       with image typeOf Value {
         text = "ghcr.io/marcozwyssig/cleon-firn:v0.6.0"
@@ -276,7 +300,7 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
         artifact = simplon.m2-library
       }
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/firn:v0.30.0"
+        text = "ghcr.io/marcozwyssig/firn:v0.32.0"
       }
     }
     run maven-pack typeOf Task {
@@ -300,8 +324,11 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
     // The runner kind sets up no Python, so this cell is the one place CI says which Python it tests on.
     // `emulates: [linux/arm64]` (si#552): the e2e of `test:file` runs a linux/arm64 file under QEMU, and a
     // hosted runner has none (PR #557: "Exec format error"); the hosted cell registers it before the suite.
-    run suite typeOf Task {
-      command = simplon.suite
+    // The unit tests and the end-to-end tests are one pytest run, so the task has two levels (si#450).
+    run simplon typeOf Task {
+      command = suite
+      level = "unit", "integration"
+      type = "functional"
       ci typeOf CiVariant {
         python = 3.14
         emulates = "linux/arm64"
@@ -357,7 +384,7 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
     // nowhere, while `with-what/test-levels.md` describes the report at length. A reader can only
     // conclude the kernel renders one on itself. It does now.
     //
-    // IT RUNS NO TESTS, which is why it is not in `all` above. It merges the raw results `test suite`
+    // IT RUNS NO TESTS, which is why it is not in `all` above. It merges the raw results `test simplon`
     // wrote into the shared results dir and renders the archive, so putting it inside the aggregate
     // would make one command mean two things - run the tests, and archive whatever ran last. The
     // catalogue marks `test:report` `after_all`, so the derived ci.yml runs it last and `if: always()`,
@@ -377,10 +404,10 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
     // `firn verify` (si#1242): the committed firn output against the model, writing nothing. `generated` below rules
     // on the `generated:` entries; this also finds a firn output none of them names, one no template produces any
     // more and a model file `firn fmt` would change. ABOVE `generated`, which regenerates what this compares.
-    run model-verify typeOf Task {
+    run model-output typeOf Task {
       command = test_model_verify
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/firn:v0.30.0"
+        text = "ghcr.io/marcozwyssig/firn:v0.32.0"
       }
       with network typeOf Value {
         text = "none"
@@ -433,7 +460,7 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // No `with:` - `source` takes the kernel's `tests/acceptance` default, exactly as `build acceptance`
     // leaves it out, so this manifest goes on being the first consumer of that default rather than a
     // product that happens to agree with it.
-    run walk typeOf Task {
+    run simplon-acceptance typeOf Task {
       command = test_walk
     }
     // THE LOCAL GATE (si#156), and an impl-less AGGREGATE for the same reason `build docs` above is
@@ -476,7 +503,7 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // returns `steps.overall_rc`, which is 0 or 1 and nothing else. Rc 5 - a collection that found no
     // tests - now reads as plain failure on `test all`. That is the kernel's established shape rather
     // than a decision taken here (`build docs` collapses the same way), it is the right one for a
-    // verdict over several steps, and `test suite` still hands the raw number through for anyone who
+    // verdict over several steps, and `test simplon` still hands the raw number through for anyone who
     // wants it.
     //
     // THE TYPE GATE COSTS NOTHING HERE, and si#163 expected it to cost the same collapse: mypy answers
@@ -489,6 +516,7 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // on purpose (src/docker/simplon/Dockerfile, si#201), so the argv names the command.
     run image typeOf Task {
       command = test_image
+      level = "system"
       input image typeOf Binding {
         artifact = kernel
       }
@@ -513,8 +541,24 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // on the push, not on release day; on the tag it runs in the `artifacts` job with the wheel it tests.
     // `python: ["3.14"]` (si#1119): the wheel also installs on the interpreter the Homebrew formula uses, in a job of
     // its own, so `dist` crosses from the job `ci` to that one: the hand-off of a derived workflow, on every push.
+    // The one-line installer on the machine this runs on (si#1458), from the wheel in `dist`: the line of the website, and then
+    // the new product's launcher. The containers of test_installer_e2e.py hold everything else about it.
+    run installer typeOf Task {
+      command = installer-check
+      level = "system"
+      type = "portability"
+      input wheel typeOf Binding {
+        artifact = dist
+      }
+      // A person has one of these three machines, and a container shows only the first.
+      ci typeOf CiVariant {
+        platforms = "linux-x64", "macos-arm64", "windows-x64"
+        timeout_minutes = 20
+      }
+    }
     run wheel typeOf Task {
       command = test_wheel
+      level = "system"
       input wheel typeOf Binding {
         artifact = dist
       }
@@ -549,6 +593,7 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // `online` is a step parameter, like `source` above. Not in `all`, for the same 3.2 GB reason.
     run homebrew-formula typeOf Task {
       command = test_homebrew_formula
+      level = "system"
       input formula typeOf Binding {
         artifact = simplon-formula
       }
@@ -567,15 +612,15 @@ The model is src/firn/architecture. Its image is private: without access to it t
       help = """Run every test
 
 The pytest suite, the type gate, the firn outputs against their models, the staleness gate, the manifest's own model, then the release-notes guard. `test architecture` and `test generated` need a private image; without access to it, run the others one by one."""
-      // `model-verify` before `generated` (si#1242): that one regenerates, and what it repaired is no longer drift.
-      depends_on = test.suite, typecheck-python, model-verify, architecture, generated, manifest-model, release-notes
+      // `model-output` before `generated` (si#1242): that one regenerates, and what it repaired is no longer drift.
+      depends_on = test.simplon, typecheck-python, model-output, architecture, generated, manifest-model, release-notes
     }
     // `firn validate` over simplon's own pipeline model (si#371, si#410), through the kernel's own `test:model`
     // since si#568: firn's rc passes through unchanged and is named. Started in the root, where firn.toml is.
     run model typeOf Task {
       command = test_model
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/firn:v0.30.0"
+        text = "ghcr.io/marcozwyssig/firn:v0.32.0"
       }
       with network typeOf Value {
         text = "none"
@@ -587,7 +632,7 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     run manifest-model typeOf Task {
       command = test_manifest_model
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/firn:v0.30.0"
+        text = "ghcr.io/marcozwyssig/firn:v0.32.0"
       }
     }
   }
@@ -717,7 +762,7 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
       }
     }
     // The pin pull request (si#916, Marco 2026-12-08), after `push-image`, whose record names the reference and
-    // the index digest it published: `deploy/image/repin.sh` moves deploy/image/image.pin in a worktree of
+    // the index digest it published: `src/shell/image/repin.sh` moves deploy/image/image.pin in a worktree of
     // origin's main, the branch is pushed with the run's token, ci.yml dispatched on it (si#365) and the pull
     // request opened. A person merges it. It replaces the product's own `push-pin` and the two `run:` steps of
     // the hand-written `image` job.
@@ -727,7 +772,7 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
         artifact = kernel-pushed
       }
       with repin typeOf Value {
-        texts = "deploy/image/repin.sh"
+        texts = "src/shell/image/repin.sh"
       }
     }
     // The tested formula, committed to the tap as Formula/simplon.rb (si#537) with a GitHub App's token, which
@@ -883,6 +928,12 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   artifacts acceptance-page typeOf File {
     path = "src/site/content/with-what/acceptance.md"
   }
+  artifacts install-sh typeOf File {
+    path = "src/site/static/install.sh"
+  }
+  artifacts install-ps1 typeOf File {
+    path = "src/site/static/install.ps1"
+  }
   artifacts dist typeOf Directory {
     path = "dist"
   }
@@ -922,6 +973,10 @@ Run it logged in to gh as the owner of the repositories. The table is written to
     entry python-lock typeOf GeneratedEntry {
       path = "src/python/orchestrator/requirements.lock"
       by = "support launchers"
+    }
+    entry install-lock typeOf GeneratedEntry {
+      path = "src/python/simplon/install.lock"
+      by = "build install-lock"
     }
     entry ci-workflow typeOf GeneratedEntry {
       path = ".github/workflows/ci.yml"
@@ -1021,8 +1076,6 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   gh typeOf Gh {
     extensions = "github/gh-stack@v0.3.0"
   }
-  // NO `layout` SECTION since si#1366: every path stands where the directory template has it, so there is nothing to
-  // declare. No `template = 1` either: its reports and venvs stay where its CI uploads them.
   // The release notes' three values (si#89), and there is nothing else the kernel may know about them.
   //
   // `page` is where they live; `from` is the first release that must have a section at all; `complete_from`
@@ -1081,8 +1134,16 @@ Run it logged in to gh as the owner of the repositories. The table is written to
     }
   }
   // si#1366: the directory template, so the test reports and the suites' venvs are below `build/` too.
+  // `projects`: one path stands beside the template and stays (si#450). firn writes only below the folder of its project
+  // file, and the architecture's project writes into src/python and src/site.
   layout typeOf Layout {
     template = 1
+    entry projects typeOf Value {
+      entry architecture typeOf Value {
+        key = "firn/architecture"
+        text = "src/firn.toml"
+      }
+    }
   }
   // The container image simplon builds of itself (si#200), read by `build:image` / `release:image`.
   //
@@ -1127,20 +1188,20 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   // one gate there is no choice to make - but the rule is what stops the second gate, when there is one,
   // from silently appending onto last week's run forever.
   suites typeOf Suites {
-    gates unit typeOf SuiteGate {
-      command = "test suite"
+    runs simplon typeOf SuiteRun {
+      command = "test simplon"
       results = "clear"
-      // Where `test suite`'s own pytest wrote its raw results - the product's runner put them there, and
+      // Where `test simplon`'s own pytest wrote its raw results - the product's runner put them there, and
       // this is the line that tells the report step to merge them. `orchestrator.cli:ALLURE_RESULTS` is
       // the same path spelled absolutely, and a directory that is not there is NAMED by the report step
       // rather than quietly contributing nothing.
       results_from = "build/allure-results"
-      announce = "unit gate: the pytest suite under src/python/tests/, run from inside it so its conftest applies"
+      announce = "simplon: the pytest suite under src/python/tests/, run from inside it so its conftest applies"
     }
     // WHAT THE REPORT STEP MERGES, and the gate's `results_from:` above is NOT it - measured on
     // 2026-09-14, because the first draft declared only the gate and shipped a 2.5 MB archive of nothing
-    // with an `OK` beside it. `results_from:` is merged when the KERNEL runs that gate (`test:gate`);
-    // simplon's workflows run its own `test suite` and then `test report`, so the report step arrives with
+    // with an `OK` beside it. `results_from:` is merged when the KERNEL runs that gate (`test:suite`);
+    // simplon's workflows run its own `test simplon` and then `test report`, so the report step arrives with
     // no run behind it and merges what this list names. One path, declared in both places, because the two
     // routes to the archive are real and a product may take either.
     report typeOf SuitesReport {
@@ -1164,10 +1225,44 @@ Run it logged in to gh as the owner of the repositories. The table is written to
     help = "Build the wheel"
     unattended = true
   }
-  // NAMED `suite` since si#156, and the rename is the whole mechanism of that ticket. This body is the
-  // pytest run and nothing else; `all` is now the AGGREGATE over it and the release-notes guard, and a
-  // task either instantiates a command or plans other tasks (si#895/si#896), so the leaf had to give
-  // the name `all` up to get one of its own.
+  commands installer typeOf ProductCommand {
+    body = "orchestrator.installer:build"
+    input wheel typeOf Port {
+      accepts = Directory
+      param = "wheel"
+    }
+    input image typeOf Port {
+      accepts = Directory
+      param = "image"
+    }
+    output shell typeOf Port {
+      accepts = File
+      param = "shell"
+    }
+    output powershell typeOf Port {
+      accepts = File
+      param = "powershell"
+    }
+    help = "Write the website's one-line installer for the wheel in dist/"
+    unattended = true
+  }
+  commands installer-check typeOf ProductCommand {
+    body = "orchestrator.installer:check"
+    input wheel typeOf Port {
+      accepts = Directory
+      param = "wheel"
+    }
+    help = "Install simplon with the website's one line on this machine, from the wheel in dist/, and run the new product's launcher"
+    unattended = true
+  }
+  commands install-lock typeOf ProductCommand {
+    body = "orchestrator.installer:build_lock"
+    help = "Write the packages simplon needs to run, with their checksums, into the package"
+    unattended = true
+  }
+  // This body is the pytest run and nothing else. Its task was `all` until si#156, then `suite`, and is `simplon`, what it
+  // tests, since si#450; `all` is the AGGREGATE over it and the release-notes guard, since a task either instantiates a
+  // command or plans other tasks (si#895/si#896).
   commands suite typeOf ProductCommand {
     body = "orchestrator.cli:test_suite"
     help = "Run the pytest suite"
@@ -1185,7 +1280,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   }
   // Where a refused acceptance step becomes a bug ticket (si#206), on the kernel that ships it - the same
   // rule that makes simplon build its own reference and guard its own release notes with the coordinates it
-  // offers. `test walk` reads this when, and only when, a person has actually refused something.
+  // offers. `test simplon-acceptance` reads this when, and only when, a person has actually refused something.
   //
   // THE WORDING IS THIS PRODUCT'S AND THE EVIDENCE IS THE KERNEL'S, which is the split si#206 draws. `title:`
   // and `preamble:` are the two halves a product may word; the block naming the scenario, the step, the
@@ -1204,7 +1299,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
     repo = ""
     title = "Acceptance refused: {scenario} ({version})"
     labels = "bug"
-    preamble = """A person walked simplon's acceptance scenarios with `./simplon.sh test walk` and refused this step. The verdict is a human judgement rather than a measurement, and the walk's own record (the run transcript under `build/logs/`) is where the rest of that sitting is.
+    preamble = """A person walked simplon's acceptance scenarios with `./simplon.sh test simplon-acceptance` and refused this step. The verdict is a human judgement rather than a measurement, and the walk's own record (the run transcript under `build/logs/`) is where the rest of that sitting is.
 """
   }
   // The documentation website's data (#2). Five values since si#344 B1. `source:` was ABSENT from si#183 on,
@@ -1271,8 +1366,8 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   // WHAT IS HERE AND WHAT IS NOT. The runner image, the trigger, the interpreter version and the
   // permissions are declared, because the kernel cannot know them and must not guess: whether a tag
   // publishes is this product's statement. The step SEQUENCE is not declared twice - a step says
-  // `command: test suite`, and the generator resolves that against the command tree above before writing
-  // `./simplon.sh test suite`. Rename `test suite` and generation fails; without it, renaming it would
+  // `command: test simplon`, and the generator resolves that against the command tree above before writing
+  // `./simplon.sh test simplon`. Rename `test simplon` and generation fails; without it, renaming it would
   // leave a workflow calling a command that is gone, and the first anybody would hear of it is a red
   // runner. si#156 renamed exactly that command and this is what made it a mechanical edit rather than a
   // discovery.

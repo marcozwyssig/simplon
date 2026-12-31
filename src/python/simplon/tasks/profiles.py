@@ -503,7 +503,7 @@ PROFILES: dict[str, Profile] = {
             "editor": {yamlwords.RUNS: "support:firn-editor", "image": None},
         },
         placements={"validate": ("test", "model"), "gen": ("build", "model"),
-                    "format": ("test", "model-format"), "verify": ("test", "model-verify"),
+                    "format": ("test", "model-format"), "verify": ("test", "model-output"),
                     "manifest-model": ("test", "manifest-model"), "editor": ("support.firn", "editor")},
     ),
     # si#568: a firn project with Java functions builds its own firn (firn docs/05 section 6) in
@@ -523,7 +523,7 @@ PROFILES: dict[str, Profile] = {
         },
         placements={"model-binary": ("build", "model-binary"), "gen-binary": ("build", "model-gen-binary"),
                     "validate-binary": ("test", "model-binary"),
-                    "verify-binary": ("test", "model-verify-binary"), "editor-binary": ("build", "editor")},
+                    "verify-binary": ("test", "model-output-binary"), "editor-binary": ("build", "editor")},
     ),
 }
 

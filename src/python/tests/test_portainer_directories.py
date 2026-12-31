@@ -825,3 +825,43 @@ def test_a_failed_docker_call_names_the_fault_and_no_login(answer, said) -> None
     """si#1444: Portainer's message is one sentence for every fault between it and Docker. The first answer was measured on 2.45.0, with
     a socket that closes the connection instead of answering."""
     assert portainer._said(urllib.error.HTTPError("u", 500, "", {}, io.BytesIO(answer))) == said  # type: ignore[arg-type]
+
+
+def _answers(monkeypatch, *codes: int) -> list[bytes]:
+    """A Docker API that gives these codes one after the other; what it was sent."""
+    left, sent = list(codes), []
+
+    def docker(target, method, path, body=None, content_type="application/json"):
+        sent.append(body)
+        code = left.pop(0)
+        if code != 200:
+            raise FakeDaemon._error(code, "Unable to proxy the request via the Docker socket")
+        return io.BytesIO(b"")
+
+    monkeypatch.setattr(portainer, "_docker", docker)
+    monkeypatch.setattr(portainer.time, "sleep", lambda seconds: None)
+    return sent
+
+
+def test_a_file_is_written_again_when_portainer_lost_docker(monkeypatch) -> None:
+    # arrange
+    sent = _answers(monkeypatch, 500, 502, 200)
+
+    # act
+    portainer.write_inside(None, "c", "/tmp", "file", "text")  # type: ignore[arg-type]
+
+    # assert: the whole file each time
+    assert len(sent) == 3 and len(set(sent)) == 1
+
+
+@pytest.mark.parametrize("codes, tries", [((500, 500, 500), 3), ((404,), 1)])
+def test_a_file_that_cannot_be_written_is_said(monkeypatch, codes, tries) -> None:
+    # arrange
+    sent = _answers(monkeypatch, *codes)
+
+    # act
+    with pytest.raises(portainer.PortainerError, match=f"/tmp/file could not be written: {codes[-1]} "):
+        portainer.write_inside(None, "c", "/tmp", "file", "text")  # type: ignore[arg-type]
+
+    # assert
+    assert len(sent) == tries

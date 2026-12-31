@@ -315,7 +315,7 @@ jobs:
   # never replaces a pending run that would have run.
   #
   # si#1279: right after its step, nothing is uploaded of `test system`, `test
-  # acceptance-dataplane`: no gate of `suites:`, so the manifest does not say what it leaves.
+  # acceptance-dataplane`: no suite of `suites:`, so the manifest does not say what it leaves.
   test-lab:
     runs-on: ghr-1
     needs: decide
@@ -538,6 +538,8 @@ jobs:
           == 'success' && steps.leaf_deploy_seed.outcome == 'success' }}
         run: exec ./netctl.sh test acceptance-dataplane
       - if: always()
+        env:
+          DELIVERY_TEST_HERE: '["test-system", "test-acceptance-dataplane"]'
         run: exec ./netctl.sh test report
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         id: upload_report
@@ -553,7 +555,7 @@ jobs:
         shell: bash
         env:
           ARCHIVE: allure-report-test-lab
-          NEEDED: tests/reports/*.html
+          NEEDED: tests/reports/allure-*.html
         run: |
           if [ -n "$NEEDED" ] && ! compgen -G "$NEEDED" > /dev/null; then
             echo "::error title=There is no $ARCHIVE::Nothing was there to upload: no file matches $NEEDED. The step that writes it says why."

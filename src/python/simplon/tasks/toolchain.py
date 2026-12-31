@@ -51,7 +51,7 @@ from typing import NoReturn
 import typer
 import yaml
 
-from simplon.manifest import catalogue, context, deliverymodel, launcherenv, layout, outputs, yamllines, yamlwords
+from simplon.manifest import catalogue, context, deliverymodel, launcherenv, layout, outputs, testlevels, yamllines, yamlwords
 from simplon.adapters import cachedir, docker, hostpath, labinstance, nexusclient
 from simplon.kernel import log
 from simplon.tasks import buildcopy, launchers, packageserver, profiles, uptodate
@@ -762,7 +762,8 @@ def scaffold(language: str, version: str = "") -> int:
         # `toolchain:run`.
         # `image: None` is a command that takes no image (si#1061).
         pins = {k: v for k, v in {"image": prof.image, **body}.items() if k != yamlwords.RUNS and v is not None}
-        by_phase.setdefault(phase, {})[name] = {yamlwords.RUNS: body.get(yamlwords.RUNS, "toolchain:run"),
+        told = {testlevels.LEVEL: "unit", testlevels.TYPE: "functional"} if f"{phase} {name}" == testlevels.SCAFFOLDED else {}
+        by_phase.setdefault(phase, {})[name] = {yamlwords.RUNS: body.get(yamlwords.RUNS, "toolchain:run"), **told,
                                                 **({"with": pins} if pins else {})}
         written.append(label)
     if modelled and (by_phase or listed != text):

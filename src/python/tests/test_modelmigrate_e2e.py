@@ -19,7 +19,16 @@ from simplon.cli import bootstrap
 from simplon.manifest import catalogue, context, deliverymodel, environments, load, modelfiles, modelschema, yamlkeys
 from simplon.model import artifactschema
 from simplon.tasks import modelmigrate
-from test_deliverymodel import SHAPES
+from realmanifests import say_levels
+from test_deliverymodel import SHAPES as UNTOLD
+
+#: Every shape, and its tests say their level and type (si#450), one of them as lists: a manifest that does not is refused.
+SHAPES = UNTOLD
+for _was, _keys in (("      unit: { ", "level: unit, type: functional, "),
+                    ("      pack: { command: check, ", "level: [integration, system], type: [functional, portability], "),
+                    ('    - { name: "ci/deep", ', "level: system, type: functional, ")):
+    assert SHAPES.count(_was) == 1, _was
+    SHAPES = SHAPES.replace(_was, _was + _keys)
 
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
@@ -69,7 +78,7 @@ def _generated(root: Path, model: str) -> str:
 @pytest.mark.parametrize("name", ["simplon", "shapes", *SMALL])
 def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, name):
     # arrange
-    text = {"shapes": SHAPES, **SMALL}.get(name) or ownmanifest.FROZEN
+    text = {"shapes": SHAPES, **SMALL}.get(name) or say_levels(ownmanifest.FROZEN)
     source = _product(monkeypatch, tmp_path, name, text)
 
     # act
@@ -158,9 +167,9 @@ def test_two_elements_in_another_order_are_a_difference(tmp_path, monkeypatch, c
 
     def swapped(*args):
         right = export(*args)
-        gates = re.search(r"    gates unit \{\n(?:      .*\n)*    \}\n", right.text).group()
+        unit = re.search(r"    runs unit \{\n(?:      .*\n)*    \}\n", right.text).group()
         last = '      suite = "tests/deep"\n    }\n'
-        return right._replace(text=right.text.replace(gates, "").replace(last, last + gates))
+        return right._replace(text=right.text.replace(unit, "").replace(last, last + unit))
 
     monkeypatch.setattr(deliverymodel, "export", swapped)
 
@@ -168,7 +177,7 @@ def test_two_elements_in_another_order_are_a_difference(tmp_path, monkeypatch, c
     rc = _migrate()
 
     # assert
-    assert rc == 1 and "first at suites.gates[0]" in "".join(capfd.readouterr()) and source.exists()
+    assert rc == 1 and "first at suites.runs[0]" in "".join(capfd.readouterr()) and source.exists()
 
 
 def test_a_product_with_a_model_is_not_migrated_again(tmp_path, monkeypatch, capfd):

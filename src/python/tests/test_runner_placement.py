@@ -17,7 +17,7 @@ commands:
 ci:
   test:
     tasks:
-      all: {{ command: suite }}
+      all: {{ command: suite, level: system, type: functional }}
 {support}
 """
 _JOB = """
@@ -98,14 +98,14 @@ def _probes(manifest) -> bool:
 
 
 _IMAGE = '''    tasks:
-      all: { command: suite }
-      lint: { command: "toolchain:run", with: { image: "docker.io/library/busybox:1.36", argv: ["true"] } }
+      all: { command: suite, level: system, type: functional }
+      lint: { command: "toolchain:run", level: system, type: functional, with: { image: "docker.io/library/busybox:1.36", argv: ["true"] } }
       both: { depends_on: [all, lint], help: "Both" }
 '''
 
 
 def _with_a_container():
-    text = _PRODUCT.format(support="", tasks="").replace("    tasks:\n      all: { command: suite }\n", _IMAGE)
+    text = _PRODUCT.format(support="", tasks="").replace("    tasks:\n      all: { command: suite, level: system, type: functional }\n", _IMAGE)
     return manifest_mod.load(text, catalogue=catalogue_mod.load())
 
 
@@ -169,8 +169,8 @@ ci:
 %s
   test:
     tasks:
-      all: { command: suite, unattended: true }
-      lint: { command: "toolchain:run", unattended: true, ci: { cadence: nightly }, with: { image: "docker.io/library/busybox:1.36", argv: ["true"] } }
+      all: { command: suite, level: system, type: functional, unattended: true }
+      lint: { command: "toolchain:run", level: system, type: functional, unattended: true, ci: { cadence: nightly }, with: { image: "docker.io/library/busybox:1.36", argv: ["true"] } }
 %s
 """
 
@@ -186,7 +186,7 @@ def test_each_derived_job_is_judged_by_its_own_commands():
 
 def test_a_derived_job_whose_preparation_names_an_image_is_probed():
     files = _derived(_DERIVED % ("  prepare: [test ready]",
-                                 '      ready: { command: "toolchain:run", ci: { skip: "a preparation" }, with: '
+                                 '      ready: { command: "toolchain:run", level: system, type: functional, ci: { skip: "a preparation" }, with: '
                                  '{ image: "docker.io/library/busybox:1.36", argv: ["true"] } }'))
     assert _probed(yaml.safe_load(files["ci"])["jobs"])["ci"]
 
@@ -201,7 +201,7 @@ def test_a_bare_docker_preflight_in_a_plan_still_means_the_products_editor_check
     docker-preflight: { command: "support:docker-preflight" }
 """
     text = _PRODUCT.format(support=support, tasks="").replace(
-        "all: { command: suite }", 'one: { command: suite }\n      all: { depends_on: [docker-preflight, one], help: "All" }')
+        "all: { command: suite, level: system, type: functional }", 'one: { command: suite, level: system, type: functional }\n      all: { depends_on: [docker-preflight, one], help: "All" }')
     manifest = manifest_mod.load(text, catalogue=catalogue_mod.load())
     assert [node.spec.command for node in manifest.plan_tree_for("all", group="test").leaves()] == [
         "support:docker-preflight", "suite"]

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path.insert(0, str(ROOT / "src" / "python"))
 # si#491: this product's own task bodies (`orchestrator.cli:test_suite`, ...) live where the launcher puts
-# them on the path. Since `release all` plans `test suite`, reading its leaves' signatures - which the
+# them on the path. Since `release all` plans `test simplon`, reading its leaves' signatures - which the
 # release job's renderer and `cli.receivers` both do (si#490) - imports them, so the suite needs the same
 # path the launcher gives a command. Appended, not prepended: nothing here may shadow `simplon`.
 sys.path.append(str(ROOT / "src" / "python" / "orchestrator"))
@@ -34,7 +34,7 @@ AMBIENT = ("DELIVERY_HOST_ROOT", "DELIVERY_MOUNT_ROOT", "DELIVERY_DIR_CACHE", "D
            "DELIVERY_ESTATES_MOUNT", "DELIVERY_ESTATES_HOST", "DELIVERY_REGISTRY_CONFIG",
            # si#1368: the run this suite is itself a level of, and the CI job it runs in
            "DELIVERY_RUN", "DELIVERY_TEST_JOB", "DELIVERY_TEST_ATTEMPT", "DELIVERY_TEST_PLAN", "DELIVERY_TEST_NEEDS",
-           "DELIVERY_TEST_ELSEWHERE",
+           "DELIVERY_TEST_HERE",
            # si#1054: what the run this suite is part of remembers of the package server; one test's dead server is not the next one's
            "DELIVERY_NEXUS_PAST")
 
@@ -122,8 +122,9 @@ def _a_unit_test_runs_on_a_machine_that_needs_no_limit(request, monkeypatch):
 @pytest.fixture(autouse=True)
 def _a_registry_that_does_not_answer_costs_a_test_no_time(monkeypatch):
     """A read without an answer is asked again after a pause (si#1434). The test that is about the pauses sets them."""
-    from simplon.adapters import askagain
+    from simplon.adapters import askagain, pypi
     monkeypatch.setattr(askagain, "PAUSES", (0.0, 0.0, 0.0))
+    monkeypatch.setattr(pypi, "LAG_PAUSE", 0.0)
 
 
 @pytest.fixture(autouse=True)
@@ -172,7 +173,7 @@ class Recorder:
     IN CONFTEST RATHER THAN IN A TEST MODULE, and the reason is a gate that went red. The second suite to
     need it imported it as `from tests.test_portainer import ...`, which resolves when pytest is invoked
     from the repository root and does NOT when it is invoked from inside `tests/` - and inside `tests/` is
-    how `test suite` runs it, so its conftest applies. Copying the class into the second module would
+    how `test simplon` runs it, so its conftest applies. Copying the class into the second module would
     have been the second source this repository removes everywhere else. A shared fixture module is the
     place that is on the path either way.
     """
@@ -274,3 +275,13 @@ def without_lifecycle(argv: list[str]) -> list[str]:
             continue
         out.append(token)
     return out
+
+
+@pytest.fixture
+def no_placed_report(monkeypatch):
+    """Load manifests without the `test report` the kernel places in a product that has a test (si#450). For tests that say
+    exactly which steps, jobs or tasks a manifest gives, where that one would be in every answer; what it adds is asserted in
+    `test_placed_report.py`."""
+    from simplon.manifest import treeform
+    yielding = treeform.yield_report
+    monkeypatch.setattr(treeform, "yield_report", lambda kernel, product, **more: yielding(kernel, {}, **more))

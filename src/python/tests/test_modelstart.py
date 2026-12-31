@@ -6,6 +6,7 @@ and no test needs a daemon. What the real image does with a real model is `test_
 import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import yaml
 from simplon.adapters import docker, modelstart
 from simplon.kernel import limits
 from simplon.manifest import context, modelfiles
+from simplon.tasks import manifestmodel
 
 import ownmanifest
 
@@ -30,7 +32,7 @@ words: 2
 ci:
   test:
     tasks:
-      unit: { command: "test:unit", with: { path: tests } }
+      unit: { command: "test:suite", level: unit, type: functional, with: { paths: [tests], requirements: r.txt } }
 """
 
 #: What the fake client does, by the verb it was called with; `calls` records every line it got.
@@ -210,6 +212,149 @@ def test_a_model_that_changed_after_a_clean_step_is_not_mixed_into_the_run(clien
     client.answers("product: demo\nwords: 2\n")
     _another_process()
     assert "the model of demo changed while this run was going on" in _refusal(product)
+
+
+# ---- the manifest from another job of the run (si#1458) ----------------------------------------------
+
+
+def _committed(root: Path) -> None:
+    for words in (("init", "-q"), ("add", "."), ("-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "c")):
+        subprocess.run(["git", "-C", str(root), *words], check=True)
+
+
+@pytest.fixture
+def handed(client, product, tmp_path, monkeypatch):
+    """The checkout of a job that takes the manifest: a clone of the one where another job wrote it, and nothing known here
+    but what the workflow says. `client` answers another manifest from then on, so a start of firn would show."""
+    _committed(product.root)
+    path = modelstart.for_another_job("demo", product.root)
+    there = tmp_path / "cell"
+    subprocess.run(["git", "clone", "-q", str(product.root), str(there)], check=True)
+    (there / modelstart.HANDED_DIR).mkdir(parents=True)
+    shutil.copy2(path, there / modelstart.HANDED_FILE)
+    monkeypatch.setenv(modelstart.RESULT_ENV, modelstart.from_job(
+        "demo", "delivery-model", hashlib.sha256(path.read_bytes()).hexdigest()))
+    client.answers("product: later\nwords: 2\n")
+    (client.home / "calls").unlink()
+    _another_process()
+    return context.ProductContext.resolve("demo", there, there / "demo.yaml")
+
+
+def test_a_job_takes_the_manifest_another_job_made_and_starts_no_firn(client, handed):
+    # act
+    first = handed.manifest_text()
+    _another_process()
+    of_a_child = handed.manifest_text()
+
+    # assert
+    assert first == of_a_child == MANIFEST
+    assert client.lines("run") == []
+
+
+@pytest.mark.parametrize("data", [b"no json", b"[]", b"3", b"{}", b'{"manifest": 3}', b"\xff"])
+def test_a_handed_file_of_another_form_is_refused_with_a_sentence(client, handed, monkeypatch, data):
+    # arrange: the checksum is the one the other job says
+    (handed.root / modelstart.HANDED_FILE).write_bytes(data)
+    monkeypatch.setenv(modelstart.RESULT_ENV, modelstart.from_job("demo", "delivery-model", hashlib.sha256(data).hexdigest()))
+
+    # act / assert
+    with pytest.raises(context.ManifestUnreadable, match="is not the form a manifest is handed on in"):
+        handed.manifest_text()
+    assert client.lines("run") == []
+
+
+def test_a_windows_checkout_of_the_same_commit_takes_it_too(client, handed):
+    """core.autocrlf writes CRLF there, and the model is the same."""
+    model = handed.root / "src" / "firn" / "delivery" / "demo.firn"
+    model.write_bytes(model.read_bytes().replace(b"\n", b"\r\n"))
+
+    # act / assert
+    assert handed.manifest_text() == MANIFEST
+
+
+def test_what_is_handed_on_leaves_the_tree_as_git_sees_it(product, client):
+    """A file git shows would stamp a build of that tree as changed."""
+    # arrange
+    _committed(product.root)
+
+    # act
+    modelstart.for_another_job("demo", product.root)
+
+    # assert
+    shown = subprocess.run(["git", "-C", str(product.root), "status", "--porcelain", "--", modelstart.HANDED_DIR],
+                           check=True, capture_output=True, text=True).stdout
+    assert shown == ""
+
+
+def _missing(product, monkeypatch):
+    (product.root / modelstart.HANDED_FILE).unlink()
+
+
+def _altered(product, monkeypatch):
+    path = product.root / modelstart.HANDED_FILE
+    path.write_text(path.read_text().replace("unit", "other"), encoding="utf-8")
+
+
+def _no_checksum(product, monkeypatch):
+    monkeypatch.setenv(modelstart.RESULT_ENV, modelstart.from_job("demo", "delivery-model", ""))
+
+
+def _another_commit(product, monkeypatch):
+    (product.root / "readme").write_text("x", encoding="utf-8")
+    _committed(product.root)
+
+
+def _another_model(product, monkeypatch):
+    (product.root / "src" / "firn" / "delivery" / "more.firn").write_text("package more\n", encoding="utf-8")
+
+
+def _another_kernel(product, monkeypatch):
+    monkeypatch.setattr(modelfiles, "kernel_files",
+                        lambda: modelfiles.KernelFiles({"firn.toml": b'name = "n"\n'}, "out/manifest.yaml"))
+
+
+def _another_firn(product, monkeypatch):
+    pin = product.root / context.IMAGE_PIN
+    pin.write_text("ghcr.io/o/firn:v0.0.1\n", encoding="utf-8")
+
+
+def _no_git(product, monkeypatch):
+    shutil.rmtree(product.root / ".git")
+
+
+@pytest.mark.parametrize("change, said", [
+    (_missing, "the manifest of demo is not at"),
+    (_altered, "is not the manifest the job 'delivery-model' made"),
+    (_no_checksum, "and that job says none"),
+    (_another_commit, "was made from another commit"),
+    (_another_model, "was made from another model"),
+    (_another_kernel, "was made from another simplon"),
+    (_another_firn, "was made from another firn: " + modelstart.FIRN_IMAGE),
+    (_no_git, "is at is not known"),
+], ids=lambda value: getattr(value, "__name__", ""))
+def test_a_manifest_that_is_not_this_checkouts_is_refused_and_firn_is_not_started(client, handed, monkeypatch, change, said):
+    # arrange
+    change(handed, monkeypatch)
+
+    # act
+    refused = _refusal(handed)
+
+    # assert
+    assert said in refused
+    assert client.lines("run") == []
+
+
+def test_only_a_product_with_a_model_hands_its_manifest_on(tmp_path, monkeypatch, capsys):
+    # arrange
+    (tmp_path / "demo.yaml").write_text(MANIFEST, encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext.resolve("demo", tmp_path, tmp_path / "demo.yaml"))
+
+    # act
+    rc = manifestmodel.show(hand_on=True)
+
+    # assert
+    assert rc == 1 and not (tmp_path / modelstart.HANDED_DIR).exists()
+    assert "there is nothing to hand on" in "".join(capsys.readouterr())
 
 
 def test_the_two_routes_name_one_checkout_the_same_way(product, monkeypatch):

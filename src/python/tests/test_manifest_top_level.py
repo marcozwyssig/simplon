@@ -188,6 +188,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.asset": ("assets",),
     "tasks.githubrelease": ("artifacts",),
     "tasks.homebrewformula": ("artifacts",),
+    "tasks.denylist": ("artifacts",),
     "tasks.imagefile": ("artifacts",),
     "tasks.homebrewtap": ("artifacts",),
     "tasks.homebrewbinary": ("artifacts",),   # si#1268: its `binary`, `release-assets`, formula and result entries
@@ -212,7 +213,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.completion": (),          # hands the document to `completiongen.environments_of`
     "tasks.conan": ("artifacts",),   # the same `artifacts:` section as tasks.artifact (si#127)
     "tasks.fetchfile": ("artifacts",),   # a `kind: file` entry (si#343)
-    "tasks.binary": ("artifacts",),      # a `kind: binary` entry, for build:compile and test:gate (si#447)
+    "tasks.binary": ("artifacts",),      # a `kind: binary` entry, for build:compile and test:suite (si#447)
     "tasks.hostnative": ("artifacts",),  # si#686, si#1233: the binary entry and its toolchains' `kind: file` entries
     "tasks.msi": ("artifacts",),         # si#547: the msi entry, the binary it carries and the WiX `kind: file` entry
     "tasks.choco": ("artifacts",),       # si#530: the nuget package entry and the msi entry it carries
@@ -318,7 +319,7 @@ SILENT_ON_ABSENCE = {
 DRIVERS: dict[str, tuple[dict, object]] = {
     "website": ({"website": {"image": "x"}},
                 lambda: site.declared(context.current().manifest_data())),
-    "suites": ({"suites": {"gates": []}},
+    "suites": ({"suites": {"runs": []}},
                lambda: testrun.declared(context.current().manifest_data())),
     "claude": ({"toolchains": ["claude"], "claude": {"plugins": ["kotlin-lsp@claude-plugins-official"]}},
                lambda: claudeplugins.effective(context.current().manifest_data())),
@@ -441,7 +442,8 @@ def _drive(monkeypatch, tmp_path, document: dict, reader) -> str:
             reader()
         except (ValueError, SystemExit) as exc:
             raised = str(exc)
-    return f"{raised}\n{out.getvalue()}\n{err.getvalue()}"
+    # Without the folder: on GitHub's machines it is `/tmp/pytest-of-runner`, and `runner` is one of the keys.
+    return f"{raised}\n{out.getvalue()}\n{err.getvalue()}".replace(str(tmp_path), "<folder>")
 
 
 @functools.lru_cache(maxsize=None)

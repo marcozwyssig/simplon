@@ -314,7 +314,7 @@ commands:
 ci:
   release:
     tasks:
-      census: { command: census, with: { owner: marcozwyssig } }
+      census: { command: census, level: system, type: functional, with: { owner: marcozwyssig } }
 """
 
 
@@ -371,7 +371,7 @@ def test_the_release_job_checks_an_owner_wide_leafs_secrets_too():
     product = (_RELEASE_PRODUCT
                .replace("ci:\n", 'commands:\n  census: { impl: "test_workflowgen_app_token:owner_wide", help: "C.", '
                                  "token: app, unattended: true, publishes: true }\nci:\n", 1)
-               .replace("      all:\n", "      census: { command: census, with: { owner: marcozwyssig } }\n"
+               .replace("      all:\n", "      census: { command: census, level: system, type: functional, with: { owner: marcozwyssig } }\n"
                                        "      all:\n", 1)
                .replace("tag, gh-publish]", "tag, gh-publish, census]"))
 
@@ -402,9 +402,11 @@ def test_the_census_as_a_nightly_leaf_gets_its_owner_wide_token_in_the_derived_c
         ci:
           test:
             tasks:
-              one: { command: ship, unattended: true }
+              one: { command: ship, level: system, type: functional, unattended: true }
               census:
                 command: census
+                level: system
+                type: functional
                 unattended: true
                 token: app
                 with: { owner: marcozwyssig, output: site/data/census.json }

@@ -14,6 +14,7 @@ AAA throughout.
 from __future__ import annotations
 
 import json
+import socket
 import subprocess
 import sys
 import time
@@ -116,6 +117,13 @@ def _central_answers(tool: str) -> None:
         except urllib.error.HTTPError as refused:
             if refused.code != 429:
                 raise
+        except urllib.error.URLError as unreachable:
+            # a name server that drops a question now and then says nothing about the tools either; one that stays silent is a failure
+            if not isinstance(unreachable.reason, socket.gaierror) or _patience[0] <= 0:
+                raise
+            _patience[0] -= 10
+            time.sleep(10)
+            continue
         if _patience[0] <= 0:
             pytest.skip("Maven Central refuses this network for now: 429 Too Many Requests")
         _patience[0] -= 10

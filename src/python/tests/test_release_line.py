@@ -740,7 +740,7 @@ artifacts:
 ci:
   test:
     tasks:
-      unit: { command: "toolchain:run", unattended: true, with: { command: "true" } }
+      unit: { command: "toolchain:run", level: unit, type: functional, unattended: true, with: { command: "true" } }
   release:
     tasks:
       check: { command: "release:check" }

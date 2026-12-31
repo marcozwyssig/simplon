@@ -34,6 +34,7 @@ the function its `impl:` names.
 """
 from __future__ import annotations
 
+import builtins
 import importlib
 import re
 from collections.abc import Callable, Mapping
@@ -112,7 +113,7 @@ class TaskBase:
     `unattended` (si#267): can this command run with nobody watching? `None` is the third state and means
     NOBODY HAS SAID - which is not the same as "no". A derivation that read an unset flag as false would
     quietly drop a command from a pipeline, and a pipeline missing a gate is green for the wrong reason;
-    one that read it as true would put `test walk` on a runner, where it waits for an answer nobody is
+    one that read it as true would put `test simplon-acceptance` on a runner, where it waits for an answer nobody is
     there to give. So the value has three meanings and gets three values, and the derivation refuses the
     middle one by name.
 
@@ -233,6 +234,10 @@ class Task(TaskBase):
     #: si#1248: the task's own, never inherited from its command - a derived job (ci.yml, a cadence or gate file, a
     #: release host job) runs this leaf where it stands, says its verdict and does not depend on it. CI only.
     advisory: bool = False
+    #: si#450: what the test looks at and which quality it looks for, the task's own or its command's. What a run of
+    #: `suites:` says for it is not in here (`simplon.manifest.testlevels.of`).
+    level: tuple[str, ...] = ()
+    type: tuple[str, ...] = ()
     #: si#858, si#860: the leaf's `ci:`. `ci.skip` is why it stays out of the derived CI, "" when it runs there;
     #: the other fields are its variant keys, each empty when unwritten.
     ci: CiVariant = CiVariant()
@@ -255,7 +260,7 @@ class Task(TaskBase):
     parallel: bool = False
     keep_awake: bool = False
 
-    def command_class(self, *, where: str) -> type[Command]:
+    def command_class(self, *, where: str) -> builtins.type[Command]:
         """The Command class this task runs, resolved now: it is not held, see the function `command_class`."""
         return command_class(self.impl, self.command or where, where=where)
 

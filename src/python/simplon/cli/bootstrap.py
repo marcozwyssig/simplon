@@ -67,8 +67,11 @@ Design / scope (best-effort MINIMAL slice; netctl#651 strand 4 is under-specifie
 from __future__ import annotations
 
 import argparse
+import contextlib
+import os
 import re
 import sys
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -473,24 +476,24 @@ __pycache__/
 #: What `simplon init` puts in the `tests/` directory it creates (si#250).
 #:
 #: A DIRECTORY WITH A README BEATS A CONVENTION NOBODY READS, and that is not a slogan - the product that
-#: filed si#250 wrote exactly this file by hand, after reading another product's tree to work out where
+#: filed si#250 wrote such a file by hand, after reading another product's tree to work out where
 #: its tests were supposed to go. The kernel defaults two paths into here (`tests/reports` for a merged
 #: report, `tests/acceptance` for scenarios), so the directory is where the kernel is already looking.
 _TESTS_README = """\
 # tests/
 
-The tests **above the acceptance line** live here - the ones that exercise @@PRODUCT@@ as a
-whole rather than a unit of it. Two kernel commands already look in this directory:
+The tests that look at more than one component live here, one directory per level:
 
-| path | what puts it there |
+| path | what is in it |
 | --- | --- |
+| `tests/integration/` | the tests over components that work together |
 | `tests/acceptance/` | your `.feature` scenarios; `docs acceptance` reads them |
 | `tests/system/` | the system tests that run against a deployed @@PRODUCT@@ |
 | `build/reports/` | the merged test report `test report` writes (git-ignored) |
 
-Tests **below** the line - unit tests beside the code they test - are your own business
-and belong wherever your language puts them. The kernel does not prescribe a shape for
-them: measured across this family, six products have six layouts.
+The unit and component tests of a component stand beside it, in
+`src/<technology>/<component>/tests`, or where its build tool looks for them
+(`src/test/java`).
 
 If this directory is not where your tests live, say so in `@@PRODUCT@@.yaml` rather than
 working around it per command:
@@ -525,7 +528,9 @@ layout {
 _SRC_README = """\
 # src/
 
-Sources sit under `src/<technology>/<project>`, tests under `tests/<level>`, outputs under `build/`.
+Sources sit under `src/<technology>/<project>`, with the project's own tests in `tests/` and its packaging in
+`pkg/<kind>/` (`docker/`, `msi/`, `nuget/`). Tests over more than one project sit under `tests/<level>` at the root,
+outputs under `build/`.
 `./@@PRODUCT@@.sh support layout` shows this tree against that template.
 """
 
@@ -651,6 +656,19 @@ def apply_ignore_block(path: Path, block: str) -> bool:
     return True
 
 
+def image_pin(reference: str, kernel_version: str) -> str:
+    """`deploy/image/image.pin` for a scaffolded product (si#1458), so a machine with docker and no Python has the container
+    route from the first run. `reference` is the kernel image the installer ran, by digest, and it has to be of the
+    version `requirements.txt` pins: the container route refuses two."""
+    pin = released_pin(kernel_version)
+    if not re.fullmatch(rf"[^@\s]+:v{re.escape(pin)}(@sha256:[0-9a-f]{{64}})?", reference):
+        raise ValueError(f"simplon init: --image-pin {reference!r} is no image of simplon {pin}, which the product pins; give "
+                         f"{context.KERNEL_REPOSITORY}:v{pin}, or that with its digest")
+    return ("# The kernel image the launchers run on a machine without Python. Bump it, tag and digest, together with the\n"
+            "# simplon pin in requirements.txt: the container route refuses two versions.\n"
+            f"{reference}\n")
+
+
 def model_of(name: str, target: Path) -> Path | None:
     """The firn model that is the manifest of the product `name` at `target`, or None (si#1346). A product with a
     model AND a YAML is refused, as every start refuses it."""
@@ -671,8 +689,32 @@ def _beside_a_model(files: dict[str, str], product: str, target: Path, orch_dir:
         files[rel] = encoded.decode("utf-8").replace("\r\n", "\n")
 
 
+@contextlib.contextmanager
+def _whole_or_nothing(target: Path, files: Iterable[str]) -> Iterator[None]:
+    """What the body writes of `files` under `target` is there whole, or not at all (si#1458): a disk that fills up, or a
+    Ctrl-C, would leave a part of a product, which the next run takes for one that exists. Files that were there stay,
+    and an ignore file that was there gets its old length back, since the body only appends to it."""
+    new = [target / rel for rel in files if not (target / rel).exists()]
+    places = {place for path in new for place in [path.parent, *path.parent.parents] if not place.exists()}
+    ignore = target / GITIGNORE
+    length = ignore.stat().st_size if ignore.is_file() else None
+    try:
+        yield
+    except (OSError, KeyboardInterrupt) as stopped:
+        try:
+            for path in new:
+                path.unlink(missing_ok=True)
+            for place in sorted((place for place in places if place.is_dir()), reverse=True):
+                place.rmdir()
+            if length is not None and ignore.stat().st_size > length:
+                os.truncate(ignore, length)
+        except OSError as left:
+            stopped.add_note(f"and this could not be removed again: {left}")
+        raise
+
+
 def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAULT_ORCH_DIR,
-          templated: bool = True) -> list[Path]:
+          templated: bool = True, kernel_image: str = "") -> list[Path]:
     """Render the skeleton and write it under ``target``, returning the written paths (sorted). Creates parent
     dirs; sets the shim executable (0o755). Refuses to overwrite an existing file unless ``force`` - a fresh
     scaffold must never silently clobber a hand-edited manifest or shim - raising FileExistsError listing the
@@ -690,6 +732,8 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
     files = render(product, orch_dir=orch_dir, templated=templated, env_pass=starter_env_pass(product))
     if modelled:
         _beside_a_model(files, product, target, orch_dir)
+    if kernel_image:
+        files[context.LAUNCHERS_IMAGE_PIN] = image_pin(kernel_image, simplon.__version__)
     # Taken OUT of the clobber rule and out of the write loop both, because it is the one rendered path
     # the product may already own - see `apply_ignore_block`. Leaving it in would mean a scaffold into
     # any existing repository refuses everything over a file the scaffold is not entitled to anyway.
@@ -699,8 +743,8 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
     existing = sorted(rel for rel in files if (target / rel).exists())
     if existing and not force:
         raise FileExistsError(
-            f"simplon.cli.bootstrap: refusing to overwrite existing files under {target}: {existing}; "
-            f"pass force=True (--force) to write the missing ones next to them")
+            f"simplon init: refusing to overwrite, nothing was written. These files are already under {target}: "
+            f"{', '.join(existing)}. Move them aside, or let --force write only the missing ones next to them")
     # si#506: `--force` once re-rendered all of them, a grown product's manifest and cli.py included, and
     # reported success. A file that differs from what the scaffold would write is the product's now.
     differ = [rel for rel in existing
@@ -714,16 +758,18 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
             f"only the two launchers; to re-scaffold one of these files, move it aside first")
 
     written: list[Path] = []
-    for rel, content in files.items():
-        path = target / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8", newline=newline_for(rel))
-        path.chmod(0o755 if rel == shim else 0o644)
-        written.append(path)
-    # After the loop: the target directory exists by now even on a scaffold into a fresh `./<product>/`.
-    # No chmod either - on a file that was already there it would change a mode nobody asked about.
-    if apply_ignore_block(target / GITIGNORE, ignore_block):
-        written.append(target / GITIGNORE)
+    with _whole_or_nothing(target, [*files, GITIGNORE]):
+        for rel, content in files.items():
+            path = target / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if rel not in existing:  # what is there already holds these very bytes
+                path.write_text(content, encoding="utf-8", newline=newline_for(rel))
+            path.chmod(0o755 if rel == shim else 0o644)
+            written.append(path)
+        # After the loop: the target directory exists by now even on a scaffold into a fresh `./<product>/`.
+        # No chmod either - on a file that was already there it would change a mode nobody asked about.
+        if apply_ignore_block(target / GITIGNORE, ignore_block):
+            written.append(target / GITIGNORE)
     return sorted(written)
 
 
@@ -734,6 +780,7 @@ def next_steps(name: str, target: Path, *, orch_dir: str = DEFAULT_ORCH_DIR) -> 
     block = validate_orch_dir(orch_dir)
     model = model_of(product, target)
     manifest = f"{product}.yaml" if model is None else model.relative_to(target).as_posix()
+    command = f".\\{product}.cmd" if os.name == "nt" else f"./{product}.sh"
     fill_in = (f"fill in {manifest} with your real commands, under `ci:` / `cd:` / `support:`" if model is None else
                f"your manifest is the firn model {manifest}, so no {product}.yaml was written")
     return "\n".join([
@@ -743,9 +790,10 @@ def next_steps(name: str, target: Path, *, orch_dir: str = DEFAULT_ORCH_DIR) -> 
         f"  1. cd {target}",
         "  2. git init  (if this is a fresh repo)",
         f"  3. {fill_in}",
-        f"  4. run the CLI:  ./{product}.sh help",
-        f"  5. grow it: add commands in {manifest}, and a body of your own as a function in a module under",
+        f"  4. grow it: add commands in {manifest}, and a body of your own as a function in a module under",
         f"       {block}/",
+        "",
+        f"Type next:  {command} help",
     ])
 
 
@@ -895,12 +943,17 @@ def main(argv: list[str] | None = None) -> int:
                         help=("re-render ONLY <product>.sh and <product>.cmd, for a new kernel release, and "
                               "touch nothing else (si#407). Overwrites them without --force, so a hand edit "
                               "to a launcher is lost. The block dir is read from the existing <product>.sh"))
+    parser.add_argument("--image-pin", dest="image_pin", default="", metavar="IMAGE",
+                        help=(f"also write {context.LAUNCHERS_IMAGE_PIN}, with IMAGE, the published kernel image of this version: "
+                              "the launchers then run in docker where there is no Python"))
     parser.add_argument("--estate", nargs="?", const="", default=None, metavar="LIBRARY",
                         help=("write what an operator's repository holds instead of a product: <product>.sh, which "
                               "runs the product's published library, and estate.yaml with LIBRARY "
                               "(<registry>/<repository>) in it. An estate.yaml that is there stays as it is, and then "
                               "LIBRARY is left out"))
     args = parser.parse_args(argv)
+    if args.image_pin and (args.launchers_only or args.estate is not None):
+        parser.error("--image-pin goes with writing a product, not with --launchers-only or --estate")
     if args.estate is not None:
         return _init_estate(args.product, Path(args.directory or "."), args.estate)
 
@@ -952,7 +1005,7 @@ def main(argv: list[str] | None = None) -> int:
     # it there. A scaffolder that touches a file the product maintains has to say which of those it did.
     had_ignore = (target / GITIGNORE).exists()
     try:
-        written = write(product, target, force=args.force, orch_dir=orch_dir)
+        written = write(product, target, force=args.force, orch_dir=orch_dir, kernel_image=args.image_pin)
     except (FileExistsError, ValueError) as exc:
         # ValueError as well as FileExistsError, and it is not a formality: `write` -> `render` ->
         # `released_pin` raises one when this kernel's version cannot be reduced to something a
@@ -964,6 +1017,11 @@ def main(argv: list[str] | None = None) -> int:
         # Nothing half-written survives either: `write` calls `render` before its first mkdir, so the
         # target directory does not exist when this is reached.
         print(str(exc), file=sys.stderr)
+        return 2
+    except OSError as exc:
+        # A tree nobody may write to, or on the container route a --dir outside the mounted repository (si#1458).
+        unremoved = "".join(f", {note}" for note in getattr(exc, "__notes__", [])) or ". Nothing of it stays"
+        print(f"simplon init: cannot write the skeleton under {target}: {exc}{unremoved}", file=sys.stderr)
         return 2
 
     if not had_ignore:

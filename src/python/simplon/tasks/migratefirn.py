@@ -3,8 +3,8 @@ files, and the names of the catalogue's commands that moved with it.
 
 PROVED BEFORE ANYTHING IS WRITTEN, by two starts of firn:
 
-1. The model as it is gives a manifest, with the metamodel and the template of the last release that had the old words
-   (`modelwords.kernel_before`: with today's and the old names, where the model is in the new words already).
+1. The model as it is gives a manifest, with the metamodel and the template of the last release that read it
+   (`modelwords.kernel_before`).
 2. That manifest goes through the pass a hand-written YAML goes through (`migratewords.swap`).
 3. The rewritten model gives a manifest, with the metamodel and the template of this kernel.
 4. The two say the same, in the same order. If they do not, nothing is written, and the first difference is named.
@@ -17,13 +17,14 @@ which is gone or, worse, means the other thing now. They are guesses by name, an
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import itertools
 import json
 import os
 import re
 import tokenize
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Set
 from itertools import zip_longest
 from pathlib import Path
 
@@ -32,12 +33,12 @@ import yaml
 from simplon.adapters import modelstart
 from simplon.kernel import log, moved
 from simplon.manifest import context, modelfiles, modelwords, treeform, yamlkeys, yamlwords
-from simplon.tasks import migratewords
+from simplon.tasks import migratelevels, migratewords
 
 #: Directories that hold no source of the product: what is built, fetched, or a tool's own.
 _NOT_SOURCE = {"build", "dist", "node_modules", "target", "out"}
 
-_GONE = "|".join([*modelwords.CLASSES, "CommandDecl"])
+_GONE = "|".join([*modelwords.CLASSES, *modelwords.SUITES, "CommandDecl"])
 #: `Task` and `Command` of `simplon.pipeline` are there before and after, over other instances, so a selector that names
 #: one answers and is wrong. In a template both are words of its text too, so there they count where a type stands.
 _IN_FIRN = re.compile(rf"\b(?:{_GONE})\b|\bsimplon\.pipeline\.(?:Task|Command)\b|"
@@ -49,6 +50,11 @@ _MOVED = re.compile(rf"\b(?:{'|'.join([*yamlwords.COORDINATES, *modelwords.NAMES
 #: `commands` are both there, and each is the other list now.
 _KEY_IN_PYTHON = re.compile(r"""\[\s*["'](?:tasks|commands|task)["']\s*\]|\.(?:get|pop|setdefault)\(\s*["'](?:tasks|commands|task)["']"""
                             r"""|["'](?:tasks|commands|task)["']\s+(?:not\s+)?in\b""")
+#: Python that reads the suites by a name of before si#450. `.gates` is a word of the kernel's verdicts too and of anybody's
+#: own code, so it counts only in a file that says the suites' module.
+_SUITES_IN_PYTHON = re.compile(r"\btestrun\.(?:Gate|LEVELS|level_of)\b|\bimport\b.*\b(?:Gate|LEVELS|level_of)\b|\blevel_of\s*\(")
+_GATES_IN_PYTHON = re.compile(r"\.gates\b")
+_SAYS_TESTRUN = re.compile(r"\bsimplon\.tasks\b.*\btestrun\b")
 #: Or one that says the manifest's own file name.
 _READS_YAML = re.compile(r"\bmanifest_data\b|\bsafe_load\b|\byaml\.(?:full_|unsafe_)?load\b")
 #: Another manifest than the one migrated, by its text: one with `{{...}}` in it, for new products, does not parse.
@@ -126,7 +132,8 @@ def leftovers(root: Path, manifest: str = "") -> tuple[list[str], list[str], lis
         text = path.read_text(encoding="utf-8", errors="replace")
         if path.suffix == ".py":
             spoken, code = _python(text)
-            names += _shown(shown, text, (_IN_PYTHON, code), (_MOVED, spoken))
+            suites = [(_SUITES_IN_PYTHON, code), (_GATES_IN_PYTHON, code)] if _SAYS_TESTRUN.search(code) else []
+            names += _shown(shown, text, (_IN_PYTHON, code), (_MOVED, spoken), *suites)
             if _READS_YAML.search(code) or (own and own.search(spoken)):
                 keys += _shown(shown, text, (_KEY_IN_PYTHON, spoken))
         elif "simplon" in text:
@@ -218,8 +225,11 @@ def renew_modules(root: Path, data: dict) -> int:
     return rc
 
 
-def say_leftovers(root: Path, manifest: str = "", misplaced: Iterable[str] = ()) -> None:
+def say_leftovers(root: Path, manifest: str = "", misplaced: Iterable[str] = (), *, names_only: bool = False) -> None:
+    """`names_only` for a manifest that was in the current words: what reads its keys may long be right."""
     names, keys, others = leftovers(root, manifest)
+    if names_only:
+        keys, others = [], []
     wrong = list(misplaced)
     for place in typed(root, wrong):
         log.warn(f"{_to_do(root, place)}; if the task moves, it types the old word "
@@ -228,7 +238,7 @@ def say_leftovers(root: Path, manifest: str = "", misplaced: Iterable[str] = ())
         log.warn(f"look at by hand, another manifest that does not say its words (`{yamlwords.KEY}:`): {place}. "
                  f"`{treeform.MIGRATE_COMMAND} {place}` migrates it if it parses; in a template for one, change it by hand")
     for place in names:
-        log.warn(f"{_to_do(root, place)}; it says words that si#1422 changed: {place}")
+        log.warn(f"{_to_do(root, place)}; it says words that changed: {place}")
     for place in keys:
         log.warn(f"{_to_do(root, place)}; it reads the keys `{yamlwords.OLD_BODIES}` or `{yamlwords.BODIES}` of a manifest: {place}")
     if keys:
@@ -265,6 +275,47 @@ def _written(root: Path, changed: Mapping[str, bytes], before: Mapping[str, byte
     return ""
 
 
+def _with_levels(root: Path, name: str, manifest: str, model: dict[str, bytes], units: Set[str] = frozenset()) -> tuple[str, dict[str, bytes]]:
+    """The model in the current words, which gives `manifest`, with the levels its tasks' names say (si#450), and the
+    manifest of that. Both as they were where firn does not say the same with them. What is left to a person is said."""
+    said, unknown = migratelevels.wanted(manifest, units)
+    if unknown:
+        log.warn(unknown)
+    if said and (new := migratelevels.in_model(model, said)) != model:
+        with contextlib.suppress(modelstart.ModelWrong, context.ManifestUnreadable, RuntimeError):
+            after = modelstart.rendered(name, root, modelfiles.kernel_files(), new)
+            if migratelevels.proved(said, manifest, after):
+                manifest, model = after, new
+    told = migratelevels.told(said, manifest, model=True)
+    for line in filter(None, (*told.moved, told.note)):
+        log.info(line)
+    for line in told.open:
+        log.warn(line)
+    return manifest, model
+
+
+def _levels_alone(root: Path, name: str, model: dict[str, bytes]) -> int:
+    """`migrate` for a model that is in the current words: its levels, and the product's CLI module."""
+    where = f"{modelfiles.PROJECT_DIR}/"
+    try:
+        manifest = modelstart.rendered(name, root, modelfiles.kernel_files(), model)
+    except (modelstart.ModelWrong, context.ManifestUnreadable, RuntimeError) as unread:
+        log.error(f"{where}: the model is already in the current words, and it gives no manifest, so nothing else of it is "
+                  f"checked or changed: {str(unread).removeprefix('simplon: ')}")
+        return 1
+    after, new = _with_levels(root, name, manifest, model)
+    changed = {path: content for path, content in new.items() if content != model[path]}
+    if failed := _written(root, changed, model):
+        log.error(f"{where}: not migrated - {failed}")
+        return 1
+    if changed:
+        log.ok(f"{where}: the levels are written ({len(changed)} file(s))")
+    else:
+        log.ok(f"{where}: the model is already in the current words - nothing to migrate")
+    say_leftovers(root, names_only=True)
+    return renew_modules(root, yaml.load(after, Loader=yamlkeys.UniqueKeyLoader))
+
+
 def migrate(root: Path) -> int:
     """Rewrite the delivery model below `root`. rc 0 when it is rewritten and when there was nothing to rewrite, each
     with its own sentence; rc 1, with nothing written, when the proof could not be made."""
@@ -272,28 +323,21 @@ def migrate(root: Path) -> int:
     name = "this product"   # nothing here has read what it is called, and in a container the directory is `/src`
     try:
         model = modelfiles.model_files(root)
-        new = {path: modelwords.swap(content.decode("utf-8")).encode("utf-8") for path, content in model.items()}
+        texts = {path: content.decode("utf-8") for path, content in model.items()}
+        own = modelwords.own(texts.values())
+        new = {path: modelwords.swap(text, own=own).encode("utf-8") for path, text in texts.items()}
     except (OSError, UnicodeDecodeError) as unreadable:
         log.error(f"{where}: not migrated, nothing written - cannot read it: {unreadable}")
         return 1
     changed = {path: content for path, content in new.items() if content != model[path]}
     if not changed:
-        log.ok(f"{where}: the model is already in the current words (si#1422) - nothing to migrate")
-        if not _outdated_modules(root):
-            return 0
-        try:
-            return renew_modules(root, yaml.load(modelstart.rendered(name, root, modelfiles.kernel_files(), model),
-                                                 Loader=yamlkeys.UniqueKeyLoader))
-        except (modelstart.ModelWrong, context.ManifestUnreadable, RuntimeError) as unread:
-            log.error(f"the product's CLI module imports commands under their old names, and it is not changed, because the "
-                      f"model gives no manifest: {str(unread).removeprefix('simplon: ')}")
-            return 1
+        return _levels_alone(root, name, model)
     try:
         try:
             before = modelstart.rendered(name, root, modelwords.kernel_before(model), model)
         except modelstart.ModelWrong as wrong:
             log.error(f"{where}: not migrated, nothing written - as it stands it gives no manifest in the words of "
-                      f"simplon {modelwords.OLD_RELEASE} or of this one, so there is nothing to compare with. Take back what was "
+                      f"simplon {modelwords.OLD_RELEASE} or {modelwords.LAST_RELEASE}, so there is nothing to compare with. Take back what was "
                       f"changed by hand, or move to that release first where the product comes from an older one, and run "
                       f"again. {str(wrong).removeprefix('simplon: ')}")
             return 1
@@ -316,8 +360,11 @@ def migrate(root: Path) -> int:
                   f"{_first_difference(_said(want), _said(after))}")
         return 1
     for path, content in changed.items():
+        # before the levels, which are lines of their own
         pairs = zip(model[path].decode("utf-8").split("\n"), content.decode("utf-8").split("\n"))
         log.info(f"{path}: the words on {sum(old != now for old, now in pairs)} line(s)")
+    after, new = _with_levels(root, name, after, new, migratelevels.unit_tests(before))
+    changed = {path: content for path, content in new.items() if content != model[path]}
     data = yaml.load(after, Loader=yamlkeys.UniqueKeyLoader)
     misplaced = treeform.misplaced(data)
     for said in misplaced.values():
@@ -327,5 +374,5 @@ def migrate(root: Path) -> int:
         return 1
     rc = renew_modules(root, data)
     say_leftovers(root, misplaced=misplaced)
-    log.ok(f"{where}: migrated to the words of si#1422 ({len(changed)} file(s)), and the model gives the same manifest")
+    log.ok(f"{where}: migrated to the current words ({len(changed)} file(s)), and the model gives the same manifest")
     return rc

@@ -364,7 +364,7 @@ PLAIN: dict[str, str] = {
     "DELIVERY_TEST_JOB": "si#1368: the name of a derived workflow's test job, a matrix cell's included",
     "DELIVERY_TEST_ATTEMPT": "si#1368: the run id and attempt GitHub gives a job",
     "DELIVERY_TEST_PLAN": "si#1368: which test levels each job of a derived workflow runs, as JSON",
-    "DELIVERY_TEST_ELSEWHERE": "si#1321: which jobs before the release job ran which test level, as JSON",
+    "DELIVERY_TEST_HERE": "si#450: which tests the one job of a derived workflow runs, as JSON",
     "DELIVERY_TEST_NEEDS": "si#1368: GitHub's `needs` context, the jobs' results and their attempts, as JSON; GitHub "
                            "drops an output that holds a secret",
     "PYTEST_ADDOPTS": "pytest's own options; the kernel only asks whether `--junit` is among them",
@@ -412,7 +412,7 @@ PLAIN: dict[str, str] = {
     "SIMPLON_NO_TUI": _SWITCH,
     "SIMPLON_PLUGIN_STEP": _SWITCH,
     "SIMPLON_SETUP_FAILED": _PATH,
-    "SIMPLON_BINARY": _PATH + ": the binary a `test:gate` hands its suite (si#447), read only to put it back",
+    "SIMPLON_BINARY": _PATH + ": the binary a `test:suite` hands its suite (si#447), read only to put it back",
     "SIMPLON_BINARY_PLATFORM": "that binary's `<os>/<arch>` (si#447), read only to put it back",
     "SUDO": "the command that escalates, `sudo` by default",
     "TEMP": _PATH,
@@ -616,6 +616,9 @@ _PANE = ("the TUI's details pane, whose `_SelectableLog.write` redacts every lin
 #: Every output primitive whose own call does not redact, by (module, function), with why its text cannot
 #: carry a secret value - or where it is redacted instead.
 UNREDACTED: dict[tuple[str, str], str] = {
+    ("simplon.tasks.artifactscan", "read"): "si#1296: a file of the artifact, in a temporary file without a name, read back once",
+    ("simplon.tasks.artifactscan", "_held"): "si#1296: the same, of a zip",
+    ("simplon.tasks.artifactscan", "_part"): "si#1296: the same, of what stands beside the files of a zip",
     ("simplon.tasks.uptodate", "remember"): "two digests: of the inputs with the line, and the image's id (si#672)",
     ("simplon.cli.bootstrap", "_init_estate"): "si#1149: the launcher's template and the library named on the line",
     ("simplon.cli.library", "log_in"):
@@ -643,6 +646,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.adapters.modelstart", "hand_over"):
         "the manifest of this run, which its children compare with a sha256: the committed model as firn renders it "
         "(si#1333)",
+    ("simplon.adapters.modelstart", "for_another_job"):
+        "that same manifest for another job of the run, with a commit and digests (si#1458)",
     ("simplon.tasks.workflowscensus", "_from_model"):
         "another product's committed model as GitHub serves it, in a temporary directory firn reads and the call "
         "removes (si#1346)",

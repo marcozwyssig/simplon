@@ -27,7 +27,7 @@ from simplon.adapters import estates, githubpackages
 from simplon.kernel import log
 from simplon.kernel.plan import aggregate_of
 from simplon.kernel.product import PLANNED
-from simplon.manifest import artifactsection, handoffs, merge, runners, signatures, sources
+from simplon.manifest import artifactsection, handoffs, merge, runners, signatures, sources, testlevels
 from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, SITE, TRIGGER_PUSH, Manifest,
                                    on_tag_alone)
 from simplon.model import automerge as merge_policy
@@ -498,7 +498,7 @@ def _refuse_publishing_member(member: Leaf, words: str, path: str, prepare: str 
     NOT ENFORCED: `env: pass:` hands a member the secrets it names, and what a secret can write is not the
     kernel's to know. Measured 2026-12-13 over the ten reachable manifests: one member of an aggregate with a `ci:`
     passes secrets - asbundle's `install-plugins`, in `build cells` (`platforms:`, `cadence: manual`), passes
-    ACTIFSOURCE_USER and ACTIFSOURCE_PASSWORD to download vendor plugins, a read. Refusing every `env: pass:` would
+    a vendor's user and password to download its plugins, a read. Refusing every `env: pass:` would
     refuse that legitimate member; telling a reading secret from a writing one is not possible from the manifest.
 
     An EXPRESSION RULE: such a run could have worked. What it costs: nothing, since until si#1167 no aggregate could
@@ -911,6 +911,10 @@ def _cycle(leaves: Sequence[Leaf], before: Sequence[Mapping[int, str]], done: se
 #: The `workflows:` key the derived workflow stands in for, the file it is written to, and its one job's id.
 KEY = "ci"
 PATH = ".github/workflows/ci.yml"
+#: A check-in's report is of a commit another one soon follows, and there are many; every other workflow's is kept longer.
+CHECK_IN_REPORT_DAYS = 14
+#: A report of many results takes a few minutes, most of them to install the kernel and to fetch the image with Allure.
+REPORT_TIMEOUT_MINUTES = 20
 JOB = "ci"
 
 #: si#860: the file each `ci: cadence:` value is derived into; every cron string goes to `SCHEDULED_PATH`, one
@@ -1270,13 +1274,15 @@ def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, 
     and not an error - `test:failures` says NO VERDICT for its suite; the HTML keeps its own upload, where a missing
     report is red (`workflowgen.evidence_upload`)."""
     from simplon.kernel import verdict  # lazy with the two below
-    from simplon.tasks import junitsummary, testrun  # lazy, as `workflowgen.report_dir`: only an archive needs them
-    cfg = testrun.declared(data)
+    from simplon.tasks import junitsummary  # lazy, as `workflowgen.report_dir`: only an archive needs them
+    cfg = runreport.suites_of(data)
+    if cfg is None:
+        return ()
     reports = cfg.reports.rstrip("/")
-    paths = [*(f"{reports}/{gate.junit}" for gate in cfg.gates if gate.suite),
-             *(f"{gate.results_from.rstrip('/')}/*.xml" for gate in cfg.gates if gate.results_from),
+    paths = [*(f"{reports}/{gate.junit}" for gate in cfg.runs if gate.suite),
+             *(f"{gate.results_from.rstrip('/')}/*.xml" for gate in cfg.runs if gate.results_from),
              *(f"{reports}/{verdict.GATE_RECORD.format(gate=gate.name)}"
-               for gate in cfg.gates if gate.suite or gate.results_from)]
+               for gate in cfg.runs if gate.suite or gate.results_from)]
     if any(leaf.spec.command == FAILURES_COMMAND for leaf in leaves):
         paths.append(f"{reports}/{junitsummary.OUT}")
     if cfg.logs:
@@ -1301,36 +1307,36 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
     """si#1279: the test members among a lab or cadence job's `leaves`, by command words. Empty for a job with fewer
     than two: the uploads at its end come after its one test member and before no other.
 
-    A member's gate is the one its `test:gate` runs, the one whose `command:` it is, or the one it is named after as
+    A member's gate is the one its `test:suite` runs, the one whose `command:` it is, or the one it is named after as
     `test <gate>` (netctl's `test acceptance-ui`, a body of its own). Its files are the gate's `junit:`, the JUnit XML
-    of its `results_from:` and its record. Only `test:gate` writes the record of a gate that names no other file.
+    of its `results_from:` and its record. Only `test:suite` writes the record of a gate that names no other file.
 
     A file two members may write is uploaded for neither: a gate that stops before its suite leaves the earlier
-    member's file where it was. The record alone is a `test:gate` member's own whatever else the job runs, since the
+    member's file where it was. The record alone is a `test:suite` member's own whatever else the job runs, since the
     gate clears it first (`testrun.assess_gate`)."""
     from simplon.kernel import verdict  # lazy with the next, as in `_evidence`
     from simplon.tasks import testrun
     cfg = testrun.declared(data) if data.get("suites") else None
-    declared = cfg.gates if cfg else ()
+    declared = cfg.runs if cfg else ()
 
-    def record(gate: "testrun.Gate") -> str:
+    def record(gate: "testrun.SuiteRun") -> str:
         assert cfg is not None
         return f"{cfg.reports.rstrip('/')}/{verdict.GATE_RECORD.format(gate=gate.name)}"
 
-    def files(gate: "testrun.Gate") -> tuple[str, ...]:
+    def files(gate: "testrun.SuiteRun") -> tuple[str, ...]:
         assert cfg is not None
         return (*((f"{cfg.reports.rstrip('/')}/{gate.junit}",) if gate.suite else ()),
                 *((f"{gate.results_from.rstrip('/')}/*.xml",) if gate.results_from else ()))
 
     tests = {_words(group, name) for group in _ci_groups(manifest) if group.split(".", 1)[0] == "test"
              for name in manifest.tasks[group]}
-    gates_of: dict[str, tuple[testrun.Gate, ...]] = {}
-    own: dict[str, tuple[str, ...]] = {}  # the record a `test:gate` member clears itself
+    gates_of: dict[str, tuple[testrun.SuiteRun, ...]] = {}
+    own: dict[str, tuple[str, ...]] = {}  # the record a `test:suite` member clears itself
     for leaf in leaves:
         if cfg and leaf.words == cfg.logs_command:
             continue  # si#1324: it collects what the phases left, wherever it stands
-        runs_gate = leaf.spec.command == testrun.GATE_COORDINATE
-        named = leaf.spec.with_.get("name") or leaf.words.split()[-1]
+        named = testlevels.suite_of(leaf.spec, leaf.words.split()[-1])
+        runs_gate = bool(named)
         found = (declared if leaf.spec.command == ACCEPT_COMMAND else
                  tuple(gate for gate in declared if (gate.name == named if runs_gate else
                                                      leaf.words in (gate.command, f"test {gate.name}")))[:1])
@@ -1343,8 +1349,8 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
     accepts = {leaf.words for leaf in leaves if leaf.spec.command == ACCEPT_COMMAND}
     for words, found in gates_of.items():
         if words in accepts or not found:
-            out[words] = Phase((), why="it runs every gate in one step" if words in accepts else
-                               "no gate of `suites:`, so the manifest does not say what it leaves")
+            out[words] = Phase((), why="it runs every suite in one step" if words in accepts else
+                               "no suite of `suites:`, so the manifest does not say what it leaves")
             continue
         gate = found[0]
         left = (*files(gate), *((record(gate),) if own[words] or files(gate) else ()))
@@ -1352,7 +1358,7 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
                   for one in theirs for path in (*files(one), record(one))]
         shared = tuple(path for path in left if path not in own[words] and any(_overlap(path, o) for o in others))
         paths = tuple(path for path in left if path not in shared)
-        out[words] = Phase(paths, shared, "" if left else "its gate names no file it leaves; `results_from:` does")
+        out[words] = Phase(paths, shared, "" if left else "its suite names no file it leaves; `results_from:` does")
     return out
 
 
@@ -1421,7 +1427,7 @@ def _phases_note(phases: Mapping[str, Phase], ends: bool) -> str:
     late: dict[tuple[str, str], list[str]] = {}  # by what is said of them, so one reason is one paragraph
     for words, phase in phases.items():
         why = phase.why or (f"another test member of this job may write {', '.join(f'`{p}`' for p in phase.shared)} too "
-                            f"(`{ACCEPT_COMMAND}`, or one whose gate has the same path under `suites:`)" if phase.shared else "")
+                            f"(`{ACCEPT_COMMAND}`, or one whose suite has the same path under `suites:`)" if phase.shared else "")
         if why:
             late.setdefault(("only part of the results" if phase.paths else "nothing", why), []).append(f"`{words}`")
     parts += [f"si#1279: right after its step, {what} is uploaded of {', '.join(members)}: {why}."
@@ -1711,7 +1717,7 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun, *,
     for member in members:
         # si#887, before `_params_of` asks the same: a member's way out is its gate, not `ci: { skip: }`.
         _refuse_unbound_required(member, gate=run.words)
-    selection = Selection(tuple(members), tuple(regenerated))
+    selection = _with_its_report(manifest, data, [Selection(tuple(members), tuple(regenerated))])[0]
     runner, labels = runner_of(data)
     ci = run.ci
     gate = ci.gate
@@ -1864,9 +1870,55 @@ def _levels_of(manifest: Manifest, data: Mapping[str, object], words: Collection
     cfg = runreport.suites_of(data)
     everything = any(isinstance(spec, Task) and spec.command == ACCEPT_COMMAND and _words(group, name) in words
                      for group, members in manifest.tasks.items() for name, spec in members.items())
-    gates = {gate.name for gate in cfg.gates} if cfg and everything else set()
+    gates = {gate.name for gate in cfg.runs} if cfg and everything else set()
     return tuple(entry.slug for entry in runreport.entries(manifest, cfg)
                  if entry.slug in gates or set(entry.words) & set(words))
+
+
+def reporter(manifest: Manifest) -> "Leaf | None":
+    """The command that makes a run's one report: the product's `test:report`, or the one the kernel places (si#450). None
+    where there is none, and where the product keeps it out of CI (`ci: { skip: }`, `unattended: false`)."""
+    return next((Leaf(_words(group, name), spec) for group, members in manifest.tasks.items() for name, spec in members.items()
+                 if isinstance(spec, Task) and spec.command == workflowgen.REPORT_COMMAND
+                 and not spec.ci.skip and spec.unattended is True), None)
+
+
+def _with_its_report(manifest: Manifest, data: Mapping[str, object], selections: Sequence[Selection],
+                     others: Iterable[Leaf] = ()) -> list[Selection]:
+    """The selections of one workflow file with its report (si#450): every file that runs a test ends with one, also where
+    the command is a member of none of them. The one nobody asked for (`advisory`, the kernel's) is not run over nothing."""
+    leaf = reporter(manifest)
+    runs = [one for one in (*(each for selection in selections for each in selection.leaves), *others)
+            if one.spec.command != workflowgen.REPORT_COMMAND]
+    if _levels_of(manifest, data, [one.words for one in runs]):
+        if leaf is None or any(one.spec.command == workflowgen.REPORT_COMMAND for each in selections for one in each.leaves):
+            return list(selections)
+        at = next((n for n, selection in enumerate(selections) if _runs(selection)), 0)
+        return [each._replace(leaves=(*each.leaves, leaf), skipped=tuple(one for one in each.skipped if one.words != leaf.words))
+                if n == at else each for n, each in enumerate(selections)]
+    return [each._replace(leaves=tuple(one for one in each.leaves
+                                       if not (one.spec.command == workflowgen.REPORT_COMMAND and one.spec.advisory)))
+            for each in selections]
+
+
+def report_machine(data: Mapping[str, object], jobs: Sequence[workflowschema.Job]) -> workflowschema.Runner:
+    """Where the last job runs: on a GitHub-hosted machine where a job of the workflow runs on one already, so that the
+    product's own machine is not kept for it; otherwise where the product's jobs run."""
+    hosted = any(job.runner.kind.setup_python for job in jobs)
+    runner, labels = runner_of({} if hosted else data)
+    return workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels,
+                                 python="" if hosted else python_of(data))
+
+
+def report_minutes(leaf: Leaf) -> int:
+    """The time limit of the last job: GitHub's own is six hours. A longer one of the product's holds."""
+    return max(REPORT_TIMEOUT_MINUTES, leaf.spec.ci.timeout_minutes or 0)
+
+
+def report_units(jobs: Sequence[workflowschema.Job], levels: Mapping[str, tuple[str, ...]]) -> tuple[runreport.Unit, ...]:
+    """What the last job expects of `jobs`, cell by cell."""
+    return tuple(runreport.Unit(f"{job.key} ({cell})" if cell else job.key, job.key, _output(cell), levels[job.key])
+                 for job in jobs for cell in _cell_values(job)[1])
 
 
 def _output(cell: str) -> str:
@@ -1888,7 +1940,7 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
                 path: str) -> tuple[tuple[workflowschema.Job, ...], tuple[runreport.Unit, ...]]:
     """`jobs` with one report over all of them, and what its job is told to expect. Unchanged where one job of one
     cell runs every test level: its `test:report` step is the run's one report already, and a further job would cost
-    a repository with one machine another wait for it. Unchanged too where the product placed no `test:report`."""
+    a repository with one machine another wait for it. Unchanged too where nothing makes a report (`reporter`)."""
     leaf = next((leaf for selection in selections for leaf in _lasts(selection)
                  if leaf.spec.command == workflowgen.REPORT_COMMAND), None)
     if leaf is None:
@@ -1901,9 +1953,7 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
     testing = [job for job in jobs if levels[job.key]]
     if sum(len(_cell_values(job)[1]) for job in testing) < 2 and all(job.matrix is None for job in testing):
         return tuple(jobs), ()
-    units = tuple(runreport.Unit(f"{job.key} ({cell})" if cell else job.key, job.key,
-                                 _output(cell), levels[job.key])
-                  for job in testing for cell in _cell_values(job)[1])
+    units = report_units(testing, levels)
     out: list[workflowschema.Job] = []
     for job in jobs:
         steps = [step for step in job.step if step.kernel_step != REPORT_UPLOAD
@@ -1914,19 +1964,14 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
             end = len(steps) - (bool(steps) and steps[-1].kernel_step == DISK_CLEANUP)
             steps.insert(end, workflowschema.Step(kernel_step=RESULTS_UPLOAD))
         out.append(dataclasses.replace(job, step=tuple(steps)))
-    # On a GitHub-hosted machine where a job of this workflow runs on one already, so that the product's own machine is
-    # not kept for it; otherwise where the product's jobs run.
-    runner, labels = own = runner_of(data)
-    if any(job.runner.kind.setup_python for job in jobs):
-        runner, labels = runner_of({})
     out.append(workflowschema.Job(
         key=REPORT_JOB, permission=read_scopes((leaf.spec,)),
         needs_declared=tuple(job.key for job in jobs), condition="${{ !cancelled() }}",
+        timeout_minutes=report_minutes(leaf),
         step=(workflowschema.Step(kernel_step=RESULTS_DOWNLOAD),
               _leaf_step(leaf, f"derived workflow '{path}'", timeout_minutes=leaf.spec.ci.timeout_minutes),
               workflowschema.Step(kernel_step=REPORT_UPLOAD)),
-        runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels,
-                                     python=python_of(data) if runner is own[0] else "")))
+        runner=report_machine(data, jobs)))
     _reports(data)  # refused here, at the decision, rather than when a step is written
     return tuple(out), units
 
@@ -2033,6 +2078,12 @@ def _take_over_job(job: workflowschema.Job) -> workflowgen.Job:
                 "outputs": {"run": f"${{{{ {took}.run }}}}"}})
 
 
+def _reports_unasked(job: workflowschema.Job) -> bool:
+    """Whether `job`'s report is one whose red decides nothing: the kernel's own (si#450), or the product's `advisory` one."""
+    return all(step.task.advisory for step in job.step
+               if isinstance(step.task, Task) and step.task.command == workflowgen.REPORT_COMMAND)
+
+
 def _hands_on(job: workflowschema.Job) -> bool:
     return any(step.kernel_step == RESULTS_UPLOAD for step in job.step)
 
@@ -2105,6 +2156,8 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
     scheduled = path == SCHEDULED_PATH
     jobs: list[workflowschema.Job] = []
     matrices = chains(manifest)
+    selections = _with_its_report(manifest, data, selections, [
+        member for run in matrices if run.matrix.cadence in cadences for member in run.members])
     held: list[ChainRun] = []
     opening: list[workflowschema.Job] = []
     for at, (cadence, selection) in enumerate(zip(cadences, selections), 1):
@@ -2230,7 +2283,7 @@ def _refuse_unbound_required(leaf: Leaf, *, gate: str = "") -> None:
     reaches this, so one skipped or left out is not asked.
 
     A catalogue coordinate is resolved to its generated class in the kernel: the model is where `required` is
-    said, because a body's signature cannot say it (`test:unit`'s `paths` has an empty default the body
+    said, because a body's signature cannot say it (a parameter may have an empty default the body
     refuses). A product command has no model, so its body's signature says it (si#903): a bindable parameter
     without a default is one the CLI reads as a positional, and the derived step passes none. That imports the
     product's body at generation, the import `workflowgen._parameters` and `releasepipeline` already make: a
@@ -2706,6 +2759,12 @@ def _login_pins(manifest: Manifest, data: Mapping[str, object], job: workflowsch
     return job_pins(manifest, data, job, named=platform or job.key == REPORT_JOB)
 
 
+def _is_handed_the_model(job: workflowschema.Job) -> bool:
+    cells = (job.matrix.platform if job.matrix is not None else ()) or tuple(
+        cell for cell, platform in workflowschema.PLATFORMS.items() if platform.label in job.runner.labels)
+    return any(workflowschema.PLATFORMS[cell].label.startswith(workflowgen.WITHOUT_LINUX_CONTAINERS) for cell in cells)
+
+
 def _registry_step(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job,
                    start_image: str) -> workflowschema.Step | None:
     """The step that gives `job` its images on `REGISTRY_HOST`, None where it needs none.
@@ -2714,9 +2773,12 @@ def _registry_step(manifest: Manifest, data: Mapping[str, object], job: workflow
     every job. A job that needs only that one pulls it and keeps no login (`REGISTRY_PULL`), as a login is kept no
     longer than a job needs it (si#1135). It keeps one where it logs in already for the manifest's pins, or where
     its machine may have no docker client yet to pull with (a runner kind the kernel's docker bootstrap serves):
-    the login step needs none."""
+    the login step needs none.
+
+    si#1458: a job on GitHub's macOS or Windows, a matrix with such a cell included, runs no firn and is handed the
+    manifest (`workflowgen._model_jobs`), so it has the step for its pins alone, as on a YAML manifest."""
     pins = _login_pins(manifest, data, job)
-    if not start_image:
+    if not start_image or _is_handed_the_model(job):
         return workflowschema.Step(kernel_step=REGISTRY_LOGIN) if pins else None
     brings_docker = any(env.env_name == runners.BOOTSTRAP for env in job.runner.kind.env)
     return workflowschema.Step(kernel_step=REGISTRY_LOGIN if pins or brings_docker else REGISTRY_PULL, params=(
@@ -3446,7 +3508,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         elif step.kernel_step == REPORT_UPLOAD:
             # One run of ci-scheduled.yml runs every job on a dispatch, and upload-artifact@v4 refuses a second
             # artifact of one name in a run, so a job other than `ci` names its report after itself (si#860).
-            steps += workflowgen.report_upload(_reports(data), archive)
+            steps += workflowgen.report_upload(_reports(data), archive, required=not _reports_unasked(job),
+                                               days=CHECK_IN_REPORT_DAYS if key == KEY else workflowgen.REPORT_DAYS)
             # si#1114: a gate's file also archives what its run's declarations say it left beside the HTML, in an
             # upload of its own so the HTML stays required on its own.
             also = _evidence(data, leaves) if run is not None else ()
@@ -3497,10 +3560,13 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                 modifiers["if"] = gate(line)
             if step.timeout_minutes is not None:
                 modifiers["timeout-minutes"] = step.timeout_minutes
-            if step.env:
+            told = {env.env_name: env.env_value for env in step.env}
+            if spec.command == workflowgen.REPORT_COMMAND and not testing:
+                told[runreport.HERE_ENV] = json.dumps(_levels_of(manifest, data, [leaf.words for leaf in leaves]))
+            if told:
                 # si#1017: a `token: github` leaf's token and its `env: pass:` secrets; si#1018: its `ci: env:`
                 # literals - all on its own step. `_parameters` reads them too, so a `{ env: }` param may name one.
-                modifiers["env"] = {env.env_name: env.env_value for env in step.env}
+                modifiers["env"] = told
             first = False
             if step.advisory:
                 # si#1248: where it stands, its red tolerated and its outcome said by the step after it.
@@ -3534,6 +3600,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         # si#1167: a release's call queues per tagged commit, apart from the schedule's runs on the ref.
         ref = f"inputs.{CALL_INPUT} || github.ref" if job.checkout_ref == CALLED_REF else "github.ref"
         gated["concurrency"] = {"group": f"{key}-${{{{ {ref} }}}}", "cancel-in-progress": False}
+    elif job.key == REPORT_JOB and job.timeout_minutes is not None:
+        gated["timeout-minutes"] = job.timeout_minutes
     handed: dict[str, object] = {}
     if _hands_on(job):
         handed, gated["outputs"] = _handing_on(job)
@@ -3802,7 +3870,9 @@ def _called_scopes(manifest: Manifest, data: Mapping[str, object], run: GateRun,
             else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
     # si#1389: the job that removes the run's hand-offs, which the renderer adds, asks for this one.
     removes = {"actions": "write"} if handoffs.declared(data) else {}
-    return releasepipeline._raised(base, removes, *({p.scope: p.access for p in job.permission} for job in model.job))
+    # si#1458: and the job that hands the manifest on, which the renderer adds too.
+    pulls = {"packages": "read"} if start_image else {}
+    return releasepipeline._raised(base, removes, pulls, *({p.scope: p.access for p in job.permission} for job in model.job))
 
 
 def _refuse_chains_nobody_derives(matrices: Sequence[ChainRun], own: Set[str]) -> None:

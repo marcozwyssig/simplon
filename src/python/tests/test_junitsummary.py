@@ -91,7 +91,7 @@ def _recorded(tmp_path, gate: str, rc: int = 0) -> None:
 
 def _product(monkeypatch, tmp_path, gates: str):
     (tmp_path / "demo.yaml").write_text(
-        f"words: 2\nsuites:\n  reports: {REPORTS}\n  gates:\n{textwrap.indent(gates, '    ')}", encoding="utf-8")
+        f"words: 2\nsuites:\n  reports: {REPORTS}\n  runs:\n{textwrap.indent(gates, '    ')}", encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     # si#1112: a derived workflow's step sets it; a test that wants check runs sets it itself.
@@ -106,10 +106,14 @@ def _listed(capsys) -> str:
 
 PYTEST_GATES = """\
 - name: unit
+  level: unit
+  type: functional
   suite: suite
   junit: unit.xml
   results: clear
 - name: system
+  level: system
+  type: functional
   suite: suite
   junit: system.xml
 """
@@ -409,6 +413,8 @@ def test_an_unreadable_report_is_no_verdict(monkeypatch, tmp_path, capsys):
 
 COMMAND_GATES = """\
 - name: unit
+  level: unit
+  type: functional
   command: build unit
   results: clear
   results_from: build/test-results
@@ -447,6 +453,8 @@ def test_trx_is_not_read_and_says_so_without_going_red(monkeypatch, tmp_path, ca
     # arrange
     _product(monkeypatch, tmp_path, COMMAND_GATES + """\
 - name: system
+  level: system
+  type: functional
   suite: suite
   junit: system.xml
 """)
@@ -471,6 +479,8 @@ def test_a_run_in_which_no_gate_leaves_a_junit_is_not_read_not_passed_and_not_re
     # what was never read.
     _product(monkeypatch, tmp_path, """\
 - name: unit
+  level: unit
+  type: functional
   impl: "simplon.test_impls:ok"
   results: clear
 """)
@@ -504,6 +514,8 @@ def test_a_missing_pytest_junit_beside_an_unread_gate_stays_no_verdict(monkeypat
     # arrange: the unread gate must not excuse the pytest gate whose declared junit is not there
     _product(monkeypatch, tmp_path, COMMAND_GATES + """\
 - name: system
+  level: system
+  type: functional
   suite: suite
   junit: system.xml
 """)
@@ -734,6 +746,8 @@ def _gated(monkeypatch, tmp_path, source: str, extra: list[str]) -> int:
 
 UNIT_GATE = """\
 - name: unit
+  level: unit
+  type: functional
   suite: suite
   junit: unit.xml
   results: clear

@@ -2,10 +2,14 @@
 import re
 
 import pytest
+import yaml
 
 import ownmanifest
+import sitepages
 from conftest import ROOT
 from generated import architecture
+from simplon.manifest import catalogue, load, testlevels
+from simplon.tasks import cipipeline
 
 #: The two classes of what runs. Decided on si#1418: neither is typed per kind, because the type is in the command and in the
 #: kind of the artifact. One subclass narrows the reference to simplon's own class. Named and not counted: a reading that
@@ -93,7 +97,8 @@ def test_the_filters_stand_in_the_order_of_the_phases():
 @pytest.mark.parametrize("gate, workflow, groups", [
     ("main is green", "ci.yml", "build|test"), ("a release is published", "release.yml", "test")])
 def test_a_gate_names_every_command_its_workflow_runs(gate, workflow, groups):
-    ran = set(re.findall(rf"simplon\.sh ((?:{groups}) [\w-]+)",
+    # a job with a machine per platform names its launcher in the matrix
+    ran = set(re.findall(rf"(?:simplon\.sh|{re.escape(cipipeline.CELL_ENTRY)}) ((?:{groups}) [\w-]+)",
                          (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")))
     ran.discard("test report")                      # it shows the verdicts of the others
     assert len(ran) > 3, "no command in the workflow - this is measuring nothing"
@@ -102,4 +107,23 @@ def test_a_gate_names_every_command_its_workflow_runs(gate, workflow, groups):
 
 def test_every_test_is_decided_by_a_gate_or_by_a_person():
     decided = {command for _, command in architecture.GATES}
-    assert [name for name, command, manual in architecture.TESTS if not manual and command not in decided] == []
+    assert [name for name, command, manual, *_ in architecture.TESTS if not manual and command not in decided] == []
+
+
+def test_each_test_has_the_level_and_the_type_its_task_has():
+    """One element of the model per level and type, where a task has several (si#450)."""
+    data = ownmanifest.document()
+    said = testlevels.of(load.load(yaml.safe_dump(data), catalogue=catalogue.load()).tasks, testlevels.runs(data)).tasks
+    drawn = {command: testlevels.Kind(
+        tuple(level for level in testlevels.LEVELS if (command, level) in {(one[1], one[3]) for one in architecture.TESTS}),
+        tuple(type_ for type_ in testlevels.TYPES if (command, type_) in {(one[1], one[4]) for one in architecture.TESTS}))
+        for _, command, *_ in architecture.TESTS}
+    assert drawn == said
+
+
+def test_a_test_is_static_where_its_command_is():
+    tasks = _commands(ownmanifest.document()["ci"]["test"], ("test",))
+    static = {command for _, command, _, _, _, static in architecture.TESTS if static}
+    page = (sitepages.CONTENT / "with-what" / "coordinates.md").read_text(encoding="utf-8")
+    marked = set(re.findall(r"^- `(test:[\w-]+)`.*, static$", page, re.MULTILINE))
+    assert len(marked) > 3 and static == {words for words, task in tasks.items() if task.get("command") in marked}

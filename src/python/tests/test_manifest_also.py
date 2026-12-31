@@ -19,7 +19,7 @@ commands:
 ci:
   test:
     tasks:
-      it: { command: probe, consumes: { it: %(name)s }, produces: { res: checked } }
+      it: { command: probe, level: system, type: functional, consumes: { it: %(name)s }, produces: { res: checked } }
   release:
     tasks:
       push: { command: "release:%(task)s", consumes: { %(kind)s: %(name)s, evidence: [checked] }, with: { also: %(also)s } }

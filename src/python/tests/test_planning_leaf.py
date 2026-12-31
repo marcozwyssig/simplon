@@ -126,8 +126,8 @@ ci:
       image: { command: "build" }
   test:
     tasks:
-      image: { command: "check" }
-      broken: { command: "fail" }
+      image: { command: "check", level: system, type: functional }
+      broken: { command: "fail", level: system, type: functional }
   release:
     tasks:
       image: { command: "push", depends_on: [build image] }

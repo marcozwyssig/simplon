@@ -36,8 +36,8 @@ from typing import TYPE_CHECKING, Any, Callable, NamedTuple, cast
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from simplon.manifest import (artifactsection, handoffs, launcherenv, merge, ports, runners, sources, vsixregistry, yamlkeys,
-                              yamlwords)
+from simplon.manifest import (artifactsection, handoffs, launcherenv, merge, ports, runners, sources, testlevels, vsixregistry,
+                              yamlkeys, yamlwords)
 from simplon.model import work, workflowschema
 from simplon.model.work import (AggregateTask, CiGate, CiMatrix, CiRelease, CiRunner, CiSection, CiVariant, Deploy,
                                 EnvValue, ParamPresentation, ReleaseTask, Task, TaskBase, param_value)
@@ -391,6 +391,9 @@ class _TaskSpecModel(BaseModel):
     after_all: bool = False
     before_all: bool = False
     advisory: bool = False
+    # si#450: raw, validated in `_task`, where the task's path is known.
+    level: object = None
+    type: object = None
     token: str = ""
     # si#1451: raw, validated in `_task` (`_token_reads`), where the task's path is known.
     token_reads: object = None
@@ -1027,6 +1030,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     asks_for_the_probe = (work.body_identity(runners.DOCKER_PREFLIGHT[1])
                           in treeform.placed_bodies({"groups": tree}, product_commands, catalogue_commands))
     kernel_tree = treeform.yield_shelves(kernel_tree, tree, product_commands=product_commands, catalogue_commands=catalogue_commands)
+    kernel_tree = treeform.yield_report(kernel_tree, tree, product_commands=product_commands, catalogue_commands=catalogue_commands)
     merged = treeform.merge(kernel_tree, tree,
                             product_commands=product_commands,
                             catalogue_commands=catalogue_commands,
@@ -1143,6 +1147,9 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
                       prepare=_ci_prepare(data.get("ci"), tasks), main_queue=_ci_main_queue(data.get("ci")),
                       trigger=_ci_trigger(data.get("ci")), take_over=_ci_take_over(data.get("ci")),
                       asks_for_the_probe=asks_for_the_probe)
+    testlevels.check(tasks, data, manifest_path or "the manifest",
+                     lambda group: treeform.written_at(
+                         part for part in (areas.get(group.split(".")[0], ""), *group.split(".")) if part), text)
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                 _release_tasks(loaded))
@@ -1941,6 +1948,15 @@ def _token_reads(spec: "_TaskSpecModel", where: str, aggregate: bool) -> tuple[s
     return tuple(dict.fromkeys(value))
 
 
+def _test_kind(spec: "_TaskSpecModel", where: str, aggregate: bool) -> testlevels.Kind:
+    """si#450: what a task says of the test it is. Not on an aggregate: its members are the tests."""
+    said = {key: value for key, value in ((testlevels.LEVEL, spec.level), (testlevels.TYPE, spec.type)) if value is not None}
+    if said and aggregate:
+        raise ValueError(f"task '{where}' declares `{next(iter(said))}:` and tests nothing itself: it plans "
+                         f"{', '.join(spec.depends_on)}. Write it on the tests among them")
+    return testlevels.kind_of(said)
+
+
 def _task(spec: "_TaskSpecModel", group: str, name: str, taxonomy: CommandTaxonomy,
              areas: dict[str, str], product_commands: dict) -> TaskBase:
     """The object of the class a validated spec's kind names (si#400 4d), carrying only that kind's fields:
@@ -1963,6 +1979,7 @@ def _task(spec: "_TaskSpecModel", group: str, name: str, taxonomy: CommandTaxono
             f"`toolchain:run` line of its own, so the names would reach nothing - declare `env: {{ pass: "
             f"[...] }}` on the member commands whose toolchain needs them")
     token_reads = _token_reads(spec, f"{group.replace('.', ' ')} {name}", aggregate)
+    kind_of = _test_kind(spec, f"{group.replace('.', ' ')} {name}", aggregate)
     env_pass = launcherenv.of_command(spec.env, f"{group.replace('.', ' ')} {name}")
     top = group.split(".", 1)[0]
     ci_leaf = areas.get(top) == "ci" and top in ("build", "test") and not taxonomy.group_requires_env(group)
@@ -2015,7 +2032,7 @@ def _task(spec: "_TaskSpecModel", group: str, name: str, taxonomy: CommandTaxono
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
                 depends_on=spec.depends_on, passes=spec.passes, stop_on_failure=spec.stop_on_failure,
                 parallel=spec.parallel, keep_awake=spec.keep_awake,
-                publishes=bool(spec.publishes), publishes_said=spec.publishes is not None, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=spec.token, token_reads=token_reads, env_pass=env_pass,
+                publishes=bool(spec.publishes), publishes_said=spec.publishes is not None, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, level=kind_of.level, type=kind_of.type, token=spec.token, token_reads=token_reads, env_pass=env_pass,
                 ci=ci, command=spec.command, produces=spec.produces, consumes=spec.consumes,
                 ports=ports.of(spec.command, product_commands) if spec.command else (),
                 params={pname: ParamPresentation(help=p.help, short=p.short, argument=p.argument,

@@ -90,9 +90,10 @@ native-windows:
   ci: { cadence: manual, platforms: [windows-x64] }
 """
 _TEST = """\
-check: { command: check }
+check: { command: check, level: system, type: functional }
 native-windows-version:
   command: "test:host-file"
+  level: system
   consumes: { file: demo-windows-amd64 }
   produces: { test-result: demo-windows-amd64-version }
   with: { argv: "--version", expect: "demo", timeout: 60 }
@@ -130,7 +131,7 @@ def _product(target: Path) -> Path:
     manifest = target / "demo.yaml"
     text = manifest.read_text()
     for anchor, replacement in (("      build: { command: build }\n", textwrap.indent(_BUILD, "      ")),
-                                ("      check: { command: check }\n", textwrap.indent(_TEST, "      ")),
+                                ("      check: { command: check, level: system, type: functional }\n", textwrap.indent(_TEST, "      ")),
                                 ('    install: { command: "support:install" }\n',
                                  '    install: { command: "support:install" }\n' + _SUPPORT)):
         assert text.count(anchor) == 1, f"the scaffold no longer carries {anchor.strip()!r} once"

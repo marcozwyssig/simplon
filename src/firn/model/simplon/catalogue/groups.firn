@@ -33,7 +33,7 @@
 // general tasks" true rather than a convention every product has to keep by hand. It places only what
 // needs no product data: the git verbs, the command verbs and the commands under `support` below. `support:nexus` reads a `nexus:`
 // section, `support:environments` an `environments:` one, and
-// `test:gate`/`test:accept` need a running lab - placed here, each would be a command that dies on its
+// `test:suite`/`test:accept` need a running lab - placed here, each would be a command that dies on its
 // first line in a product that has none of that. They stay commands, and a product declares a task for
 // one the day it has the data.
 //
@@ -41,7 +41,7 @@
 // one it answers is decided by whether it is one of the GROUP NAMES declared below (the groups the areas hold,
 // and `support`).
 //
-//   `build:image`, `test:gate`, `release:tag`, `support:install` name a group, and so they name a
+//   `build:image`, `test:suite`, `release:tag`, `support:install` name a group, and so they name a
 //   PLACEMENT: a product may only place them under that group. `treeform.check_coordinate_placement`
 //   rejects `build:image` under `test`, naming both coordinates and the group that is allowed. It reads
 //   the MERGED tree, so the placements THIS file makes are held to the rule too.
@@ -75,9 +75,17 @@ ci typeOf simplon.pipeline.CatalogueGroup {
     help = "Produce the artefacts"
     phase = true
   }
+  // `test report` (si#450): every run of tests ends with one report over all of them, and no product writes a line for it.
+  // The loader takes it back where the product placed `test:report` itself, where it has a task of that name, and where it
+  // has no test (`treeform.yield_report`). Advisory, because a machine without a tool to render with is no verdict about the
+  // product; a product that wants the red places the command itself.
   group test typeOf simplon.pipeline.CatalogueGroup {
     help = "Verify the artefacts"
     phase = true
+    task report typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.test_report
+      advisory = true
+    }
   }
   // `release` holds no placed command, and that is a decision rather than an omission (#39).
   //

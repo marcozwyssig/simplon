@@ -123,12 +123,12 @@ ci:
     tasks:
       compile: {{ command: toolchain, with: {{ rc: {compile_rc}, tag: "compile" }}, help: "Compile." }}
       marked:  {{ command: toolchain, with: {{ rc: 0, tag: "marked", marker: "{marker}" }}, help: "ctest." }}
-      unit:    {{ command: writer, with: {{ rc: {unit_rc}, into: "{into}" }}, help: "ctest." }}
+      unit:    {{ command: writer, level: unit, type: functional, with: {{ rc: {unit_rc}, into: "{into}" }}, help: "ctest." }}
       hollow:  {{ command: hollow, with: {{ into: "{into}" }}, help: "ctest over a label nothing carries." }}
       ndjson:  {{ command: ndjson, with: {{ into: "{into}" }}, help: "A runner in a foreign format." }}
   test:
     tasks:
-      unit: {{ command: gate, with: {{ name: "unit" }}, help: "The gate itself." }}
+      unit: {{ command: gate, level: unit, type: functional, with: {{ name: "unit" }}, help: "The gate itself." }}
 """
 
 #: Where the product's runner is told to write, and what its gate then declares. One constant, because a
@@ -159,7 +159,7 @@ def _product(monkeypatch, tmp_path, *, compile_rc=0, unit_rc=0, marker="", into=
 def _section(*gates, **overrides):
     """An otherwise complete `suites:` section around the given gates, so a refusal can only be about
     the gates - every other key it needs is present and valid."""
-    section = {"reports": "build/reports", "gates": list(gates),
+    section = {"reports": "build/reports", "runs": list(gates),
                "report": {"parent_suite": "Cpp", "merge": []}}
     section.update(overrides)
     return {"suites": section}
@@ -179,7 +179,7 @@ def test_a_command_gate_may_name_where_its_runner_wrote_its_results():
     cfg = testrun.declared(data, source="cppdemo.yaml")
 
     # assert
-    assert cfg.gates[0].results_from == "build/test-results"
+    assert cfg.runs[0].results_from == "build/test-results"
 
 
 def test_an_impl_gate_may_name_it_too_because_that_is_the_hand_wiring_being_replaced():
@@ -194,7 +194,7 @@ def test_an_impl_gate_may_name_it_too_because_that_is_the_hand_wiring_being_repl
     cfg = testrun.declared(data, source="javademo.yaml")
 
     # assert
-    assert cfg.gates[0].results_from == "build/junit-xml"
+    assert cfg.runs[0].results_from == "build/junit-xml"
 
 
 def test_a_pytest_gate_may_name_it_as_well_and_that_is_a_decision():
@@ -212,7 +212,7 @@ def test_a_pytest_gate_may_name_it_as_well_and_that_is_a_decision():
     cfg = testrun.declared(data, source="sample.yaml")
 
     # assert
-    assert cfg.gates[0].results_from == "build/extra-results"
+    assert cfg.runs[0].results_from == "build/extra-results"
 
 
 def test_an_empty_results_from_is_refused_rather_than_read_as_not_declared():
@@ -241,12 +241,12 @@ def test_a_gate_that_names_nothing_carries_the_empty_string():
     cfg = testrun.declared(data, source="cppdemo.yaml")
 
     # assert
-    assert cfg.gates[0].results_from == ""
+    assert cfg.runs[0].results_from == ""
 
 
 def _cfg(*gates, merge=()):
     return testrun.Suites(reports="build/reports", filtered_results=f"{RESULTS}-filtered",
-                          gates=gates, merge=tuple(merge), parent_suite="Cpp")
+                          runs=gates, merge=tuple(merge), parent_suite="Cpp")
 
 
 def _results_dir(tmp_path):
@@ -269,11 +269,11 @@ def test_a_command_gate_whose_runner_wrote_results_contributes_them_and_passes(m
     XML where it likes, the gate says where that is, and the file is in this run's results."""
     # arrange
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build unit", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: green, and the level really is in the archive's inputs
     assert gv.verdict is Verdict.PASSED, gv.line
@@ -287,11 +287,11 @@ def test_the_merge_line_a_gate_prints_names_the_gate(monkeypatch, tmp_path, caps
     gate says which level the sentence is about, or a reader cannot tell them apart."""
     # arrange
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build unit", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert "unit results: merged 1 file" in capsys.readouterr().out
@@ -303,7 +303,7 @@ def test_an_impl_gate_contributes_the_same_way_without_the_product_writing_the_m
     `merge_results` itself; declaring `results_from:` is that call, said in the manifest."""
     # arrange
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", impl="test_suites_results_from:writes_results",
+    gate = testrun.SuiteRun(name="unit", impl="test_suites_results_from:writes_results",
                         results="clear", results_from=WROTE_INTO)
     # An impl gate's hook is called with NO arguments, and this body's `into` is a parameter rather than
     # a constant so the same body can also stand in for a runner that writes nothing. So the ref is
@@ -312,7 +312,7 @@ def test_an_impl_gate_contributes_the_same_way_without_the_product_writing_the_m
                         lambda ref, where: (lambda: writes_results(rc=0, into=WROTE_INTO)))
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.PASSED, gv.line
@@ -328,11 +328,11 @@ def test_a_green_runner_that_contributed_no_results_is_not_a_green_gate(monkeypa
     none of them must not report green - whatever its runner's exit code says."""
     # arrange: the command exits 0 and writes nothing at all
     _product(monkeypatch, tmp_path, into="")
-    gate = testrun.Gate(name="unit", command="build unit", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED, f"a level that contributed nothing reported {gv.line}"
@@ -352,11 +352,11 @@ def test_a_directory_holding_only_the_previous_runs_results_is_the_same_red(monk
     stale.mkdir(parents=True)
     (stale / "ctest-junit.xml").write_text(CTEST_JUNIT, encoding="utf-8")
     os.utime(stale / "ctest-junit.xml", (0, 0))
-    gate = testrun.Gate(name="unit", command="build unit", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: red, the file stayed where it was, and the line says WHY rather than "empty"
     assert gv.verdict is Verdict.FAILED, gv.line
@@ -374,11 +374,11 @@ def test_a_red_runner_keeps_its_own_rc_and_its_own_sentence_and_its_results_stil
     returned this rc" with a sentence about a directory."""
     # arrange: the command is red AND wrote its results
     _product(monkeypatch, tmp_path, unit_rc=8)
-    gate = testrun.Gate(name="unit", command="build unit", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED and gv.rc == 8
@@ -391,11 +391,11 @@ def test_a_red_runner_that_wrote_nothing_still_reports_the_rc_it_returned(monkey
     contributed nothing" about a command that exited 8 goes looking for a misdeclared path."""
     # arrange
     _product(monkeypatch, tmp_path, unit_rc=8, into="")
-    gate = testrun.Gate(name="unit", command="build unit", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.rc == 8 and "'build unit' returned this rc" in gv.line, gv.line
@@ -411,11 +411,11 @@ def test_a_failed_preamble_merges_nothing_because_the_body_never_ran(monkeypatch
     _product(monkeypatch, tmp_path, compile_rc=2)
     (tmp_path / WROTE_INTO).mkdir(parents=True)
     (tmp_path / WROTE_INTO / "ctest-junit.xml").write_text(CTEST_JUNIT, encoding="utf-8")
-    gate = testrun.Gate(name="unit", command="build unit", preamble="build compile", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build unit", preamble="build compile", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.SETUP_FAILED, gv.line
@@ -431,11 +431,11 @@ def test_a_failed_precondition_merges_nothing_and_leaves_the_previous_archive(mo
     (_results_dir(tmp_path) / "from-the-last-run.json").write_text("{}", encoding="utf-8")
     (tmp_path / WROTE_INTO).mkdir(parents=True)
     (tmp_path / WROTE_INTO / "ctest-junit.xml").write_text(CTEST_JUNIT, encoding="utf-8")
-    gate = testrun.Gate(name="unit", command="build unit", precondition="build compile",
+    gate = testrun.SuiteRun(name="unit", command="build unit", precondition="build compile",
                         results="clear", results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.NOT_RUN
@@ -447,11 +447,11 @@ def test_a_runner_that_said_its_own_setup_broke_is_not_judged_on_its_results(mon
     A level that then also reported "contributed nothing" would be answering a question nobody asked."""
     # arrange: the command exits 0, writes no results, and drops the marker
     _product(monkeypatch, tmp_path, marker="the container never started")
-    gate = testrun.Gate(name="unit", command="build marked", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build marked", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.SETUP_FAILED and gv.stage == "the container never started", gv.line
@@ -467,10 +467,10 @@ def test_a_gate_that_declares_no_results_from_behaves_exactly_as_it_did(monkeypa
     has not asked for this yet."""
     # arrange: the runner writes, the gate says nothing
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build unit", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.PASSED
@@ -496,11 +496,11 @@ def test_a_pytest_gate_harvests_what_its_own_run_wrote_elsewhere(monkeypatch, tm
     monkeypatch.setattr(testrun.pyvenv, "venv_python_pip",
                         lambda d: (os.path.join(d, ".venv/bin/python"), "pip"))
     monkeypatch.setattr(testrun, "run", fake_pytest)
-    gate = testrun.Gate(name="unit", suite="test/unit", junit="junit-unit.xml", results="clear",
+    gate = testrun.SuiteRun(name="unit", suite="test/unit", junit="junit-unit.xml", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.PASSED, gv.line
@@ -518,11 +518,11 @@ def test_a_pytest_gate_that_contributed_nothing_from_the_directory_it_named_is_r
     monkeypatch.setattr(testrun.pyvenv, "venv_python_pip",
                         lambda d: (os.path.join(d, ".venv/bin/python"), "pip"))
     monkeypatch.setattr(testrun, "run", lambda argv, **kwargs: SimpleNamespace(rc=0))
-    gate = testrun.Gate(name="unit", suite="test/unit", junit="junit-unit.xml", results="clear",
+    gate = testrun.SuiteRun(name="unit", suite="test/unit", junit="junit-unit.xml", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED and "contributed no results" in gv.line, gv.line
@@ -541,11 +541,11 @@ def test_an_appending_gate_that_contributed_results_owns_them(monkeypatch, tmp_p
     verdict standing in it."""
     # arrange: appending, not clearing, and its runner writes
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build unit", results="append",
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="append",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.owned_results, "a gate that filled the results dir reported owning nothing"
@@ -558,11 +558,11 @@ def test_an_appending_gate_that_contributed_nothing_owns_nothing(monkeypatch, tm
     would let a run that wrote nothing restate its verdict over a run that did."""
     # arrange
     _product(monkeypatch, tmp_path, into="")
-    gate = testrun.Gate(name="unit", command="build unit", results="append",
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="append",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED and not gv.owned_results
@@ -582,11 +582,11 @@ def test_an_environment_file_on_its_own_is_not_a_contribution(monkeypatch, tmp_p
     source = tmp_path / WROTE_INTO
     source.mkdir(parents=True)
     (source / "environment.properties").write_text("Runner=ctest\n", encoding="utf-8")
-    gate = testrun.Gate(name="unit", command="build unit", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED, f"an environment file counted as a level's results: {gv.line}"
@@ -604,11 +604,11 @@ def test_a_results_file_carrying_no_test_case_is_not_a_contribution(monkeypatch,
     """
     # arrange: the runner exits 0 and writes a results file with nothing in it
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build hollow", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build hollow", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED, f"a file with no test case in it counted as results: {gv.line}"
@@ -628,11 +628,11 @@ def test_a_format_the_kernel_cannot_count_is_trusted_rather_than_refused(monkeyp
     # rather than laid beside it, because a pre-placed one is a second boundary away from being read as
     # the previous run's - see `writes_unreadable_results` (si#86)
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build ndjson", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build ndjson", results="clear",
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.PASSED, f"a format the kernel cannot read was called empty: {gv.line}"
@@ -655,11 +655,11 @@ def test_a_gate_whose_results_from_is_the_destination_is_red_rather_than_a_trace
     # arrange: the runner writes straight into the run's results dir, and the gate declares that dir
     destination = f"build/reports/{RESULTS}"
     _product(monkeypatch, tmp_path, into=destination)
-    gate = testrun.Gate(name="unit", command="build unit", results="clear",
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear",
                         results_from=destination)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: a verdict with a sentence, not an exception
     assert gv.verdict is Verdict.FAILED, gv.line
@@ -684,11 +684,11 @@ def test_a_gate_cannot_go_green_over_results_another_gate_left_in_the_destinatio
     results.mkdir(parents=True)
     for name in ("a", "b", "c"):
         (results / f"{name}-result.json").write_text('{"name": "t", "labels": []}', encoding="utf-8")
-    gate = testrun.Gate(name="unit", command="build unit", results="append",
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="append",
                         results_from=f"build/reports/{RESULTS}")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: red, and the other gate's evidence is still there and still untagged
     assert gv.verdict is Verdict.FAILED, f"a level went green over another gate's results: {gv.line}"

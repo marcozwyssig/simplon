@@ -1440,6 +1440,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("treeform", "check_words", "`{yamlwords.OLD_RUNS}:` on "): DIAGNOSIS,
     # si#1422: no kernel body has the old name, so it would be refused as unknown anyway; this one says the new one
     ("treeform", "check_words", "and that command is called `"): DIAGNOSIS,
+    # si#450: `gates:` would be a key nothing reads, and the product's suites would not run
+    ("treeform", "check_words", "and that list is called `"): DIAGNOSIS,
+    # si#450, the level and the type of a test. That each test has both is an EXPRESSION rule: a manifest without them
+    # ran, and its report left the test out or put it under a heading its name had by chance (decided by the maintainer,
+    # 2026-12-30). A word written twice is one too: it would have meant the word once. The rest are diagnoses: a word no
+    # report has a heading for, either key on a task that only plans others, and a `test:suite` its first run would refuse.
+    ("testlevels", "check", "every test says its level and its type"): EXPRESSION,
+    ("testlevels", "check_form", "runs either an entry of"): DIAGNOSIS,
+    ("load", "_test_kind", "tests nothing itself"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "A manifest maps its top-level keys"): DIAGNOSIS,
     # si#388. An empty document used to load as `{}` - a product with no name and only the catalogue's
     # commands, rc 0 for a file that says nothing.
@@ -1502,10 +1511,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # only test runner is its own, which is every Java product - impossible to write at all, so a Java
     # product shipped a Python test asserting nothing in order to get a report.
     #
-    #   - "exactly one gate must declare results: clear": still here, still diagnosis. Nothing but a
+    #   - "exactly one suite must declare results: clear": still here, still diagnosis. Nothing but a
     #     clearing gate ever clears the shared results dir - `report()` merges into whatever is already
     #     there - so a taxonomy with no clearing gate merges this run into the last one's forever.
-    #   - "an 'impl' gate cannot declare 'results'": GONE (si#61). It was diagnosis on a true reading -
+    #   - "an 'impl' suite cannot declare 'results'": GONE (si#61). It was diagnosis on a true reading -
     #     `Gate.clears` said True while `assess_gate` returned on the impl branch before the clear was
     #     reached, so the declaration counted and did nothing - and the repair was aimed at the wrong
     #     half. A key that is accepted and inert should be MADE to work where it can be; refusing it was
@@ -1520,7 +1529,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # separate question, and this census does not answer it.
     ("testrun", "_str", "is required"): DIAGNOSIS,
     ("testrun", "_str", "must be a non-empty string"): DIAGNOSIS,
-    ("testrun", "_gate", "each gate must be a mapping"): DIAGNOSIS,
+    ("testrun", "_gate", "each suite must be a mapping"): DIAGNOSIS,
     # Both of these WIDENED with si#106's third gate kind and neither is a new refusal: a gate still
     # declares exactly one kind - `command:` is now one of the three it may be - and the opacity lock
     # still refuses the keys that do nothing on a gate the kernel runs for an rc alone. The one thing
@@ -1528,21 +1537,21 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # one (the build that must succeed before the test command may run), so it is refused only where it
     # is still inert. The census key follows the message rather than the other way round.
     ("testrun", "_gate", "declare exactly one of 'suite'"): DIAGNOSIS,
-    ("testrun", "_gate", "gate cannot declare"): DIAGNOSIS,
+    ("testrun", "_gate", "suite cannot declare"): DIAGNOSIS,
     ("testrun", "_gate", "'results' must be"): DIAGNOSIS,
     # A pytest gate with no `junit:` is not refused for tidiness: the name is spliced into the argv, and
     # an empty one leaves `--junit-xml=` pointing at the reports DIRECTORY. Measured beside the two above.
     ("testrun", "_gate", "must declare its own 'junit' file name"): DIAGNOSIS,
     ("testrun", "declared", "section is missing or is not a mapping"): DIAGNOSIS,
     ("testrun", "declared", "must be a non-empty list"): DIAGNOSIS,
-    ("testrun", "declared", "declares a duplicate gate name"): DIAGNOSIS,
+    ("testrun", "declared", "names a suite twice"): DIAGNOSIS,
     # The one refusal in this section that costs a product something. Two gates each taking the same
     # passthrough `-k` is a coherent thing to declare and the manifest would load and run; what the
     # kernel refuses is the RESULT - an expression written for one suite filters the other down to
     # nothing and still reports green. Same shape as the `stop_on_failure` disagreement above.
-    ("testrun", "declared", "at most one gate may declare args: true"): EXPRESSION,
-    ("testrun", "declared", "exactly one gate must declare results:"): DIAGNOSIS,
-    ("testrun", "declared", "is not the FIRST gate"): DIAGNOSIS,
+    ("testrun", "declared", "at most one suite may declare args: true"): EXPRESSION,
+    ("testrun", "declared", "exactly one suite must declare results:"): DIAGNOSIS,
+    ("testrun", "declared", "is not the FIRST suite"): DIAGNOSIS,
     ("testrun", "declared", "'{SECTION}.report' must be a mapping"): DIAGNOSIS,
     ("testrun", "declared", "must be a list of result dirs"): DIAGNOSIS,
     ("testrun", "declared", "holds a non-path entry"): DIAGNOSIS,
@@ -1849,7 +1858,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_check_path", "must end in .yml or .yaml"): DIAGNOSIS,
     ("workflowgen", "_reject_duplicate_paths", "one file has one owner"): DIAGNOSIS,
     # si#1334: the job would be red at its first start, since the machine runs no Linux container and the launcher
-    # reads the model with one. Goes when such a cell is handed the manifest (si#456, M2.4).
+    # reads the model with one. si#1458: left for a job that says `checkout: false`, since the manifest a Linux job of the
+    # run hands on goes into the checkout the kernel makes.
     ("workflowgen", "_refuse_a_machine_without_the_start", "cannot run a Linux container"): DIAGNOSIS,
     # si#292. `ref: '#v1'` has no reading: the `#` is the CLI's separator between repo and ref, so a
     # value carrying it would reach `marketplace add` as `o/r##v1`. Refused rather than stripped,
@@ -2377,6 +2387,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("githubrelease", "_planned", "is bound to no files"): DIAGNOSIS,
     ("githubrelease", "_planned", "no artifact '{name}'"): DIAGNOSIS,
     ("githubrelease", "_planned", "so no asset was uploaded or deleted"): DIAGNOSIS,
+    ("denylist", "_artifact", "declares none of that name"): DIAGNOSIS,
+    ("denylist", "_artifact", "without a `path:`"): DIAGNOSIS,
     ("imagefile", "file_entry", "which file?"): DIAGNOSIS,
     ("imagefile", "file_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("imagefile", "_platform_of", "declares no `platform:`"): DIAGNOSIS,
@@ -2686,6 +2698,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("treeform", "check_no_old_form", "is written in the flat command form"): REACH_SEAM,
     # a manifest says which words it is in; the kernel's catalogue is read by the kernel beside it and says nothing
     ("treeform", "check_words", "does not say `{key}: {version}`"): REACH_SEAM,
+    # both rule on the merged tasks: a command of the catalogue says them for the tasks that run it
+    ("testlevels", "check", "every test says its level and its type"): REACH_MERGED,
     ("treeform", "check_coordinate_placement", "is one of the platform's own group names"): REACH_MERGED,
     ("treeform", "check_coordinate_placement", "command belongs under `"): REACH_MERGED,
     ("treeform", "refuse_area_shape", "declares `transparent:`"): REACH_SEAM,
@@ -2697,7 +2711,7 @@ REACH: dict[tuple[str, str, str], str] = {
     # The `suites:` section is not part of the merged tree at all - it is product data end to end - so
     # "the kernel too" is a real statement here rather than an empty one: a kernel manifest declaring
     # `suites:` goes through the same `declared()` with no exemption path.
-    ("testrun", "declared", "at most one gate may declare args: true"): REACH_MERGED,
+    ("testrun", "declared", "at most one suite may declare args: true"): REACH_MERGED,
     # The six modules si#53 brought into the population. All REACH_MERGED, and none of it is a coincidence
     # of wording: each of these sections is product-owned data the kernel reads through the SAME function
     # for its own manifest - simplon declares `site:` and `workflows:` and goes through `site.declared`,

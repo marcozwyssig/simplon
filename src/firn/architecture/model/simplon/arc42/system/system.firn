@@ -209,6 +209,15 @@ Simplon typeOf NamedSoftwareArc42Document {
     pipes $xfbc8cd4a5f1a4fc2997eb0feabc83bc4 typeOf ArtifactPipe {
       artifact = product.simplon.simplon.kernel-release
     }
+    pipes $xe860806e38514389b4f92279c64deb13 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.install-sh
+    }
+    pipes $x2c5efe3e774c462caf2db901847406d7 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.install-ps1
+    }
+    filters $x5b6d1541fe58433a9ab3535927368e2b typeOf TaskFilter {
+      task = product.simplon.simplon.build.installer
+    }
     filters $x8c6d96601fa340fdac5e0b394404bcad typeOf TaskFilter {
       task = product.simplon.simplon.build.site
     }
@@ -235,6 +244,9 @@ Simplon typeOf NamedSoftwareArc42Document {
     }
     filters $x87c65c2c4cad4a2b83e989b7481e284d typeOf TaskFilter {
       task = product.simplon.simplon.test.image
+    }
+    filters $x5cb6d4e88aee45a884b40557879c4e43 typeOf TaskFilter {
+      task = product.simplon.simplon.test.installer
     }
     filters $xcd4bd687e1504fce9cd66d33493410e5 typeOf TaskFilter {
       task = product.simplon.simplon.test.wheel
@@ -277,13 +289,13 @@ Simplon typeOf NamedSoftwareArc42Document {
         descriptions = "The kernel's functions one by one, with pytest."
         level = level.unit
         type = type.functional
-        task = product.simplon.simplon.test.suite
+        task = product.simplon.simplon.test.simplon
       }
       tests EndToEnd typeOf TaskTest {
         descriptions = "The kernel with the real tools it drives, in the same pytest run."
         level = level.integration
         type = type.functional
-        task = product.simplon.simplon.test.suite
+        task = product.simplon.simplon.test.simplon
       }
       tests Types typeOf TaskTest {
         descriptions = "mypy over the kernel."
@@ -301,14 +313,14 @@ Simplon typeOf NamedSoftwareArc42Document {
       }
       tests ModelOutput typeOf TaskTest {
         descriptions = "The files firn generates are what the models give."
-        level = level.unit
+        level = level.integration
         type = type.maintainability
-        task = product.simplon.simplon.test.model-verify
+        task = product.simplon.simplon.test.model-output
         isStatic = true
       }
       tests ArchitectureOutput typeOf TaskTest {
         descriptions = "This page and its data are what the architecture model gives."
-        level = level.unit
+        level = level.integration
         type = type.maintainability
         task = product.simplon.simplon.test.architecture
         isStatic = true
@@ -327,7 +339,7 @@ Simplon typeOf NamedSoftwareArc42Document {
       }
       tests ReleaseNotes typeOf TaskTest {
         descriptions = "The page of the releases names every tag and every merged ticket."
-        level = level.system
+        level = level.integration
         type = type.maintainability
         task = product.simplon.simplon.test.release-notes
         isStatic = true
@@ -338,6 +350,12 @@ Simplon typeOf NamedSoftwareArc42Document {
         type = type.portability
         task = product.simplon.simplon.test.wheel
       }
+      tests Installer typeOf TaskTest {
+        descriptions = "The one line of the website sets up a product, and that product's launcher runs."
+        level = level.system
+        type = type.portability
+        task = product.simplon.simplon.test.installer
+      }
       tests Image typeOf TaskTest {
         descriptions = "The kernel image, started once."
         level = level.system
@@ -346,7 +364,7 @@ Simplon typeOf NamedSoftwareArc42Document {
       }
       tests MavenPackage typeOf TaskTest {
         descriptions = "The Maven package of the metamodel, as it is staged for the upload."
-        level = level.system
+        level = level.component
         type = type.portability
         task = product.simplon.simplon.test.maven-m2
         isStatic = true
@@ -361,7 +379,7 @@ Simplon typeOf NamedSoftwareArc42Document {
         descriptions = "A person goes through the acceptance list."
         level = level.acceptance
         type = type.functional
-        task = product.simplon.simplon.test.walk
+        task = product.simplon.simplon.test.simplon-acceptance
         isManual = true
       }
       qualityGates MainIsGreen typeOf QualityGate {
@@ -377,11 +395,11 @@ Simplon typeOf NamedSoftwareArc42Document {
         }
         criteria $x5be27d903f6a4188a9c4e10b76fd83c2 typeOf QualityGateCriterion {
           text = "What is shipped installs and starts."
-          tests = Wheel, Image
+          tests = Wheel, Installer, Image
         }
         criteria $xc81e5f0294b74a6db3270d9ae4861f57 typeOf TaskCriterion {
           text = "What is shipped can be built."
-          succeeds = product.simplon.simplon.build.wheel, product.simplon.simplon.build.image, product.simplon.simplon.build.m2-library, product.simplon.simplon.build.reference, product.simplon.simplon.build.acceptance, product.simplon.simplon.build.site
+          succeeds = product.simplon.simplon.build.wheel, product.simplon.simplon.build.image, product.simplon.simplon.build.m2-library, product.simplon.simplon.build.reference, product.simplon.simplon.build.acceptance, product.simplon.simplon.build.installer, product.simplon.simplon.build.site
         }
       }
       qualityGates ReleaseIsPublished typeOf QualityGate {
@@ -605,6 +623,10 @@ manifest_code typeOf ComponentCode {
   module m_manifest_catalogue typeOf Module {
     path = "manifest.catalogue"
   }
+  // si#450: the level and the type of each test.
+  module m_manifest_testlevels typeOf Module {
+    path = "manifest.testlevels"
+  }
   module m_manifest_runners typeOf Module {
     path = "manifest.runners"
   }
@@ -819,6 +841,9 @@ tasks_code typeOf ComponentCode {
   module m_tasks_runreport typeOf Module {
     path = "tasks.runreport"
   }
+  module m_tasks_testoverview typeOf Module {
+    path = "tasks.testoverview"
+  }
   module m_tasks_taskgen typeOf Module {
     path = "tasks.taskgen"
   }
@@ -830,6 +855,9 @@ tasks_code typeOf ComponentCode {
   }
   module m_tasks_artifact typeOf Module {
     path = "tasks.artifact"
+  }
+  module m_tasks_artifactscan typeOf Module {
+    path = "tasks.artifactscan"
   }
   module m_tasks_asset typeOf Module {
     path = "tasks.asset"
@@ -1013,6 +1041,9 @@ tasks_code typeOf ComponentCode {
   }
   module m_tasks_migratefirn typeOf Module {
     path = "tasks.migratefirn"
+  }
+  module m_tasks_migratelevels typeOf Module {
+    path = "tasks.migratelevels"
   }
   module m_tasks_migratewords typeOf Module {
     path = "tasks.migratewords"

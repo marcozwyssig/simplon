@@ -574,7 +574,7 @@ def test_the_page_names_the_second_spelling_of_a_command_that_has_one(impls):
 
 
 def test_the_unplaced_section_claims_no_more_than_the_catalogue_supports(impls):
-    # arrange: the catalogue itself says `support:nexus` reads a `nexus:` section, `test:gate` needs a
+    # arrange: the catalogue itself says `support:nexus` reads a `nexus:` section, `test:suite` needs a
     # running lab, and so on - "placed here, each would be a command that dies on its first line". A page
     # promising that adopting one is a manifest line contradicts the source of truth in the same repo.
     root, mf = _built()

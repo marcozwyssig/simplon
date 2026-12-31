@@ -251,7 +251,8 @@ run, and the kernel binds them per branch. A real run builds with `--source pypi
 nor `push-image` waits for it: they wait for `pypi`, the job that writes the `published` record. Until
 v0.43.0 the commit ran inside the PyPI job, so a missing App secret (si#574) turned it red after the PyPI
 upload and skipped the site and the image with it. A red `homebrew-tap` job is finished like any other
-failed publish: fix the cause and rerun that job. Its hand-off from `artifacts` and `pypi` is kept for the upload step's
+failed publish: fix the cause and rerun that job. `docs` waits for `push-image` too (si#1458), because the installer on the site
+names that image: a red push leaves the old site up, and its rerun brings the new one. The hand-off of `homebrew-tap` from `artifacts` and `pypi` is kept for the upload step's
 `retention-days` in `release.yml`, 7 days (si#944, si#1382); a rerun after that finds nothing to download, and the way out is the one by hand below. (A product with
 [`handoffs: cache`](../manifest/#handoffs---files-between-jobs-through-the-actions-cache) hands on through the Actions cache instead, where a file
 nobody read for 7 days is removed.)
@@ -264,7 +265,16 @@ v0.49.0) the deploy listed the run's artifacts one second after the upload and d
 that left behind. Now a red `pages` job is rerun alone: GitHub reruns the failed jobs and the jobs that need
 them, not a job they need that succeeded, so the rerun deploys the one artifact the run already holds. Only
 `pages` carries `pages: write`, `id-token: write` and the `github-pages` environment; `docs` reads the
-checkout and nothing more.
+checkout and the artifacts its commands take, and nothing more.
+
+**simplon's one-line installer goes out with its site** (si#1458). `build docs` writes `install.sh` and `install.ps1` from what the
+`artifacts` job built: the wheel `pypi` uploads, and the digest of the image `release image` pushes as it is. So the version, the checksum and the
+digest in them are the released ones. They and the
+pages are one upload, after PyPI has the wheel; a release that is not the newest moves neither.
+
+Before `build docs` writes them, it asks PyPI for the wheel's checksum and ghcr.io for the digest of the tag, and another
+one stops the site: a second whole run of a release builds other files, and PyPI keeps the first wheel, while `release image` moves the tag to the
+new image. So a release that broke off is finished with "Re-run failed jobs".
 
 A dry run therefore carries the placeholder URL `https://pypi.invalid/dry-run/<wheel>` in the formula, and
 the test is `brew audit --strict` and `brew style` only. Nothing goes to PyPI or the tap. The build (for the
@@ -308,7 +318,7 @@ on PyPI, the `push-image` job pushes `ghcr.io/marcozwyssig/simplon:vX.Y.Z` with 
 its digest back and records it (a `pushed` record). ghcr.io sometimes answers `not found` for a manifest it was
 just sent; the push then copies again, up to a bound for each manifest, and logs every attempt. A refused push
 is red at once. Then the `pin-pr` job runs `./simplon.sh release pin-pr`
-on that record: it runs `deploy/image/repin.sh` on a branch off `main`, and when the tree changed it pushes
+on that record: it runs `src/shell/image/repin.sh` on a branch off `main`, and when the tree changed it pushes
 the branch, dispatches CI on it and opens a pull request that moves `deploy/image/image.pin` to that image
 (a tree that already pins it is green and opens nothing). Merge it: until you do, a machine with no python3
 still runs the previous image. The tagged commit cannot pin its own image, because the image does not exist

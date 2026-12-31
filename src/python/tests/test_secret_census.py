@@ -545,3 +545,19 @@ def test_outside_github_actions_nothing_is_masked(monkeypatch):
 
     # assert
     assert "::add-mask::" not in out.getvalue()
+
+
+def test_what_a_stream_cannot_show_is_written_escaped_and_never_raised(monkeypatch):
+    """si#1458: a Windows pipe is cp1252, and a tool's own words hold characters it does not have."""
+    # arrange
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", newline=""))
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    secrets.install()
+
+    # act
+    print("w\ufffdrk \x81 \u2713 wörk 5 €")
+    sys.stdout.flush()
+
+    # assert: what it can show stays as it is
+    assert raw.getvalue() == "w\\ufffdrk \\x81 \\u2713 wörk 5 €\n".encode("cp1252")

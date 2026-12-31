@@ -126,11 +126,11 @@ are worth reading as a group, because together they are the whole of the rule.
 > command 'wheel' declares `with:`, which belongs on a task rather than on the command it instantiates. Move
 > it to the task under `ci:`, `cd:` or `support:`.
 
-**A command that declares a key nobody reads.** Anything outside the eleven is rejected rather than dropped,
+**A command that declares a key nobody reads.** Anything outside the thirteen is rejected rather than dropped,
 including keys that read as entirely plausible on a template:
 
 > command 'wheel' declares unknown key `group:`. A command takes impl, help, passthrough_args, params,
-> unattended, publishes, token, token_reads, after_all, input, output - check the spelling.
+> unattended, publishes, token, token_reads, after_all, level, type, input, output - check the spelling.
 
 **A command with no body at all.** The message names the alternative, because the mistake it usually
 represents is reaching for the wrong construct:
@@ -186,21 +186,22 @@ This is the payoff, and it is the reason the split earns its keep:
 ci:
   test:
     tasks:
-      unit:   { command: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
-      system: { command: "test:gate", with: { name: "system" }, help: "Run the system suite." }
-      smoke:  { command: "test:gate", with: { name: "smoke" },  help: "Run the smoke suite." }
+      price:       { command: "test:suite", level: unit, type: functional, with: { name: "price" }, help: "The price rules." }
+      shop-system: { command: "test:suite", level: system, type: functional, with: { name: "lab" }, help: "The shop in the lab." }
+      shop-smoke:  { command: "test:suite", level: system, type: reliability, with: { name: "smoke" }, help: "It starts." }
 ```
 
-Three tasks. One body. The only difference between them is a value the manifest pinned.
+Three tasks. One body. What differs is what the manifest says about each: the suite it pins, and [the level and the
+type](../../with-what/test-levels/#level-and-type) of the test.
 
 A pinned parameter is **absent from the command line**. It is not an option with a default that can still
-be overridden - it is removed from the generated signature and supplied at call time. `myctl test unit
---name system` is not a command, and that is the point: the manifest decided, so there is nothing left to
+be overridden - it is removed from the generated signature and supplied at call time. `myctl test price
+--name lab` is not a command, and that is the point: the manifest decided, so there is nothing left to
 decide at the prompt.
 
 The one conflict that follows from this is checked, because it would otherwise be invisible:
 
-> task 'test unit' pins name with `with:` and also declares `params:` for it. A pinned parameter is off
+> task 'test price' pins name with `with:` and also declares `params:` for it. A pinned parameter is off
 > the command line, so its presentation renders nowhere - drop the `params:` entry, or drop the pin if the
 > user should still be able to set it.
 
@@ -297,7 +298,7 @@ to have its own.
 A catalogue command can reach a product two ways, and the difference decides who chooses.
 
 **Offered** is the default. The command exists at its coordinate, and a product that wants it declares a
-task pointing at it. Most commands are here: `build:site`, `release:artifact`, `test:gate` and the rest
+task pointing at it. Most commands are here: `build:site`, `release:artifact`, `test:suite` and the rest
 all need a section in the product's manifest, so a task placed for everyone would die on its first
 line in a product that declared nothing.
 
@@ -386,7 +387,7 @@ test:
 ```
 
 Both are right, and no rule should have to pick. That is exactly what the two alternatives on the table
-would have cost. Making every coordinate thematic (`image:build`, `pytest:gate`) would have renamed every
+would have cost. Making every coordinate thematic (`image:build`, `pytest:suite`) would have renamed every
 product manifest to say something they already said. Making every coordinate a group name would have
 deleted the second axis outright - and would have broken on `vcs:commit` first, because committing
 belongs to no single phase.

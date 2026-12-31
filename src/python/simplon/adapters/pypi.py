@@ -4,8 +4,9 @@
 URL, sha256 and package type ("bdist_wheel" or "sdist"). A generated formula takes its URLs and hashes
 from here rather than from a build, so the formula names what PyPI serves.
 
-NO ANSWER IS ASKED FOR AGAIN (si#1434, `askagain`), AND "NOT LISTED" IS ITS OWN ANSWER. PyPI can answer 404 for a minute after an upload. That is
-raised as "not listed" at once, with the way out (rerun), and is never an empty tuple: "nothing there" and
+NO ANSWER IS ASKED FOR AGAIN (si#1434, `askagain`), AND "NOT LISTED" IS ITS OWN ANSWER. PyPI can answer 404 for a minute after an upload. A reader
+that comes right after one says so (`uploaded=True`) and is patient (`LAG_PAUSE`, `LAG_ASKS`); for any other, and past that, it is
+raised as "not listed", with the way out (rerun), and is never an empty tuple: "nothing there" and
 "failed" must not look alike. Every other status, a timeout and a malformed body raise `PyPIError` too.
 """
 from __future__ import annotations
@@ -13,15 +14,24 @@ from __future__ import annotations
 import http.client
 import json
 import socket
+import time
 import urllib.error
 import urllib.request
 from typing import NamedTuple
 
 from simplon.adapters import askagain
+from simplon.kernel import log
+
+#: How long a version that was just uploaded may stay unlisted: so many seconds between two questions, and so many questions.
+LAG_PAUSE, LAG_ASKS = 20.0, 16
 
 
 class PyPIError(RuntimeError):
     pass
+
+
+class NotListed(PyPIError):
+    """The index answered, and it has no such version."""
 
 
 class File(NamedTuple):
@@ -31,7 +41,20 @@ class File(NamedTuple):
     packagetype: str
 
 
-def files(name: str, version: str, *, index: str = "https://pypi.org", timeout: float = 30.0) -> tuple[File, ...]:
+def files(name: str, version: str, *, index: str = "https://pypi.org", timeout: float = 30.0,
+          uploaded: bool = False) -> tuple[File, ...]:
+    """`uploaded`: this run uploaded the version, so a 404 is PyPI's delay for the first minutes and is asked again."""
+    for _ in range(LAG_ASKS - 1 if uploaded else 0):
+        try:
+            return _files(name, version, index, timeout)
+        except NotListed:
+            log.info(f"waiting for {index} to list {name} {version}, which was just uploaded: asked again in {LAG_PAUSE:g} s, "
+                     f"for {LAG_PAUSE * (LAG_ASKS - 1) / 60:g} minutes at most")
+            time.sleep(LAG_PAUSE)
+    return _files(name, version, index, timeout)
+
+
+def _files(name: str, version: str, index: str, timeout: float) -> tuple[File, ...]:
     url = f"{index.rstrip('/')}/pypi/{name}/{version}/json"
     patience = askagain.Patience()
 
@@ -43,7 +66,7 @@ def files(name: str, version: str, *, index: str = "https://pypi.org", timeout: 
         body = patience.ask_urllib(url, question)
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            raise PyPIError(f"{name} {version} is not listed on {index} (GET {url} answered 404). PyPI can lag "
+            raise NotListed(f"{name} {version} is not listed on {index} (GET {url} answered 404). PyPI can lag "
                             "a minute behind an upload; if the release was just published, rerun is safe.") from e
         raise PyPIError(f"GET {url} answered {e.code} {e.reason}{patience.tried}; nothing was read. Rerun once PyPI is back.") from e
     except (TimeoutError, socket.timeout) as e:

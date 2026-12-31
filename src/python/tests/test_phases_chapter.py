@@ -162,7 +162,7 @@ def _section(namespace: str) -> list[str]:
 _NAMESPACE = re.compile(r"^\| \[`([^`]+)`\]\(#([^)]+)\) \| (.+) \| (\d+) \|$")
 
 #: One coordinate there, with the words of the command where the catalogue places it.
-_COORDINATE = re.compile(r"^- `([^`]+)`(?:, placed as `([^`]+)`)?$")
+_COORDINATE = re.compile(r"^- `([^`]+)`(?:, placed as `([^`]+)`)?(?:, level `[a-z]+`(?:, `[a-z]+`)*(?: \(`[a-z]+` with its port `[a-z-]+` bound\))?)?(?:, type `[a-z-]+`(?:, `[a-z-]+`)*)?(?:, static)?$")
 
 
 def _generated() -> tuple[dict[str, tuple[str, int]], dict[str, dict[str, str | None]]]:

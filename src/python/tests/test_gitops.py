@@ -1,6 +1,7 @@
 """Unit tests for gitops.prune_verdict - the squash-aware keep/delete decision behind prune-branches.
 No git, no subprocess; AAA throughout. Moved here from netctl - the git wrappers are platform's now."""
 import ast
+from collections import Counter
 from pathlib import Path
 
 from conftest import ROOT
@@ -363,6 +364,12 @@ def test_git_runs_in_the_root_it_is_given_not_the_configured_one(tmp_path, monke
     assert res.ok and Path(res.out.strip()).resolve() == (tmp_path / "repo").resolve()
 
 
+#: The git calls beside the wrapper, by module, with how many there are and why. `adapters.modelstart` asks for the
+#: commit of a manifest from another job (si#1458): the manifest is read before a command exists, and an adapter may not
+#: import `tasks.gitops` (si#390).
+BELOW_THE_WRAPPER = {"adapters/modelstart.py": 1}
+
+
 def test_no_module_runs_git_but_the_one_wrapper():
     """Before #670 item 13 there were three git wrappers and ad-hoc `run(["git", "-C", ...])` calls in
     three more modules. A git call that does not go through `gitops.git` is a second copy of it."""
@@ -376,7 +383,7 @@ def test_no_module_runs_git_but_the_one_wrapper():
             name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
             first = node.args[0].elts[:1]
             if name == "run" and first and isinstance(first[0], ast.Constant) and first[0].value == "git":
-                found.append(f"{path.relative_to(src).as_posix()}:{node.lineno}")
+                found.append(path.relative_to(src).as_posix())
 
-    # assert: the wrapper builds its argv in a variable, so nothing literal is left anywhere
-    assert found == []
+    # assert: the wrapper builds its argv in a variable, so nothing literal is left anywhere else
+    assert Counter(found) == BELOW_THE_WRAPPER

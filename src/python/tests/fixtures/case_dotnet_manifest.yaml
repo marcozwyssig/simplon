@@ -43,6 +43,8 @@ ci:
           extra: []
       unit:
         command: "toolchain:run"
+        level: unit
+        type: functional
         help: "Run the unit tests in the containerised toolchain."
         with:
           body:

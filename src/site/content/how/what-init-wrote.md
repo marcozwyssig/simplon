@@ -35,12 +35,12 @@ failing further down.
 `--dir` overrides both.
 {{< /callout >}}
 
-## Why `pipx run` for the very first command
+## Why the first command comes from outside
 
 A fresh product has a chicken-and-egg problem: it has no virtual environment, so it has no Simplon to
-write its launcher with. `pipx run simplon init` breaks it once, from outside; installing Simplon into
-any environment and running `simplon init myctl --dir .` inside the product repository does the same
-thing. After that the generated launcher carries itself, and a later `simplon init` refreshes it.
+write its launcher with. [The one-line installer](../getting-started/#1-install) breaks it once, from outside; `pipx run
+simplon init`, or installing Simplon into any environment and running `simplon init myctl --dir .` inside the product
+repository, does the same thing. After that the generated launcher carries itself, and a later `simplon init` refreshes it.
 
 ## Packaging
 
@@ -149,7 +149,7 @@ What to know:
   for which PyYAML has no wheel. Take a newer Python there.
 - **A tree of the checkout** (`-e .`) has no checksum. Its files are in the checkout; what it needs to run and to be built is in the lock.
 - **The checksums come from the index pip asks**: PyPI, or your `PIP_INDEX_URL`. `DELIVERY_NEXUS_URL` is not asked for them.
-- **The venvs of the test suites** (`test:unit`, `test:gate`) go on installing by version.
+- **The venvs of the test suites** (`test:suite`) go on installing by version.
 
 ## A product with a package of its own
 
@@ -194,7 +194,8 @@ host's docker socket handed in, so the kernel can still start the toolchain cont
 made of. Which image is a fifth parameter, `LAUNCH_IMAGE_PIN`, pointing at `deploy/image/image.pin` - a
 plain line, because bash has to know the reference before any Python exists to read your manifest with. A
 checkout with no such file, or one whose file carries no reference, has no container route and is told so
-by name.
+by name. `simplon init --image-pin <image>` writes the file with the image you name, which has to be of the version it pins, and [the one-line
+installer](../getting-started/#1-install) does so on a machine without Python (si#1458). From then on the two pins move together.
 
 Two things stay yours on that route. The image carries the KERNEL and nothing of any product, so your
 `requirements.txt` is still installed - into `build/container/python`, not into the venv, because the two
@@ -328,7 +329,7 @@ Two kinds of section, and the split is the model:
   phases beside the environments they run in, and the host tooling beside the loop. The area never
   appears on the command line - `myctl test check`, not `myctl ci test check`. A task is an *instance* of a command, so it names one with
   `command:` and never writes an `impl:` of its own. That is what lets the same body sit at two tasks
-  with different pinned values - `test unit` and `test system` over one `test:gate` - without being
+  with different pinned values - `test price` and `test shop-system` over one `test:suite` - without being
   copied.
 
 Six tasks, and each is a live example of a different shape:

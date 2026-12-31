@@ -6,7 +6,7 @@ Mirrors the shim's bootstrap: a venv whose bin/pip is missing counts as half-cre
 venv created --without-pip with pip fetched straight into it via get-pip.py - no root needed, only egress.
 Product-agnostic: any *ctl orchestrator that spins its own test venvs reuses this.
 
-THIS MODULE IS THE HOST DEPENDENCY si#199 NAMES, and si#202 measured exactly where it sits. `test:gate`
+THIS MODULE IS THE HOST DEPENDENCY si#199 NAMES, and si#202 measured exactly where it sits. `test:suite`
 is the only caller, and the dependency is narrower than the ticket assumed: it is on PROVISIONING and not
 on running. Driven on 2026-09-12 against a scaffolded product with every `python*` removed from PATH:
 
@@ -16,7 +16,7 @@ on running. Driven on 2026-09-12 against a scaffolded product with every `python
     'python3'` and a rendered traceback. Not a diagnosis, and it names neither the tool nor the way out.
 
 Both refusals below come from that run. What the module does NOT do is move into a container, and si#202
-records why: `test:gate`'s runner is the kernel's own pytest, so a containerised suite is a `command:`
+records why: `test:suite`'s runner is the kernel's own pytest, so a containerised suite is a `command:`
 gate naming a `toolchain:run` command with `results_from:` (si#106, si#133), which needs no kernel change
 and was driven green in si#197. Two routes to one verdict, and this one owes its user an honest refusal
 rather than a stack trace.
@@ -119,7 +119,7 @@ def _blocked_by(venv: Path) -> str:
 
     The nearest path on the way to `venv` that exists is the one `python3 -m venv` has to write into; when
     this uid cannot, its owner is the fact the reader needs. A root container that ran without --user is
-    how a build tree comes to be root's (si#1069: gradle in `gradle:jdk25`, ahead of `test:unit`), and the
+    how a build tree comes to be root's (si#1069: gradle in `gradle:jdk25`, ahead of the unit tests), and the
     way out is the one `docker.ownership_fault` gives for such a tree. Not that function itself: it asks
     about ownership and calls the tree a build output, and a venv's parent may be a suite's source directory.
     """

@@ -40,6 +40,7 @@ from simplon.kernel.steps import TaskRefused  # noqa: F401 - its documented addr
 from simplon.manifest import modelfiles, yamlkeys
 from simplon.manifest.load import Manifest
 from simplon.manifest.load import load as _load_manifest
+from simplon.manifest import testlevels as _testlevels
 from simplon.manifest import treeform as _treeform
 
 ROOT_ENV = "DELIVERY_PRODUCT_ROOT"
@@ -362,7 +363,7 @@ class ProductContext:
                 f"`./simplon.sh build model`, then bring the change back; in an installed kernel, reinstall it"
             ) from None
         except ValueError as exc:
-            message = str(exc)
+            message = exc.said(model=self.from_model()) if isinstance(exc, _testlevels.Untold) else str(exc)
             if _treeform.MIGRATE_COMMAND in message:
                 message = self.with_the_launchers_paths(message)
             raise ManifestRefused(message) from None

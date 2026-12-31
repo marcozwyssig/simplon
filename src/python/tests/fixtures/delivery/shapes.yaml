@@ -32,7 +32,7 @@ ci:
         keep_awake: false
   test:
     tasks:
-      unit: { command: "test:gate", with: { name: unit }, help: "Unit tests.", ci: { after_take_over: true } }
+      unit: { command: "test:suite", with: { name: unit }, help: "Unit tests.", ci: { after_take_over: true } }
       pack: { command: check, help: "Check the pack.", token_reads: [packages], consumes: { directory: dist } }
       every:
         help: "Every test."
@@ -104,7 +104,7 @@ artifacts:
 
 output: build            # a section that is a scalar
 suites:
-  gates:
+  runs:
     - name: unit   # behind an element of a list of records
       suite: tests/unit
       args: true

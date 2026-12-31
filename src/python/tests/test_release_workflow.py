@@ -37,6 +37,9 @@ from simplon.manifest import artifactsection
 import ownmanifest
 from conftest import ROOT
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 MANIFEST = ownmanifest.PATH
 
@@ -55,7 +58,7 @@ DOCS_JOB = "docs"
 PAGES_JOB = "pages"
 THE_ONE_COMMAND = "exec ./simplon.sh build docs"
 #: si#204 added `acceptance` between them - a second page written into the content tree before Hugo runs.
-EXPECTED_PLAN = ("reference", "acceptance", "site")
+EXPECTED_PLAN = ("reference", "acceptance", "build installer", "site")
 
 #: Actions whose whole purpose is to answer "which files changed". Any of them in this workflow would be
 #: the `paths:` filter wearing a different hat.
@@ -173,7 +176,7 @@ def test_simplons_release_yml_is_derived():
     (release,) = [w for w in workflows.assemble(loaded, data, product="simplon", root=ROOT)
                   if w.path == ".github/workflows/release.yml"]
     old = _old_release_jobs()
-    expected_docs = dict(old["docs"], needs=["release", "pypi"], **{"if": releasepipeline.NEWEST_IN_JOB},
+    expected_docs = dict(old["docs"], needs=["release", "pypi", "push-image", "artifacts"], **{"if": releasepipeline.NEWEST_IN_JOB},
                          **{"timeout-minutes": old["release"]["timeout-minutes"]},
                          steps=[s for s in old["docs"]["steps"]
                                 if not str(s.get("uses", "")).startswith("actions/setup-python")])
@@ -223,7 +226,11 @@ def test_simplons_release_yml_is_derived():
     old["release"]["steps"].insert(len(workflowgen.PRE_CHECKOUT_NAMES), next(
         step for step in new if step.get("name") == workflowgen.EMPTY_NAME))
     # and its container builds run in a throwaway copy
-    old["release"]["env"] = {**old["release"]["env"], "DELIVERY_BUILD_COPY": "1"}
+    old["release"]["env"] = {**old["release"]["env"], "DELIVERY_BUILD_COPY": "1", "DELIVERY_TEST_JOB": "release",
+                             "DELIVERY_TEST_ATTEMPT": "${{ format('{0}.{1}', github.run_id, github.run_attempt) }}"}
+    # si#450: it hands the result of its one test to the report of the whole release
+    old["release"]["outputs"]["attempt"] = "${{ format('{0}.{1}', github.run_id, github.run_attempt) }}"
+    old["release"]["steps"].append(next(step for step in new if step.get("name") == "Hand the test results to the report"))
     assert {name: jobs[name] for name in UNMOVED_JOBS} == {name: old[name] for name in UNMOVED_JOBS}
     assert len(expected_docs["steps"]) == len(old["docs"]["steps"]) - 1
     # si#1170: `docs` checks out the commit the release job fixed, not the run's own
@@ -247,6 +254,13 @@ def test_simplons_release_yml_is_derived():
     # si#1384: `pages` publishes what `docs` builds, so `docs` starts from an empty workspace too
     expected_docs["steps"].insert(len(workflowgen.PRE_CHECKOUT_NAMES), next(
         step for step in jobs["docs"]["steps"] if step.get("name") == workflowgen.EMPTY_NAME))
+    # si#1458: the installer on the site names the wheel and the image of this run, so `docs` takes both over from `artifacts`
+    received = [step for step in jobs["docs"]["steps"] if str(step.get("uses", "")).startswith("actions/download-artifact")
+                or str(step.get("name", "")).endswith("into the checkout")]
+    assert [step.get("with", {}).get("name") or step["name"] for step in received] == [
+        "dist", "Take dist into the checkout", "kernel-oci", "Take kernel-oci into the checkout"]
+    at = jobs["docs"]["steps"].index(received[0])
+    expected_docs["steps"][at:at] = received
     assert jobs["docs"] == expected_docs
     assert jobs["pages"] == expected_pages
 
@@ -283,7 +297,7 @@ def test_a_release_that_changes_no_documentation_still_rebuilds_the_site(workflo
     assert "paths-ignore" not in keys
     # si#862: the site the release rebuilds is the derived `docs` job's, after the release and the wheel, built by
     # the one command and uploaded from the build directory as its last step
-    assert docs["needs"] == ["release", "pypi"]
+    assert docs["needs"] == ["release", "pypi", "push-image", "artifacts"]
     assert THE_ONE_COMMAND in _runs(docs)
     assert docs["steps"][-1] == {"if": UNDER_THE_ANSWER, "uses": workflowgen.UPLOAD_PAGES_ACTION,
                                  "with": {"path": "build/site"}}
@@ -324,13 +338,15 @@ def test_the_documentation_job_runs_unconditionally(docs_job, pages_job):
 
 
 def test_the_documentation_job_runs_exactly_one_build_command(docs_job):
-    """One `run:` besides the local cut every product job opens with (si#491), and it is the command a
+    """One `run:` besides the local cut every product job opens with (si#491) and the two hand-offs the installer names
+    (si#1458), and it is the command a
     developer types in a checkout."""
     # Arrange / Act
     opening = ("Cut the tag in this checkout", "The tag is on origin at this commit",
                *workflowgen.PRE_CHECKOUT_NAMES,  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
                workflowgen.EMPTY_NAME,  # si#1384, held in test_workflow_cachehandoff.py
-               workflowgen.EMPTY_REF_NAME, START_IMAGE_PULL)  # si#1170, held in test_release_line.py
+               workflowgen.EMPTY_REF_NAME, START_IMAGE_PULL,  # si#1170, held in test_release_line.py
+               "Take dist into the checkout", "Take kernel-oci into the checkout")
     commands = [str(step["run"]).strip() for step in docs_job["steps"]
                 if "run" in step and step.get("name") not in opening
                 and step.get("id") != releasepipeline.NEWEST_OUTPUT]  # si#1322, held in test_release_newest.py
@@ -377,8 +393,9 @@ def test_the_site_goes_up_only_after_the_wheel_did(workflow, docs_job):
     """Why the trigger is a tag at all: the page describes the version it was cut from, so it must not
     appear before that version can be installed."""
     # Arrange / Act / Assert: si#916 - the derived job needs `release` and every job that writes a `published`
-    # record, which is `pypi` alone (si#638: a red tap or image must not hold the site back)
-    assert docs_job["needs"] == ["release", "pypi"]
+    # record, which is `pypi` alone (si#638: a red tap or image must not hold the site back). si#1458: and `artifacts`,
+    # which built the wheel and the image the installer names
+    assert docs_job["needs"] == ["release", "pypi", "push-image", "artifacts"]
     assert "pypi" in workflow["jobs"]
 
 
@@ -622,8 +639,7 @@ def _mints_a_token(step) -> bool:
 
 def test_the_release_job_runs_no_test_leaf_ci_has_run(workflow):
     """si#789: the green `ci.yml` run on `main` (`release check` looks it up) stands in for the tests, so the
-    release aggregate runs none of them and nothing archives a report: no report upload, and the order is check,
-    notes, tag. The one test step checks what the job itself stages at the release's version (si#1272)."""
+    release aggregate runs none of them, and the order is check, notes, tag. The one test step checks what the job itself stages at the release's version (si#1272)."""
     # Arrange
     steps = workflow["jobs"]["release"]["steps"]
     runs = [str(step.get("run", "")) for step in steps]
@@ -636,7 +652,9 @@ def test_the_release_job_runs_no_test_leaf_ci_has_run(workflow):
     # Assert
     assert tests == ['exec ./simplon.sh test maven-m2 --tag "$RELEASE_VERSION"']
     assert order == sorted(order)
-    assert not any(str(step.get("uses", "")).startswith("actions/upload-artifact@") for step in steps)
+    # si#450: its result goes to the report of the whole release, and nothing else is uploaded here
+    assert [step["with"]["name"] for step in steps if str(step.get("uses", "")).startswith("actions/upload-artifact@")] == [
+        "test-results-release-release-${{ github.run_attempt }}"]
 
 
 def test_the_release_check_runs_before_anything_is_cut(workflow):

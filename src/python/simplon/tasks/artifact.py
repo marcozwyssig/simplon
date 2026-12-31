@@ -69,7 +69,7 @@ def to_publish(document: Mapping[str, Any], name: str, tag: str,
 def publish(name: str = "", tag: str = "", also: list[str] | None = None) -> int:
     """Publish the artifact `name` declares, under `tag`.
 
-    `name` is normally pinned per command with `with: { name: ... }`, the same shape `test:gate` uses -
+    `name` is normally pinned per command with `with: { name: ... }`, the same shape `test:suite` uses -
     a product with two artefacts declares two commands rather than making the caller remember a string.
 
     `also` (si#1163) names further tags set on the digest just pushed, after its read-back: the same bytes, not a

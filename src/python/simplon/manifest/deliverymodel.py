@@ -29,7 +29,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
@@ -92,7 +92,7 @@ def _q(text: str) -> str:
 
 
 def spelled(path: Path) -> str:
-    """A path as a reader finds it: `ci.build.commands.wheel`, `suites.gates[2]`."""
+    """A path as a reader finds it: `ci.build.commands.wheel`, `suites.runs[2]`."""
     out = ""
     for step in path:
         out += f"[{step}]" if isinstance(step, int) else f".{step}" if out else step
@@ -304,6 +304,10 @@ class _Export:
             fits = isinstance(value, list) and value and all(isinstance(v, str) and not (line and "\n" in v)
                                                              for v in value)
             return [self.texts(prop, value, path)] if fits else None  # type: ignore[arg-type]
+        if shape == "words":
+            # one or several; a list of one is spelled otherwise by the template
+            many = value if isinstance(value, list) and len(value) > 1 else [value]
+            return [self.texts(prop, many, path)] if all(isinstance(v, str) and "\n" not in v for v in many) else None
         if shape == "kind":
             return [_Assign(prop, [(KINDS[value], path)], path)] if isinstance(value, str) and value in KINDS else None
         if shape == "command":
@@ -517,8 +521,9 @@ class Comment(NamedTuple):
 
 def yaml_comments(text: str) -> list[Comment]:
     """Every comment of the YAML text. A `#` inside a scalar is none, and the scanner says where the scalars are."""
-    inside = [(token.start_mark.index, token.end_mark.index) for token in yaml.scan(text, Loader=yaml.SafeLoader)
-              if isinstance(token, yaml.ScalarToken)]
+    marks: list[tuple[Any, Any]] = [(token.start_mark, token.end_mark) for token in yaml.scan(text, Loader=yaml.SafeLoader)
+                                    if isinstance(token, yaml.ScalarToken)]     # a scanned one has both, whatever its type says
+    inside = [(start.index, end.index) for start, end in marks]
     found: list[Comment] = []
     at = 0
     for number, line in enumerate(text.split("\n")):

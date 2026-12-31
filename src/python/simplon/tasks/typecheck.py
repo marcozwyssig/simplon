@@ -26,7 +26,7 @@ standing outside it. It is not. `sys.executable` is an ABSOLUTE path to the inte
 already running in, and `mypy_argv` runs mypy as a MODULE of it, so nothing here is looked up on PATH.
 Driven on 2026-09-12 with every `python*` removed from PATH and the kernel started from its own venv
 interpreter: `Success: no issues found in 87 source files`, `typecheck-python passed`, rc 0. The same
-PATH ran `test:gate` into `FileNotFoundError: [Errno 2] No such file or directory: 'python3'`, which is
+PATH ran `test:suite` into `FileNotFoundError: [Errno 2] No such file or directory: 'python3'`, which is
 the boundary si#202 measures and this gate is on the other side of it.
 
 So the gate travels with the KERNEL rather than with a container of its own: the day the launcher gets

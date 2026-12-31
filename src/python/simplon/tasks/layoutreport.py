@@ -36,7 +36,10 @@ State = Literal["conformant", "declared", "undeclared"]
 
 #: The only folders the template lets live directly under the top-level tests directory, besides a
 #: reports directory the product has declared (the template itself writes reports under `build/`).
-_SUITES = tuple(posixpath.basename(layouttemplate.PLACES[name]) for name in ("acceptance", "system"))
+_SUITES = tuple(posixpath.basename(layouttemplate.PLACES[name]) for name in ("acceptance", "system", "integration"))
+#: The two levels that stand with the component they test (si#450), and where that is.
+_WITH_THE_COMPONENT = ("unit", "component")
+_PARTS = ("tests", "pkg")
 
 TEMPLATE = "src/<technology>/<project>"
 
@@ -106,11 +109,19 @@ def _stands_at(path: str, entries: Iterable[str]) -> bool:
     return False
 
 
+def _component_of(base: str, folder: str) -> str:
+    """The component the build file in `folder` marks: a project file in the tests or the packaging of a component
+    (`<component>/tests/requirements.txt`, `<component>/pkg/nuget/x.csproj`) marks what they belong to."""
+    parts = folder[len(base) + 1:].split("/")
+    inside = next((n for n, part in enumerate(parts) if n and part in _PARTS), len(parts))
+    return posixpath.join(base, *parts[:inside]) if parts != [""] else base
+
+
 def _components(base: str, files: Collection[str], build_files: Collection[str], whole: bool) -> list[str]:
     """The components below `base`, a technology's folder: each topmost folder with a build file, at any depth, and
     the first folder below `base` for files that have none. `base` itself when it holds the build file, when `whole`
     says one project at the root owns it, or when it holds loose files only. How a component nests is not judged."""
-    marked = sorted({posixpath.dirname(f) for f in files
+    marked = sorted({_component_of(base, posixpath.dirname(f)) for f in files
                      if any(fnmatch.fnmatchcase(posixpath.basename(f), wanted) for wanted in build_files)})
     if whole or base in marked:
         return [base]
@@ -332,7 +343,8 @@ def survey(root: Path, files: Collection[str], lay: layout.Layout, output: str, 
         if _within(f, declared_reports):
             continue
         if deeper and name not in _SUITES:
-            stray[f"{tests}/{name}", f"not one of {', '.join(_SUITES)}"] += 1
+            stray[f"{tests}/{name}", "expected beside the component, in src/<technology>/<component>/tests"
+                  if name in _WITH_THE_COMPONENT else f"not one of {', '.join(_SUITES)}"] += 1
     if _within(declared_reports, tests) and below(declared_reports):
         found.append(Finding(declared_reports, "declared", "reports", below(declared_reports)))
     rest = [f for f in rest if not _within(f, tests)]

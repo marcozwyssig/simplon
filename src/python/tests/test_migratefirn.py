@@ -63,7 +63,13 @@ def _refused_untouched(old: Path, capsys, said: str) -> str:
     ("command x typeOf simplon.pipeline.AggregateCommand {", "task x typeOf simplon.pipeline.AggregateTask {"),
     ("run x typeOf ReleaseCommand {", "run x typeOf ReleaseTask {"),
     ("import simplon.pipeline.TaskCommand", "import simplon.pipeline.Task"),
-    ("task = simplon.catalogue.test_gate", "command = simplon.catalogue.test_gate"),
+    ("task = simplon.catalogue.test_image", "command = simplon.catalogue.test_image"),
+    ("task = simplon.catalogue.test_gate", "command = simplon.catalogue.test_suite"),
+    ("command = test_gate", "command = test_suite"),
+    ("gates unit typeOf SuiteGate {", "runs unit typeOf SuiteRun {"),
+    ("gates unit typeOf simplon.manifest.SuiteGate {", "runs unit typeOf simplon.manifest.SuiteRun {"),
+    ("  suites {\n    gates {", "  suites {\n    runs {"),
+    ("Own typeOf Class extends simplon.manifest.SuiteGate {", "Own typeOf Class extends simplon.manifest.SuiteRun {"),
     ("tasks pack {", "commands pack {"),
     ("tasks t typeOf ProductTask { params p typeOf TaskParam {", "commands t typeOf ProductCommand { params p typeOf CommandParam {"),
 ])
@@ -78,7 +84,7 @@ def test_an_old_word_becomes_the_new_one_of_its_place(before, after):
     '// command x typeOf TaskCommand { task = y',
     '"""\ntasks pack {\n  task = x\n"""',
     "group tasks typeOf Group {", "group tasks {",                 # the kernel's group of that name
-    "command {", "x.task = y", "sub-task = y",
+    "command {", "x.task = y", "sub-task = y", "gates = 3", "group gates {", "test_gate typeOf Task {",
 ])
 def test_what_is_no_word_of_the_model_stays(kept):
     assert modelwords.swap(kept) == kept
@@ -106,15 +112,17 @@ def test_a_model_is_rewritten_when_both_give_the_same_manifest(client, old, caps
     said = capsys.readouterr()
     assert rc == 0, said.err
     assert old.read_bytes().decode("utf-8") == modelwords.swap(OLD_MODEL).replace("\n", "\r\n")
-    assert "1 file(s)" in said.out + said.err and len(client.lines("run")) == 2
+    # the third start is the one that has to prove the levels, and this one answers without them
+    assert "1 file(s)" in said.out + said.err and len(client.lines("run")) == 3
 
 
-def test_run_again_it_starts_nothing_and_says_so(client, old, capsys):   # noqa: F811
+def test_run_again_it_changes_nothing_and_says_so(client, old, capsys):   # noqa: F811
+    """firn is asked what the model says (si#450): a test without a level is not to be seen in the text."""
     old.write_bytes(modelwords.swap(OLD_MODEL).encode("utf-8"))
     before = old.read_bytes()
     assert migratefirn.migrate(old.parents[3]) == 0
     assert "nothing to migrate" in capsys.readouterr().out
-    assert old.read_bytes() == before and client.lines("run") == []
+    assert old.read_bytes() == before and len(client.lines("run")) == 1
 
 
 @pytest.mark.parametrize("other, said", [
@@ -246,6 +254,40 @@ def test_the_products_own_files_are_named_once_each(tmp_path):
         "tools/own.py: 1 line(s), the first is 3: for name in data.get(\"commands\", {}):"], [])
 
 
+READS_THE_SUITES = {
+    "wiring.py": "from simplon.tasks import testrun\ndef names(section):\n    return [gate.name for gate in section.gates]\n",
+    "typed.py": "from simplon.tasks.testrun import Gate, Suites\ndef f(gate: Gate): ...\n",
+    "level.py": "import simplon.tasks.testrun as testrun\nx = testrun.level_of('unit')\ny = testrun.LEVELS\n",
+    "verdict.py": "from simplon.kernel import verdict\nprint(run.gates)\n",        # the kernel's verdicts keep the word
+    "mine.py": "class Gate: ...\nLEVELS = 3\nhouse.gates\n",
+}
+
+
+def test_python_that_reads_the_suites_by_an_old_name_is_listed_in_a_product_that_is_migrated_too(tmp_path, capsys):
+    for name, text in {**READS_THE_SUITES, "keys.py": "ctx.manifest_data()['tasks']\n"}.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    # act
+    names, _, _ = migratefirn.leftovers(tmp_path)
+    migratefirn.say_leftovers(tmp_path, names_only=True)
+    # assert
+    assert names == ["level.py: 2 line(s), the first is 2: x = testrun.level_of('unit')",
+                     "typed.py: 1 line(s), the first is 1: from simplon.tasks.testrun import Gate, Suites",
+                     "wiring.py: 1 line(s), the first is 3: return [gate.name for gate in section.gates]"]
+    said = capsys.readouterr()
+    assert "wiring.py" in said.out + said.err and "keys.py" not in said.out + said.err
+
+
+def test_a_command_of_the_products_own_under_a_moved_name_keeps_it():
+    """`test_unit` was the catalogue's, and a product may call its own command that. The short name is then the product's
+    in every file of the model, and the catalogue's is still said by its whole name."""
+    mine = "commands test_gate typeOf simplon.pipeline.ProductCommand {\n"
+    use = "command = test_gate\ncommand = simplon.catalogue.test_gate\n"
+    own = modelwords.own([mine, use])
+    assert own == {"test_gate"} and modelwords.swap(mine, own=own) == mine
+    assert modelwords.swap(use, own=own) == "command = test_gate\ncommand = simplon.catalogue.test_suite\n"
+    assert modelwords.own([use, "// test_gate typeOf X\n"]) == frozenset()
+
+
 def test_a_form_feed_or_a_dangling_link_does_not_stop_the_list(tmp_path):
     (tmp_path / "old.py").write_text("import yaml\n\f\n# a note\nx = yaml.safe_load(t)['tasks']  # \u2028 and\n", encoding="utf-8")
     (tmp_path / "gone.py").symlink_to(tmp_path / "nowhere.py")
@@ -309,17 +351,21 @@ def test_what_types_a_word_that_would_change_is_listed_and_a_generated_file_with
     said = " ".join((out.out + out.err).split())
     assert "generated, so run `./demo.sh support github workflows` once the manifest is right; if the task moves" in said
     assert "look at by hand; if the task moves, it types the old word (`support site`): .github/workflows/own.yml: 1 line(s)" in said
-    assert "generated, so run `./demo.sh support tasks generate` once the manifest is right; it says words that si#1422 changed: orchestrator/cli.py" in said
+    assert "generated, so run `./demo.sh support tasks generate` once the manifest is right; it says words that changed: orchestrator/cli.py" in said
     assert migratefirn.typed(tmp_path, []) == []
 
 
 # --- the frozen metamodel ------------------------------------------------------------------------------------------
 
 
-def test_the_frozen_metamodel_is_the_released_one():
-    """Compared once with `modelfiles.kernel_files()` of the tag v0.99.0, file by file; the digest keeps it so."""
-    old = modelwords.old_kernel()
-    digest = hashlib.sha256(b"".join(name.encode() + b"\0" + data + b"\0" for name, data in old.files.items())).hexdigest()
-    assert digest == "3bfc4b516840941eb5b7e66f2e575ad2bfede5042c909a32b73c3bbd5b8e37e5"
+@pytest.mark.parametrize("release, digest, holds", [
+    ("0.99.0", "3bfc4b516840941eb5b7e66f2e575ad2bfede5042c909a32b73c3bbd5b8e37e5", b"TaskCommand typeOf"),
+    ("0.100.0", "0b5ca38134fcbcb11a1d58f0e64f54f5b582e51ca812429784e8ac3a6819771c", b"SuiteGate typeOf"),
+])
+def test_the_frozen_metamodel_is_the_released_one(release, digest, holds):
+    """Compared once with `modelfiles.kernel_files()` of the tag, file by file; the digest keeps it so. 0.100.0's was taken
+    from the commit it is released from."""
+    old = modelwords.frozen(release)
+    assert hashlib.sha256(b"".join(name.encode() + b"\0" + data + b"\0" for name, data in old.files.items())).hexdigest() == digest
     assert old.output == modelfiles.OUTPUT
-    assert b"TaskCommand typeOf" in b"".join(old.files.values())
+    assert holds in b"".join(old.files.values())

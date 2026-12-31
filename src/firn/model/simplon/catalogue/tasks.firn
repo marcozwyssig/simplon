@@ -304,7 +304,7 @@ support_disk_guard typeOf simplon.pipeline.Command {
 // kernel's own pytest - so it is a `command:` gate naming a `toolchain:run` command, with
 // `results_from:` (si#133) harvesting what the container wrote. Driven green in si#197 with the
 // scenario and its steps intact in the archive, and it needed no kernel change at all. Making
-// `test:gate` a second containerised runner would be a second way to one verdict, which is the shape
+// `test:suite` a second containerised runner would be a second way to one verdict, which is the shape
 // si#8 already cost this repository.
 //
 // That is also the answer for a product whose suite is Java or .NET: it was never this command's, and
@@ -315,10 +315,20 @@ support_disk_guard typeOf simplon.pipeline.Command {
 // an absolute path); with the venv gone it ended in a rendered `FileNotFoundError` naming neither the
 // tool nor the way out, having first wiped the venv it might have reused. Both refusals now live in
 // `simplon.adapters.pyvenv`, with the measurement.
-test_gate typeOf simplon.pipeline.Command {
-  key = "test:gate"
+//
+// TWO FORMS, ONE COMMAND (si#450, Marco 2026-12-30). With `name:` it runs an entry of `suites: runs:`; with `paths:` and
+// `requirements:` it runs a product's own test directories in a venv simplon provisions (si#859), without a `suites:`
+// section, a lab or allure. Until 0.100.0 the second was a command of its own, named after a level it did not have to
+// be: which level a test has is said by `level:`. `simplon.manifest.testlevels.check_form` refuses a mixture and half
+// of the second at load. Decided by Marco on 2026-11-25 for the second: pytest is installed only when the requirements
+// did not bring it, and the run says so, so a product's own pin wins; an empty collection (pytest exit 5) is red. OUT OF
+// SCOPE, and the trigger that reopens it: a uv project (biz-cockpit's backend) and a unittest suite (firn) keep their
+// product commands until a second product of either shape asks.
+test_suite typeOf simplon.pipeline.Command {
+  key = "test:suite"
   body = "simplon.tasks.testrun:gate"
-  help = "Run a declared pytest suite against the running lab"
+  help = "Run a declared suite, or the tests in given directories"
+  details = "With name: an entry of suites: runs:. With paths: and requirements: these directories, in a venv simplon provisions."
   unattended = true
   passthrough_args = true
   params p_name typeOf simplon.pipeline.CommandParam {
@@ -329,6 +339,22 @@ test_gate typeOf simplon.pipeline.Command {
   // ran (si#450). Optional. When bound, the gate refuses a binary for another platform than the host's, or
   // one that is not at its `path:` with that platform's header, and hands the suite its absolute path in
   // SIMPLON_BINARY and its platform in SIMPLON_BINARY_PLATFORM.
+  params p_paths typeOf simplon.pipeline.CommandParam {
+    key = "paths"
+    help = "the test directories, a list relative to the product root, run in ONE pytest invocation; a root with no tests is red"
+  }
+  params p_requirements typeOf simplon.pipeline.CommandParam {
+    key = "requirements"
+    help = "with `paths`: the requirements file installed into the venv, relative to the product root; pytest is added only when it does not bring it"
+  }
+  params p_config typeOf simplon.pipeline.CommandParam {
+    key = "config"
+    help = "with `paths`: optional pytest configuration, relative to the product root, passed as `-c`"
+  }
+  params p_timeout typeOf simplon.pipeline.CommandParam {
+    key = "timeout"
+    help = "with `paths`: seconds the pytest run may take (default 1800); a run past it is red"
+  }
   params p_binary typeOf simplon.pipeline.CommandParam {
     key = "binary"
     help = "the `binary` artifact the suite runs against, exported as SIMPLON_BINARY (normally bound with `consumes:`)"
@@ -351,6 +377,9 @@ test_typecheck_python typeOf simplon.pipeline.Command {
   help = "Type-check the product's Python sources with mypy"
   details = "Runs in the host venv: no Docker, no lab."
   unattended = true
+  level = "unit"
+  type = "maintainability"
+  static = true
   params p_config typeOf simplon.pipeline.CommandParam {
     key = "config"
     help = "path to the mypy configuration, relative to `workdir` (default mypy.ini)"
@@ -362,48 +391,6 @@ test_typecheck_python typeOf simplon.pipeline.Command {
   params p_python typeOf simplon.pipeline.CommandParam {
     key = "python"
     help = "interpreter to run mypy with, relative to `workdir` (default: the host venv the CLI runs in)"
-  }
-}
-
-// A product's OWN pytest suite (si#859, D7 of the derived-workflows spec). Measured through the GitHub
-// API on 2026-11-25 (the table is on si#859): cleon and asbundle each run it with two hand-written CI
-// lines, `pip install pytest -r requirements.txt` then `python -m pytest <root>`; netctl runs several
-// roots in one pytest invocation with one venv, one requirements file and `-c pytest.ini`; biz-cockpit's
-// orchestrator has the same shape; cleon-firn has a suite that nothing runs. Running pytest over a
-// directory in a venv needs no product knowledge, so it is the kernel's; WHICH directories, WHICH
-// requirements and WHICH configuration are the product's data, and arrive as parameters.
-//
-// NOT `test:gate`: that one runs a declared suite level against the RUNNING LAB, reads its requirements
-// from `<suite>/requirements.txt` and writes allure results. A unit suite needs none of the three, and
-// folding it in would make every product write a `suites:` taxonomy to run plain unit tests.
-//
-// Decided by Marco on 2026-11-25: pytest is installed only when the requirements did not bring it, and
-// the run says so, so a product's own pin wins; an empty collection (pytest exit 5) is red. OUT OF
-// SCOPE, and the trigger that reopens it: a uv project (biz-cockpit's backend) and a unittest suite
-// (firn) keep their product commands until a second product of either shape asks.
-test_unit typeOf simplon.pipeline.Command {
-  key = "test:unit"
-  body = "simplon.tasks.unittests:run"
-  help = "Run the product's pytest suite in a provisioned venv"
-  details = "simplon provisions the venv."
-  unattended = true
-  params p_paths typeOf simplon.pipeline.CommandParam {
-    key = "paths"
-    required = true
-    help = "the test directories, a list relative to the product root, run in ONE pytest invocation; a root with no tests is red"
-  }
-  params p_requirements typeOf simplon.pipeline.CommandParam {
-    key = "requirements"
-    required = true
-    help = "the requirements file installed into the venv, relative to the product root; pytest is added only when it does not bring it"
-  }
-  params p_config typeOf simplon.pipeline.CommandParam {
-    key = "config"
-    help = "optional pytest configuration, relative to the product root, passed as `-c`"
-  }
-  params p_timeout typeOf simplon.pipeline.CommandParam {
-    key = "timeout"
-    help = "seconds the pytest run may take (default 1800); a run past it is red"
   }
 }
 
@@ -439,6 +426,8 @@ test_generated typeOf simplon.pipeline.Command {
   help = "Check that every generated file is up to date"
   details = "Runs the command of each generated: entry. Fails if that changes the entry's files, or leaves a file git does not track. A firn output no entry names is test:model-verify's to find."
   unattended = true
+  level = "integration"
+  type = "maintainability"
 }
 
 test_release_notes typeOf simplon.pipeline.Command {
@@ -447,6 +436,9 @@ test_release_notes typeOf simplon.pipeline.Command {
   help = "Check the releases page against tags and merges"
   details = "Compares the product's releases page with the tags and merges its repository carries."
   unattended = true
+  level = "integration"
+  type = "maintainability"
+  static = true
   reads_history = true
 }
 
@@ -465,6 +457,9 @@ test_stale_branch typeOf simplon.pipeline.Command {
   help = "Check that HEAD does not undo the default branch's work"
   details = "Fails if HEAD deletes a file origin's default branch changed after the fork, rewinds a submodule, or cannot be checked."
   unattended = true
+  level = "integration"
+  type = "maintainability"
+  static = true
   reads_history = true
 }
 
@@ -481,6 +476,9 @@ test_kernel_pins typeOf simplon.pipeline.Command {
   help = "Check that both simplon pins name the same version"
   details = "Compares the orchestrator's simplon== pin with the tag in image.pin."
   unattended = true
+  level = "integration"
+  type = "maintainability"
+  static = true
 }
 
 // THE DENYLIST GATE (si#1211). A maintainer can rule that no shipped artefact of any product names a word
@@ -497,13 +495,19 @@ test_kernel_pins typeOf simplon.pipeline.Command {
 // A needle may carry an `allow` pattern (Marco, 2026-12-22): identifiers that hold the word stay, the word in
 // prose does not. The pattern is case-sensitive although the needle is not.
 //
+// si#1296: with an artifact on its port it reads that one instead, an image or a file or directory, with every archive in
+// it opened: one reader for every kind, since it goes by the content. One task per artifact, as with `test:image`.
+//
 // DECLARED, NOT PLACED: without a needle there is nothing to look for, so a product opts in.
 test_denylist typeOf simplon.pipeline.Command {
   key = "test:denylist"
   body = "simplon.tasks.denylist:check"
-  help = "Check that no tracked file or path names a forbidden word"
-  details = "Scans the path names and contents git ls-files lists, case-insensitive. Red above the ceiling, red below it, red on a file it could not read."
+  help = "Check that no tracked or shipped file has a forbidden word"
+  details = "Scans the path names and contents git ls-files lists, or with consumes: { artifact: ... } every layer, file and archive of that artifact, case-insensitive. Red above the ceiling, red below it, red on a file it could not read."
   unattended = true
+  level = "unit"
+  type = "security"
+  static = true
   params p_needles typeOf simplon.pipeline.CommandParam {
     key = "needles"
     required = true
@@ -515,7 +519,20 @@ test_denylist typeOf simplon.pipeline.Command {
   }
   params p_exclude typeOf simplon.pipeline.CommandParam {
     key = "exclude"
-    help = "paths left out, a list of { path, reason }; a path is a file or a directory, and one under which nothing is tracked is red"
+    help = "paths left out, a list of { path, reason }; a path is a file or a directory, and one under which nothing is found is red"
+  }
+  params p_limits typeOf simplon.pipeline.CommandParam {
+    key = "limits"
+    help = "where the reading of an artifact ends without a count, { gigabytes, depth, hits }: unpacked in all (default 50), archives in archives (8), matches (100000)"
+  }
+  params p_artifact typeOf simplon.pipeline.CommandParam {
+    key = "artifact"
+    help = "the artifact to read instead of the tracked files (normally bound with `consumes:`)"
+  }
+  input artifact typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Artifact
+    param = "artifact"
+    level = "component"
   }
 }
 
@@ -575,7 +592,7 @@ test_accept typeOf simplon.pipeline.Command {
 //
 // ONE SOURCE, TWO MODES, and this is the second mode rather than a second artefact. The scenarios are
 // the same files `build:acceptance-page` documents and a product's pytest-bdd suite executes; what a caller
-// chooses by typing this instead of `test suite` is WHO answers, never WHICH scenarios exist. That is
+// chooses by typing this instead of `test simplon` is WHO answers, never WHICH scenarios exist. That is
 // si#197's stated requirement, and it is why there is no `@manual` tag: a tag here selects for one run.
 //
 // A `test:` NAMESPACE, so si#34 makes it a PLACEMENT - it may only sit under `test`, in every product,
@@ -592,6 +609,8 @@ test_manifest_model typeOf simplon.pipeline.Command {
   help = "Validate this product's manifest as a firn model"
   details = "Exports the manifest fresh as a firn model and validates it against the metamodel simplon ships."
   unattended = true
+  level = "integration"
+  type = "functional"
   params p_image typeOf simplon.pipeline.CommandParam {
     key = "image"
     required = true
@@ -622,6 +641,8 @@ test_walk typeOf simplon.pipeline.Command {
   body = "simplon.tasks.walk:walk"
   help = "Walk the acceptance scenarios with a person answering"
   unattended = false
+  level = "acceptance"
+  type = "functional"
   params p_source typeOf simplon.pipeline.CommandParam {
     key = "source"
     help = "directory holding the .feature files, relative to the product root (default tests/acceptance)"
@@ -650,6 +671,9 @@ test_model typeOf simplon.pipeline.Command {
   help = "Validate this product's firn model"
   details = "firn's exit code passes through, named."
   unattended = true
+  level = "unit"
+  type = "maintainability"
+  static = true
   params p_image typeOf simplon.pipeline.CommandParam {
     key = "image"
     required = true
@@ -688,6 +712,9 @@ test_model_format typeOf simplon.pipeline.Command {
   body = "simplon.tasks.firngen:format_check"
   help = "Check that the firn model is formatted as firn fmt would"
   unattended = true
+  level = "unit"
+  type = "maintainability"
+  static = true
   params p_image typeOf simplon.pipeline.CommandParam {
     key = "image"
     required = true
@@ -727,6 +754,9 @@ test_model_verify typeOf simplon.pipeline.Command {
   help = "Check that the committed files are what firn gen writes"
   details = "Writes nothing. Finds what test:generated does not: a generated file no generated: entry names, one no template produces any more, and a model or template file firn fmt would change. test:generated runs each entry's command and also finds drift in what firn does not write, and files git does not track."
   unattended = true
+  level = "integration"
+  type = "maintainability"
+  static = true
   params p_image typeOf simplon.pipeline.CommandParam {
     key = "image"
     required = true
@@ -773,6 +803,9 @@ test_model_projects typeOf simplon.pipeline.Command {
   help = "Check every firn project of the repository"
   details = "Runs the steps in each project firn-workspace.toml lists, dependencies first, with one verdict per project. A project whose dependency failed is skipped, and the run is red. No project is red too."
   unattended = true
+  level = "unit"
+  type = "maintainability"
+  static = true
   params p_image typeOf simplon.pipeline.CommandParam {
     key = "image"
     required = true
@@ -806,6 +839,9 @@ test_plantuml typeOf simplon.pipeline.Command {
   help = "Check that every PlantUML diagram renders"
   details = "Renders each .puml file and each [plantuml] block of the .adoc files, and names the ones PlantUML refuses with file and line. No diagram found is red. An edge to an alias nobody defined is no error to PlantUML and is not found."
   unattended = true
+  level = "unit"
+  type = "maintainability"
+  static = true
   params p_image typeOf simplon.pipeline.CommandParam {
     key = "image"
     required = true
@@ -833,6 +869,9 @@ test_asciidoc typeOf simplon.pipeline.Command {
   help = "Check that every AsciiDoc document converts"
   details = "Converts each document with Asciidoctor, diagrams included, and names each message with file and line: a broken table, a missing include, a dead link, a missing diagram program. No document found is red."
   unattended = true
+  level = "unit"
+  type = "maintainability"
+  static = true
   params p_image typeOf simplon.pipeline.CommandParam {
     key = "image"
     required = true
@@ -1293,6 +1332,9 @@ test_image typeOf simplon.pipeline.Command {
   body = "simplon.tasks.image:smoke"
   help = "Run the container image and check that it answers"
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "functional"
   params p_name typeOf simplon.pipeline.CommandParam {
     key = "name"
     required = true
@@ -1371,6 +1413,10 @@ test_image_provenance typeOf simplon.pipeline.Command {
   help = "Check that the container image was built from this checkout"
   details = "Compares the labels the Dockerfile writes from REVISION with git. An image without the label, or a tree with uncommitted or untracked files, is red as `cannot tell`."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "security"
+  static = true
   params p_name typeOf simplon.pipeline.CommandParam {
     key = "name"
     required = true
@@ -1521,6 +1567,9 @@ test_file typeOf simplon.pipeline.Command {
   help = "Run a bare file in a pinned libc-free container"
   details = "For the platform its file entry names."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "functional"
   params p_file typeOf simplon.pipeline.CommandParam {
     key = "file"
     required = true
@@ -1581,6 +1630,9 @@ test_host_file typeOf simplon.pipeline.Command {
   help = "Run a bare file on this host"
   details = "For a file whose platform is this host's, built here; writes the result record. It runs without the caller's PYTHONPATH and PYTHONHOME, and with the user site off (PYTHONNOUSERSITE=1)."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "functional"
   params p_file typeOf simplon.pipeline.CommandParam {
     key = "file"
     required = true
@@ -1713,6 +1765,9 @@ test_host_msi typeOf simplon.pipeline.Command {
   help = "Install a Windows installer on this host, run it, remove it"
   details = "Silently; a fresh shell finds the command on PATH and its --version says the tag; after the uninstall the file and the PATH entry are gone."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "portability"
   params p_file typeOf simplon.pipeline.CommandParam {
     key = "file"
     required = true
@@ -1758,6 +1813,9 @@ test_choco typeOf simplon.pipeline.Command {
   help = "Install a Chocolatey package on this host, run it, remove it"
   details = "From the local package directory; a fresh shell finds the command on PATH and its --version says the tag; after choco uninstall the package, the file and the PATH entry are gone."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "portability"
   params p_file typeOf simplon.pipeline.CommandParam {
     key = "file"
     required = true
@@ -1823,6 +1881,10 @@ test_directory typeOf simplon.pipeline.Command {
   help = "Check a directory or built site before it is attached"
   details = "Non-empty, and an index.html at a site's root; records its archive's sha256."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "functional"
+  static = true
   params p_directory typeOf simplon.pipeline.CommandParam {
     key = "directory"
     required = true
@@ -1853,6 +1915,10 @@ test_vsix typeOf simplon.pipeline.Command {
   help = "Check a .vsix the way VS Code reads it on install"
   details = "At the version the tag names; writes the result record."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "portability"
+  static = true
   params p_file typeOf simplon.pipeline.CommandParam {
     key = "file"
     required = true
@@ -2850,6 +2916,9 @@ test_nuget typeOf simplon.pipeline.Command {
   help = "Build an empty project against the packed NuGet package"
   details = "In the artifact's SDK image, from the package file itself; records its sha256."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "portability"
   token = "github"
   permission packages typeOf simplon.pipeline.CommandPermission {
     scope = "packages"
@@ -3028,6 +3097,10 @@ test_maven typeOf simplon.pipeline.Command {
   help = "Check the staged Maven modules before they are uploaded"
   details = "Each declared module's jar and POM at the version; no sources or javadoc jar, no .java entry. Records every staged file."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "portability"
+  static = true
   params p_name typeOf simplon.pipeline.CommandParam {
     key = "name"
     required = true
@@ -3176,6 +3249,9 @@ test_homebrew_formula typeOf simplon.pipeline.Command {
   help = "Audit the Homebrew formula in the pinned brew image"
   details = "Also checks its sha256s and records the result."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "portability"
   params p_formula typeOf simplon.pipeline.CommandParam {
     key = "formula"
     required = true
@@ -3278,6 +3354,9 @@ test_homebrew_binary_formula typeOf simplon.pipeline.Command {
   help = "Check the Homebrew formula of a native binary"
   details = "Installs a twin on the binary's machine, or audits and fetches the formula in the brew image."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "portability"
   token = "github"
   params p_binary typeOf simplon.pipeline.CommandParam {
     key = "binary"
@@ -3501,6 +3580,9 @@ test_wheel typeOf simplon.pipeline.Command {
   help = "Install the wheel into a clean venv and run it"
   details = "Runs one command from the venv and records the result."
   unattended = true
+  level = "component"
+  levelIsDefault = true
+  type = "portability"
   params p_wheel typeOf simplon.pipeline.CommandParam {
     key = "wheel"
     required = true
@@ -3888,6 +3970,10 @@ support_model_show typeOf simplon.pipeline.Command {
   help = "Print the manifest"
   details = "As YAML on stdout: the file, or what firn makes of the product's model."
   unattended = true
+  params p_hand_on typeOf simplon.pipeline.CommandParam {
+    key = "hand_on"
+    help = "write it below build/ for a macOS or Windows job of the same workflow run"
+  }
 }
 
 support_model typeOf simplon.pipeline.Command {

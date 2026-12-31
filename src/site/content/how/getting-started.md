@@ -5,16 +5,81 @@ aliases:
   - "/using/getting-started/"
 ---
 
-Four commands from an empty repository to a working delivery CLI. Everything else `init` wrote is on
+One line in the git repository of your product, and one command to try it. Everything else `init` wrote is on
 [What `init` wrote](../what-init-wrote/).
 
 ## 1. Install
 
-    pip install simplon
+In the git repository of the product, which may be empty:
 
-## 2. Scaffold
+{{< install >}}
+
+The line sets up the repository as `simplon init` does and ends with the command to type next. It needs git, and Python
+3.11 or newer or docker. It asks nothing, needs no administrator and changes nothing outside the repository, except that on a machine without Python simplon's image stays in docker. What is missing on
+the machine it names, with the way to get it, and installs none of it. A repository that is a simplon product already is left as it is.
+
+**A name, or another option of `simplon init`**, goes at the end:
+
+```sh
+curl -fsSL https://marcozwyssig.github.io/simplon/install.sh | sh -s -- myctl --dir .
+```
+
+```text
+& ([scriptblock]::Create((irm https://marcozwyssig.github.io/simplon/install.ps1))) myctl --dir .
+```
+
+### Read the script first
+
+It is one short file. Load it, read it, and run the file you read:
+
+```sh
+curl -fsSL https://marcozwyssig.github.io/simplon/install.sh -o install.sh
+less install.sh
+sh install.sh && rm install.sh
+```
+
+```text
+irm https://marcozwyssig.github.io/simplon/install.ps1 -OutFile install.ps1
+Get-Content install.ps1 | more
+Get-Content -Raw install.ps1 | iex
+Remove-Item install.ps1
+```
+
+The last form for PowerShell runs what you read as text, so it needs no other execution policy, and the script changes none.
+
+**What it holds itself to.** simplon's release writes the script, with the version it released and the checksum of that wheel. With
+Python the script installs simplon into a temporary folder, which it removes at the end, and pip takes only files with
+the checksum: the script's for simplon, and for everything simplon needs the ones simplon carries. Without Python it
+runs `simplon init` in the published image of the same version, by its digest, which `deploy/image/image.pin` then names too; that image stays,
+because the launcher runs in it. pip is the one Python brings; where `python3` on Linux or macOS brings none, the script loads one pip and checks it, too.
+A script that arrived only in part does nothing.
+
+**The launcher of the new product** installs simplon by version at first. `./myctl.sh support launchers` writes the
+[lock](../what-init-wrote/#the-python-packages-by-checksum), and from then on it, too, goes by checksum. Commit it with the rest.
+
+**Tested** with Python on Linux, macOS and Windows, there with PowerShell 5.1 and 7, and with docker on Linux.
+
+**Behind a proxy** it goes the way pip and docker go: `HTTPS_PROXY`, `PIP_INDEX_URL`, and docker's own settings.
+`DELIVERY_ROUTE=container` or `DELIVERY_ROUTE=venv` in front chooses between docker and Python, as it does for the launcher.
+
+**An old Windows** whose PowerShell offers only TLS 1.0 cannot load the line. Type
+`[Net.ServicePointManager]::SecurityProtocol = 'Tls12'` first.
+
+**During a release** the line installs the version before until the website is new. For some minutes after that, docker may not
+find the new image yet; the script then says so, writes nothing, and works a little later.
+
+### Other ways
+
+With pipx, or with `pip install simplon` in any environment:
 
     pipx run simplon init myctl --dir .
+
+With Homebrew, on macOS and Linux:
+
+    brew install marcozwyssig/tap/simplon
+    simplon init myctl --dir .
+
+## 2. The name
 
 Inside a git repository already named after the product the name is **optional** - plain
 `simplon init` reads it from the `origin` remote's repository name, or from the working tree's root
@@ -45,7 +110,8 @@ setup installs simplon's Claude Code plugin set, and `./myctl.sh support claude 
 with the central working agreements and a region of your own. Remove `claude` from the list to turn
 that off.
 
-Ten files, none of them Python, and one is yours to edit day to day: `myctl.yaml`. The kernel runs the
+Ten files, none of them Python (with docker and no Python there is an eleventh, `deploy/image/image.pin`, which names the
+kernel's image), and one is yours to edit day to day: `myctl.yaml`. The kernel runs the
 product from it; a body of your own is a module you add when you need one ([Growing
 it](../what-init-wrote/#growing-it)). The orchestrator block is a parameter rather than a decree - a product that owns its repository root writes
 `simplon init myctl --dir . --orch-dir orchestrator` instead, and [What `init`

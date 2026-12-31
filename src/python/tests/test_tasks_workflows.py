@@ -26,7 +26,7 @@ commands:
 ci:
   test:
     tasks:
-      all: { command: suite }
+      all: { command: suite, level: system, type: functional }
 
 workflows:
   ci:
@@ -317,7 +317,7 @@ def test_a_product_with_no_workflows_section_gets_a_derived_ci(tmp_path, monkeyp
         ci:
           test:
             tasks:
-              all: { command: suite, unattended: true }
+              all: { command: suite, level: system, type: functional, unattended: true }
     """), encoding="utf-8")
     monkeypatch.setattr(context, "_current",
                         context.ProductContext(name="bare", root=tmp_path,

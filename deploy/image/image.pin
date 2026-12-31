@@ -14,7 +14,7 @@
 # declares under `artifacts: kernel:` - so the pin cannot drift from the image the release actually builds.
 #
 # WHEN IT MOVES. After every release, in a pull request (since 2026-10-10). release.yml's `image` job
-# publishes the image for the tag, reads it back, then runs `deploy/image/repin.sh` on a branch and opens
+# publishes the image for the tag, reads it back, then runs `src/shell/image/repin.sh` on a branch and opens
 # a pull request a person merges. Until then the image was published on demand, and firn#198 found it four
 # releases stale. The tagged commit can never pin its own image - it would name something not yet pushed -
 # so the pin trails the tag by one merge, and never names an image that does not exist.

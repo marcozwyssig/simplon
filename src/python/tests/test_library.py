@@ -361,7 +361,7 @@ ci:
                  with: { environments: [prod], describe: ["SHOP_NAME the name customers type"] } }
   test:
     tasks:
-      library: { command: "test:directory", consumes: { directory: shop-library }, produces: { test-result: library-check } }
+      library: { command: "test:directory", level: system, consumes: { directory: shop-library }, produces: { test-result: library-check } }
   release:
     tasks:
       check: { command: "release:check" }

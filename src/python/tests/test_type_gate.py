@@ -46,7 +46,7 @@ names it. That takes half of what this rule used to protect away: for THAT spell
 
 The rule is kept and narrowed rather than deleted, because the other half is not only alive but is the
 shape `ci.yml` deliberately has. si#156's reason stands: a GitHub job stops at its first failed step, so
-`ci.yml` names the LEAVES - `test suite`, then the gate, then the wheel, then the prose guard - and a job
+`ci.yml` names the LEAVES - `test simplon`, then the gate, then the wheel, then the prose guard - and a job
 built that way carries no aggregate to drag the gate along. Delete its `test typecheck-python` step and
 the tree is unchecked again, with nothing else in the repository saying so. That is a live failure, it is
 one line wide, and it was seen red before this sentence was written.
@@ -99,8 +99,8 @@ COORDINATE = "test:typecheck-python"
 #: whether the code is correct, only about whether the site renders.
 #:
 #: TWO SPELLINGS since si#156, and the second one is why this stopped being a single string. That ticket
-#: renamed the pytest leaf to `test suite` and gave the name `test all` to an aggregate over it and the
-#: release-notes guard; `ci.yml` now says `test suite` and `release.yml` still says `test all`. Measured
+#: renamed the pytest leaf to `test simplon` and gave the name `test all` to an aggregate over it and the
+#: release-notes guard; `ci.yml` now says `test simplon` and `release.yml` still says `test all`. Measured
 #: on the branch that made the change: with only the old string here, every assertion below stayed GREEN
 #: while the rule silently stopped covering `ci.yml` at all - a rule over a predicate goes green when
 #: nothing matches the predicate, which is the failure mode the vacuity test underneath was written for
@@ -109,7 +109,7 @@ COORDINATE = "test:typecheck-python"
 #: A set rather than a derivation (expanding each command through the manifest plan) on purpose: what is
 #: being held is that a job SAYS it verified this tree, and both spellings are things a workflow says.
 #: This is the PREDICATE side and it stays a set for that reason; the GATE side is derived, see `_plan`.
-VERIFIES = ("./simplon.sh test all", "./simplon.sh test suite")
+VERIFIES = ("./simplon.sh test all", "./simplon.sh test simplon")
 
 
 @functools.cache
@@ -290,14 +290,14 @@ def test_everyWorkflowThatVerifiesThisTreeAlsoRunsTheGate() -> None:
     # published wheels nothing had typechecked.
     #
     # REACHES, not NAMES, since si#163: `test all` plans the gate now, so a job that spells only the
-    # aggregate is gated and a job that spells the LEAF `test suite` is not. Both sides are read out of
+    # aggregate is gated and a job that spells the LEAF `test simplon` is not. Both sides are read out of
     # the manifest, so the question asked is the one that decides whether mypy ran.
     gate = _gate_command()
 
     ungated = _ungated(_all_rows())
 
     assert ungated == [], (
-        f"these jobs run the suite but not the type gate: {ungated}; naming `test suite` reaches the "
+        f"these jobs run the suite but not the type gate: {ungated}; naming `test simplon` reaches the "
         f"pytest leaf ONLY - add `./simplon.sh test {gate}` as its own step, run the `test all` "
         f"aggregate that plans it, or give the gate a cell on the same interpreter in the same workflow "
         f"(a derived `ci.yml` does that with `ci: {{ python: [...] }}` on the gate's command). A pipeline that is green because a question is not asked is the whole "
@@ -321,7 +321,7 @@ def test_a_suite_cell_without_its_type_gate_cell_is_red() -> None:
                               artifacts=artifactsection.declared(edited))
     rows = _rows("ci.yml", yaml.safe_load(text)) + [r for r in _all_rows() if r[0] != "ci.yml"]
 
-    assert "ci.yml:test-suite-python" in _ungated(rows)
+    assert "ci.yml:test-simplon-python" in _ungated(rows)
     # and the committed tree is the green side of the same function, so the red is the edit's doing
     assert _ungated(_all_rows()) == []
 
@@ -329,12 +329,12 @@ def test_a_suite_cell_without_its_type_gate_cell_is_red() -> None:
 def test_a_suite_job_on_an_empty_matrix_is_refused_not_counted_as_gated() -> None:
     # SEE IT RED: before the guard, `matrix: {py: []}` resolved to the empty set and `_ungated` read it as
     # covered. It must fail loudly, naming the job.
-    doc = {"jobs": {"test-suite-python": {
+    doc = {"jobs": {"test-simplon-python": {
         "strategy": {"matrix": {"py": []}},
         "steps": [{"uses": "actions/setup-python@v5", "with": {"python-version": "${{ matrix.py }}"}},
-                  {"run": "./simplon.sh test suite"}]}}}
+                  {"run": "./simplon.sh test simplon"}]}}}
 
-    with pytest.raises(AssertionError, match=r"x\.yml:test-suite-python.*empty matrix"):
+    with pytest.raises(AssertionError, match=r"x\.yml:test-simplon-python.*empty matrix"):
         _rows("x.yml", doc)
 
 

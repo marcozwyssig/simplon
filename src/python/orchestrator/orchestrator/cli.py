@@ -8,13 +8,13 @@ resolve to, and hands the app + product context + environments + aliases to Simp
 the CI/CD panels) and the env-first dispatch live in the kernel, driven entirely by the manifest - so a
 fresh product adds groups/commands in src/firn/delivery/simplon.firn and impl callables HERE, and nowhere else.
 
-build.wheel, test.suite and support.doctor below are the manifest's BODIES; keep them as
+build.wheel, test.simplon and support.doctor below are the manifest's BODIES; keep them as
 module-level callables so the manifest's impl refs resolve (simplon.manifest.load.resolve_impl
 imports THIS module and getattrs the function named after the `:`). Each shells out to the working tree at
-ROOT (a subprocess, not an in-process call) so `./simplon.sh build wheel` / `test suite` / `support doctor`
+ROOT (a subprocess, not an in-process call) so `./simplon.sh build wheel` / `test simplon` / `support doctor`
 exercise the exact commands a developer would run by hand.
 
-`test suite` answered to `test all` until si#156. The name moved to an impl-less aggregate in the
+`test simplon` answered to `test all` until si#156, and to `test suite` until si#450. The name moved to an impl-less aggregate in the
 manifest that plans the suite and the release-notes guard, so `test all` is once again what it says it
 is; the body here did not change, only what it is called.
 """

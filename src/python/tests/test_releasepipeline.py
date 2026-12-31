@@ -25,6 +25,9 @@ from simplon.tasks import cipipeline, releasepipeline, workflowgen
 import ownmanifest
 from conftest import ROOT
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 MANIFEST = ownmanifest.PATH
 
 
@@ -91,7 +94,7 @@ ci:
 #: si#1234: an unattended push leaf, so the kernel derives ci.yml beside the release: the derived release asks ci.yml's
 #: runs for its verdict, and a release with no workflow at that file name is refused. PRODUCT has none, so a test that
 #: adds its own `ci test` or `ci build` group can still write it; one that derives the release without adds this.
-CI_LEAF = '  test:\n    tasks:\n      unit: { command: "toolchain:run", unattended: true, with: { command: "true" } }\n'
+CI_LEAF = '  test:\n    tasks:\n      unit: { command: "toolchain:run", level: unit, type: functional, unattended: true, with: { command: "true" } }\n'
 
 
 def _with_a_ci_leaf(product: str) -> str:
@@ -1018,7 +1021,7 @@ def test_the_jobs_stand_in_the_order_release_artifacts_declared_website():
 
     # assert
     assert jobs[:2] == ["release", releasepipeline.ARTIFACTS_JOB]
-    assert jobs[-2:] == [releasepipeline.DOCS_JOB, releasepipeline.PAGES_JOB]
+    assert jobs[-3:] == [releasepipeline.DOCS_JOB, releasepipeline.PAGES_JOB, cipipeline.REPORT_JOB]
 
 
 def test_what_the_release_aggregate_builds_is_not_rebuilt():
@@ -1064,7 +1067,7 @@ CLOSURE = PRODUCT.replace("artifacts:\n", "artifacts:\n  app-bin: { kind: file, 
       bin: { command: make, produces: { file: app-bin } }
   test:
     tasks:
-      bin: { command: check, consumes: { file: app-bin }, produces: { result: app-checked } }
+      bin: { command: check, level: system, type: functional, consumes: { file: app-bin }, produces: { result: app-checked } }
 """, 1) + """commands:
   make: { impl: "simplon.test_impls:nullary", help: "Make.", unattended: true, output: { file: { accepts: file } } }
   check: { impl: "simplon.test_impls:nullary", help: "Check.", unattended: true, input: { file: { accepts: file } },
@@ -1293,7 +1296,7 @@ ci:
       bin: { command: make, produces: { file: app-bin } }
   test:
     tasks:
-      bin: { command: check, ci: { skip: "needs the release machine" }, produces: { result: app-checked } }
+      bin: { command: check, level: system, type: functional, ci: { skip: "needs the release machine" }, produces: { result: app-checked } }
   release:
     tasks:
       check: { command: "release:check" }
@@ -1370,7 +1373,7 @@ commands:
 ci:
   test:
     tasks:
-      gate: { command: gate }
+      gate: { command: gate, level: system, type: functional }
 """
 
 #: A job declared beside the release, which the dispatch waits for.
@@ -1702,8 +1705,8 @@ ci:
       bin: { command: "build:image-file", consumes: { image: app }, produces: { file: app-bin }, with: { inside: /app__PIN__ } }
   test:
     tasks:
-      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
-      bin: { command: "test:file", consumes: { file: app-bin }, produces: { test-result: app-bin-checked }, with: { timeout: 60 } }
+      image: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked } }
+      bin: { command: "test:file", level: system, consumes: { file: app-bin }, produces: { test-result: app-bin-checked }, with: { timeout: 60 } }
   release:
     tasks:
       check: { command: "release:check" }

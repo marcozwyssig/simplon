@@ -69,7 +69,7 @@ ADDED = (
     ("  test:\n    tasks:\n", "      cross: { command: \"toolchain:run\", produces: { out: cross-arm64 }, ci: { skip: \"the release\" }, "
      "with: { image: \"busybox:1\", argv: [sh, -c, \"mkdir -p build/bin && cp /bin/busybox build/bin/made && "
      "printf '#!/bin/sh\\necho crossed on $(uname -m)\\n' > build/bin/cross-arm64 && chmod 0755 build/bin/cross-arm64\"] } }\n"
-     "  test:\n    tasks:\n      cross: { command: \"test:file\", consumes: { file: cross-arm64 }, "
+     "  test:\n    tasks:\n      cross: { command: \"test:file\", level: system, consumes: { file: cross-arm64 }, "
      "produces: { test-result: cross-check }, with: { expect: \"on aarch64\", timeout: 60 }, ci: { skip: \"the release\" } }\n"),
     ("consumes: { image: app }, produces: { test-result: runs-amd64 }",
      "consumes: { image: app, source: fixture }, produces: { test-result: runs-amd64 }"),
@@ -166,7 +166,7 @@ class Runner:
         """One GitHub expression, of the few operators and functions a derived workflow writes."""
         known = {"format": lambda text, *a: re.sub(r"\{(\d+)\}", lambda m: str(a[int(m[1])]), text),
                  "always": lambda: True, "success": lambda: ok, "failure": lambda: not ok, "cancelled": lambda: False,
-                 "contains": lambda whole, part: part in whole}
+                 "contains": lambda whole, part: part in whole, "toJSON": lambda value: json.dumps(value, indent=2)}
         words = {"&&": " and ", "||": " or ", "!": " not ", "true": "True", "false": "False"}
         out = []
         for part in re.findall(r"'(?:[^']|'')*'|&&|\|\||[!=]=|[!()\[\],]|[A-Za-z_][\w.*-]*|\d+|\S", expression):
@@ -220,7 +220,11 @@ class Runner:
             self.ran[key].append(str(step.get("run") or step.get("uses")).strip())
             with_ = {k: self._filled(v, context) for k, v in (step.get("with") or {}).items()}
             if "uses" in step:
-                outputs, code, text = self._action(step["uses"], with_, work, self._path(shared, temp)), 0, ""
+                outputs, code, text = {}, 0, ""
+                try:
+                    outputs = self._action(step["uses"], with_, work, self._path(shared, temp))
+                except FileNotFoundError as absent:
+                    code, text = 1, f"no file was found with the path {absent}"
             else:
                 outputs, code, text = self._shell(step, context, shared, work, temp)
             context["steps"][step.get("id") or name] = {
@@ -258,11 +262,22 @@ class Runner:
             subprocess.run(["git", "-C", str(work), "checkout", "-q", "--detach", with_.get("ref") or "origin/main"], check=True)
             return {}
         if action == "actions/upload-artifact":
+            found = sorted(work.glob(with_["path"])) if not Path(with_["path"]).is_absolute() else [Path(with_["path"])]
+            files = [each for each in found if each.is_file() or each.is_dir() and any(p.is_file() for p in each.rglob("*"))]
+            if not files:
+                if with_["if-no-files-found"] == "error":
+                    raise FileNotFoundError(with_["path"])
+                return {}
             store = self.artifacts / with_["name"]
             store.mkdir(parents=True)
-            shutil.copy(with_["path"], store)
+            for each in files:
+                shutil.copytree(each, store, dirs_exist_ok=True) if each.is_dir() else shutil.copy(each, store)
             return {}
         if action == "actions/download-artifact":
+            if "pattern" in with_:       # each artifact in a directory of its own name
+                for each in self.artifacts.glob(with_["pattern"]):
+                    shutil.copytree(each, work / with_["path"] / each.name)
+                return {}
             shutil.copytree(self.artifacts / with_["name"], with_["path"])
             return {}
         if action.startswith("actions/cache/"):
@@ -284,6 +299,12 @@ class Runner:
 def _git(at: Path, *argv: str) -> str:
     return subprocess.run(["git", "-C", str(at), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *argv],
                           check=True, capture_output=True, text=True).stdout.strip()
+
+
+#: The tests this release runs, on both machines.
+TESTS = ("cross", "runs-amd64", "probe-amd64", "bin-amd64", "runs-arm64", "probe-arm64", "bin-arm64")
+#: One line of the page with the levels.
+ROW = re.compile(r'<tr><td>[^<]*</td><td>(?:<a[^>]*>)?([^<]+).*?</td><td class="([^"]*)">')
 
 
 class Release:
@@ -361,6 +382,17 @@ class Release:
             return json.load(answer)["repositories"]
 
 
+def _page(done: Release) -> str:
+    """The page with the levels (si#450) in the report the release uploaded."""
+    [page] = (done.runner.artifacts / "allure-report").glob("tests-*.html")
+    return page.read_text(encoding="utf-8")
+
+
+def _reported(done: Release) -> dict[str, str]:
+    """Each test that page has a result of."""
+    return dict(re.findall(ROW, _page(done)))
+
+
 @pytest.mark.parametrize("handoffs", ["", "cache"], ids=["artifact-storage", "cache"])
 def test_a_real_release_tags_once_and_publishes_both_platforms_under_one_tag(tmp_path, registry, handoffs):  # noqa: F811
     done = Release(tmp_path, registry, dry_run=False, handoffs=handoffs)
@@ -370,6 +402,8 @@ def test_a_real_release_tags_once_and_publishes_both_platforms_under_one_tag(tmp
     part = "app-oci" if handoffs else f"app-oci@{derived.BEFORE}"
     assert f"=== release: Take {part} into build/cells/{derived.BEFORE} -> 0" in done.said
     assert ("=== release: See that this machine keeps app-oci whole -> 0" in done.said) == bool(handoffs)
+    assert _reported(done) == {
+        each: "started" if each.startswith("probe") else "passed" for each in TESTS}, "a probe of the product's own writes no results"
     assert done.tags() == [VERSION] and _git(done.origin, "rev-parse", f"{VERSION}^{{commit}}") == done.head
     index = done.index()
     assert index is not None and sorted(
@@ -399,7 +433,10 @@ def test_a_dry_run_joins_the_parts_and_leaves_nothing_anywhere(tmp_path, registr
 def test_a_red_test_on_the_other_machine_stops_the_release_before_anything_is_out(tmp_path, registry):  # noqa: F811
     done = Release(tmp_path, registry, dry_run=False, red=True)
 
-    assert done.results == {"commit": "success", derived.BEFORE: "failure", "release": "skipped"}, done.said
+    assert done.results == {"commit": "success", derived.BEFORE: "failure", "release": "skipped", "test-report": "success"}, done.said
+    assert _reported(done) == {"runs-arm64": "failed", "probe-arm64": "started", "bin-arm64": "started"}
+    idle = re.findall(r"NOT RUN, its job release was skipped: ([^<]+)<", _page(done))
+    assert {name for names in idle for name in names.split(", ")} == {"cross", "runs-amd64", "probe-amd64", "bin-amd64"}, idle
     assert (done.tags(), done.branches(), done.pushed(), done.github["releases"]) == ([], ["main"], [], [])
 
 
@@ -419,7 +456,7 @@ def _without_its_archive(runner: Runner, job: str) -> None:
 def test_parts_that_do_not_join_stop_the_release_before_the_package_is_pushed(tmp_path, registry):  # noqa: F811
     done = Release(tmp_path, registry, dry_run=False, after=_without_its_archive)
 
-    assert done.results == {"commit": "success", derived.BEFORE: "success", "release": "failure"}, done.said
+    assert done.results == {"commit": "success", derived.BEFORE: "success", "release": "failure", "test-report": "success"}, done.said
     assert any("release push" in each and "--dry-run" in each for each in done.runner.ran["release"]), done.said
     assert not any("release package" in each for each in done.runner.ran["release"])
     assert (done.tags(), done.branches(), done.pushed()) == ([], ["main"], [])

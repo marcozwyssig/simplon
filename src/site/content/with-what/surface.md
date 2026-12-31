@@ -149,9 +149,11 @@ take.
 
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
-root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
-`handoff`, `homebrewclosure`, `librarycode`, `migratefirn`, `migratewords`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff`, `takeover` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
+root has reason to. A module in there that **no** coordinate names is innards (`allure`, `artifactscan`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
+`handoff`, `homebrewclosure`, `librarycode`, `migratefirn`, `migratelevels`, `migratewords`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff`, `takeover`, `testoverview`, `unittests` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
 `runreport` makes the one test report of a run (si#1368); the CLI, `testrun`, `unittests` and `cipipeline` call it.
+`artifactscan` reads every file of a shipped artifact (si#1296); only `denylist` calls it.
+`testoverview` writes the page with the levels in front of it (si#450); only `runreport` calls it.
 `cipipeline` decides what a product's derived CI workflow contains (si#858); only `tasks.workflows`, the body of `support github workflows`, calls it.
 `dockercontainer` is the kernel's `backend: docker` (si#880); only `deploy.drivable_backends` names it.
 `automerge` derives the auto-merge workflow of a product that writes `merge: auto` (si#874); only `cipipeline` calls it.
@@ -165,8 +167,10 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `takeover` holds what lets a push take over a green run for the same content (si#1436); `cipipeline` and `workflowgen` call it.
 `changepr` brings a change in through a pull request (si#1190); `pinpr`, the body of `release:pin-pr`, and `mavenpin`, the body of `vcs:maven-pin`, call it.
 `buildcopy` gives a container build a throwaway copy of the product tree in a job that can publish, and brings its declared output back (si#1311); the bodies that start such a build call it, and `workflowgen` for the rule that goes with it.
+`migratelevels` writes the level a test's name says, and names what a person has to say (si#450); `migrate` and `migratefirn` call it.
+`unittests` runs the pytest suites of a product's own directories (si#859); only `testrun`, the body of `test:suite`, calls it.
 `uptodate` says what a `toolchain:run` command need not do again and what has to be there first (si#672); only `toolchain` calls it.
-`binary` reads a `kind: binary` entry and the platform a file's header names (si#447); `hostnative`, the body of `build:compile` since si#1233, and `testrun`, the body of `test:gate`, call it.
+`binary` reads a `kind: binary` entry and the platform a file's header names (si#447); `hostnative`, the body of `build:compile` since si#1233, and `testrun`, the body of `test:suite`, call it.
 `librarycode` finds the files `build:library` packs: those git tracks, and of the code the modules a command imports (si#1149);
 only `library` calls it.
 `migratewords` is the pass of `support:migrate` that swaps the words `tasks:`, `commands:` and `task:` in a YAML
@@ -228,7 +232,7 @@ no product manifest, command or import is affected either way.
 Short enough to state, and the half you most need, because everything else is yours:
 
 `adapters.askagain` · `adapters.brew` · `adapters.carriernexus` · `adapters.carrierproxy` · `adapters.diskguard` · `adapters.firnrelease` · `adapters.gh` · `adapters.github` · `adapters.hostinstall` · `adapters.library` · `adapters.modelstart` · `adapters.nexusapi` · `adapters.nexusclient` · `adapters.nodetool` · `adapters.openvsx` · `adapters.oras` · `adapters.pins` · `adapters.pypi` · `adapters.repofile` · `adapters.systempackages` · `adapters.tempclean` · `adapters.treearchive` · `adapters.uvtool` · `adapters.wholelimit` · `cli.bootstrap` · `cli.library` · `cli.placeholder` · `cli.product` ·
-`manifest.catalogue` · `manifest.clitaxonomy` · `manifest.commandkeys` · `manifest.deliverymodel` · `manifest.handoffs` · `manifest.launcherenv` · `manifest.manifestmodel` · `manifest.merge` · `manifest.modelfiles` · `manifest.modelschema` · `manifest.modelwords` · `manifest.ports` · `manifest.runners` · `manifest.signatures` · `manifest.sources` · `manifest.starter` · `manifest.vsixregistry` · `manifest.yamlkeys` · `manifest.yamllines` · `manifest.yamlwords` ·
+`manifest.catalogue` · `manifest.clitaxonomy` · `manifest.commandkeys` · `manifest.deliverymodel` · `manifest.handoffs` · `manifest.launcherenv` · `manifest.manifestmodel` · `manifest.merge` · `manifest.modelfiles` · `manifest.modelschema` · `manifest.modelwords` · `manifest.ports` · `manifest.runners` · `manifest.signatures` · `manifest.sources` · `manifest.starter` · `manifest.testlevels` · `manifest.vsixregistry` · `manifest.yamlkeys` · `manifest.yamllines` · `manifest.yamlwords` ·
 `model.automerge` · `model.layouttemplate` · `model.workflowschema` · `kernel.limits` · `kernel.moved` · `kernel.provenance` ·
 `kernel.runhost` · `kernel.secrets` · `kernel.steplog` · `test_impls` · `ui.clipboard`
 
@@ -353,21 +357,28 @@ after with the other meaning, they stand in a new module, and the two old ones n
 | `simplon.tasks.docs_acceptance.DocsAcceptance` | `simplon.tasks.build_acceptance_page.BuildAcceptancePage` |
 | `simplon.tasks.docs_render.DocsRender` | `simplon.tasks.build_documents.BuildDocuments` |
 | `simplon.tasks.docs_workflows_census.DocsWorkflowsCensus` | `simplon.tasks.support_workflows_census.SupportWorkflowsCensus` |
+| `simplon.tasks.test_gate.TestGate` | `simplon.tasks.test_suite.TestSuite` |
+| `simplon.tasks.test_unit.TestUnit` | `simplon.tasks.test_suite.TestSuite` |
 | `simplon.kernel.plan.CommandDecl` | `simplon.kernel.plan.TaskDecl` |
 | `Manifest.commands` | `Manifest.tasks` |
 | `TaskCommand.task`, `TaskCommand.task_class()` | `Task.command`, `Task.command_class()` |
 
-An import of an old module, of `CommandDecl` or of a class from the loader fails and says the new name; `simplon.kernel.moved.GONE` holds the
+`test_gate` and `test_unit` went in 0.101.0, everything else here in 0.100.0. An import of an old module, of `CommandDecl` or of a class from the loader fails and says the new name; `simplon.kernel.moved.GONE` holds the
 notices, and `GONE_DUE_AFTER` there says how long they stand. The attributes in the last two rows are simply
 missing, so a read of one is an `AttributeError`.
 
 ### The names that are just missing (si#1422)
 
-These changed with the words too and leave no notice. No product is known to use one:
+These changed with the words too and leave no notice. `support manifest migrate` lists the lines of a product's Python that
+read one of the four of `simplon.tasks.testrun` (si#450), also in a product that is in the current words already:
 
 | Old name | New name |
 |---|---|
 | `TaskCommand`, `AggregateCommand`, `Command` from `simplon.cli`, `simplon.tasks.taskgen` or `simplon.tasks.workflowgen` | `Task`, `AggregateTask`, `TaskBase` from `simplon.model.work` |
+| `simplon.tasks.testrun.Suites.gates` (0.101.0) | `Suites.runs` |
+| `simplon.tasks.testrun.Gate` (0.101.0) | `simplon.tasks.testrun.SuiteRun` |
+| `simplon.tasks.testrun.level_of` (0.101.0) | none: a level is no longer read from a name. `Task.level` has what the manifest says |
+| `simplon.tasks.testrun.LEVELS` (0.101.0) | `simplon.manifest.testlevels.LEVELS` |
 | `simplon.manifest.load.release_commands` | `release_tasks` |
 | `TaxonomyNode.commands` | `TaxonomyNode.tasks` |
 | `simplon.manifest.environments.bound_command(task=...)` | `bound_command(command=...)` |

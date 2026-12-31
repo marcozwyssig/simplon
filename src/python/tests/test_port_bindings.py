@@ -51,7 +51,7 @@ def test_consumes_binds_the_input_port():
     m = _load("  build:\n    tasks:\n"
               '      image: { command: "build:image", produces: { image: kernel } }\n'
               "  test:\n    tasks:\n"
-              '      image: { command: "test:image", consumes: { image: kernel }, produces: { test-result: checked } }\n'
+              '      image: { command: "test:image", level: system, consumes: { image: kernel }, produces: { test-result: checked } }\n'
               "  release:\n    tasks:\n"
               '      image: { command: "release:image", consumes: { image: kernel, evidence: [checked] } }\n',
               artifacts=CHECKED)
@@ -249,7 +249,7 @@ def test_a_consumer_with_no_producer_and_no_registry_is_refused():
 def test_a_consumer_of_an_artifact_with_a_registry_needs_no_producer():
     # act: rule 2's exception, an external input (si#343)
     m = _load("  test:\n    tasks:\n"
-              '      image: { command: "test:image", consumes: { image: kernel }, produces: { test-result: checked } }\n'
+              '      image: { command: "test:image", level: system, consumes: { image: kernel }, produces: { test-result: checked } }\n'
               "  release:\n    tasks:\n"
               '      image: { command: "release:image", consumes: { image: kernel, evidence: [checked] } }\n',
               artifacts=CHECKED)
@@ -376,7 +376,7 @@ FAN = ("  build:\n    tasks:\n"
        '      make: { command: "build:image", produces: { image: local } }\n'
        '      other: { command: "build:image", produces: { image: kernel } }\n'
        "  test:\n    tasks:\n"
-       '      check: { command: "test:image", consumes: { image: local }, produces: { test-result: checked } }\n')
+       '      check: { command: "test:image", level: system, consumes: { image: local }, produces: { test-result: checked } }\n')
 
 
 def test_a_fan_that_runs_a_consumer_beside_its_producer_is_refused():
@@ -507,7 +507,7 @@ def test_a_test_of_an_image_consumes_the_directory_it_mounts():
               '      image: { command: "build:image", produces: { image: local } }\n'
               '      product: { command: "toolchain:run", produces: { out: local-oci }, with: { image: "x", argv: [true] } }\n'
               "  test:\n    tasks:\n"
-              '      image: { command: "test:image", consumes: { image: local, source: local-oci },'
+              '      image: { command: "test:image", level: system, consumes: { image: local, source: local-oci },'
               ' with: { mount: "build/oci:/product" } }\n',
               artifacts=ARCHIVE)
 

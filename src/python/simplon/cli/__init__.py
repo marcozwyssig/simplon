@@ -31,7 +31,7 @@ import typer
 import typer.core
 
 import simplon
-from simplon.manifest import bound, clitaxonomy, outputs, signatures
+from simplon.manifest import bound, clitaxonomy, outputs, signatures, testlevels
 from simplon.adapters import estates, labinstance
 from simplon.kernel import log, runhost, secrets
 from simplon.manifest.context import (ENVIRONMENT_ENV, ManifestRefused, ProductContext, TaskRefused,
@@ -258,7 +258,7 @@ def _bound(fn: Callable[..., object], spec: Task,
 
     sig = inspect.signature(fn)
     keep = [p for p in sig.parameters.values()
-            if p.name not in pinned and not (p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD))]
+            if p.name not in pinned and p.name not in testlevels.left_out(spec) and not (p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD))]
     by_name = {p.name: p for p in params}
     annotations = {p.name: _annotation(by_name[p.name]) for p in keep if p.name in by_name}
     # si#1336: what the command line offers only as a text goes through `signatures.handed` before the body.

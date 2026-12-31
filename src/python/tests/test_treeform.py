@@ -460,7 +460,7 @@ def test_a_mixed_manifest_loads_both_halves(tmp_path):
               web-image: { command: "img", with: { key: "web" }, help: "Build the web image." }
           test:
             tasks:
-              unit-java: { command: "unit-java" }
+              unit-java: { command: "unit-java", level: unit, type: functional }
     """)
 
     # act
@@ -496,7 +496,7 @@ def test_a_catalogue_group_the_product_never_fills_does_not_render(tmp_path):
               web-image: { command: img, help: "Build the web image." }
           test:
             tasks:
-              unit: { command: img, help: "Run the unit gate." }
+              unit: { command: img, level: unit, type: functional, help: "Run the unit gate." }
     """)
 
     # act
@@ -536,7 +536,7 @@ def test_a_catalogue_group_the_product_fills_old_form_still_renders_even_though_
               web-image: { command: "img", help: "Build the web image." }
           test:
             tasks:
-              unit-java: { command: "unit-java" }
+              unit-java: { command: "unit-java", level: unit, type: functional }
     """)
 
     # act
@@ -554,13 +554,13 @@ def test_a_product_adding_to_a_group_the_platform_already_placed_a_command_in_ke
     catalogue = catalogue_mod.loads(textwrap.dedent("""
         words: 2
         commands:
-          test:unit-py: { impl: "simplon.tasks.x:y", help: "run the python gate." }
+          test:pytests: { impl: "simplon.tasks.x:y", help: "run the python gate." }
         groups:
           ci:
             transparent: true
             groups:
               build: { help: "Produce the artefacts." }
-              test:  { help: "Verify them.", tasks: { unit-py: { command: "test:unit-py", help: "run it." } } }
+              test:  { help: "Verify them.", tasks: { unit-py: { command: "test:pytests", level: unit, type: functional, help: "run it." } } }
     """))
     text = textwrap.dedent("""
         product: demo
@@ -575,7 +575,7 @@ def test_a_product_adding_to_a_group_the_platform_already_placed_a_command_in_ke
               web-image: { command: "img", help: "Build the web image." }
           test:
             tasks:
-              unit-java: { command: "unit-java" }
+              unit-java: { command: "unit-java", level: unit, type: functional }
     """)
 
     # act
@@ -987,7 +987,7 @@ def test_a_command_inherits_unattended_from_the_task_it_instantiates():
         ci:
           test:
             tasks:
-              gate: { command: gate }
+              gate: { command: gate, level: system, type: functional }
         """)
 
     assert loaded.tasks["test"]["gate"].unattended is True
@@ -1004,7 +1004,7 @@ def test_a_command_may_override_what_its_task_says():
         ci:
           test:
             tasks:
-              gate: { command: gate, unattended: false }
+              gate: { command: gate, level: system, type: functional, unattended: false }
         """)
 
     assert loaded.tasks["test"]["gate"].unattended is False
@@ -1021,7 +1021,7 @@ def test_a_task_that_says_nothing_leaves_the_command_saying_nothing():
         ci:
           test:
             tasks:
-              gate: { command: gate }
+              gate: { command: gate, level: system, type: functional }
         """)
 
     assert loaded.tasks["test"]["gate"].unattended is None
@@ -1039,7 +1039,7 @@ def test_an_unattended_that_is_not_written_true_or_false_is_refused(value):
             ci:
               test:
                 tasks:
-                  gate: {{ command: gate }}
+                  gate: {{ command: gate, level: system, type: functional }}
             """)
 
     assert "unattended" in str(exc.value)
@@ -1057,7 +1057,7 @@ def test_a_task_misspelling_the_flag_is_refused_rather_than_silently_ignored():
             ci:
               test:
                 tasks:
-                  gate: { command: gate }
+                  gate: { command: gate, level: system, type: functional }
             """)
 
     assert "unattend" in str(exc.value)

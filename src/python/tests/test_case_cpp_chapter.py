@@ -61,7 +61,7 @@ from simplon.adapters import docker
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import profiles, toolchain
-from simplon.tasks.testrun import Gate
+from simplon.tasks.testrun import SuiteRun
 
 import sitepages
 from conftest import FIXTURES, ROOT
@@ -699,7 +699,7 @@ def test_the_gate_keys_the_chapter_names_are_the_ones_a_gate_really_takes():
     it, the section now shows the answer instead of the gap, and this holds the same join the other way
     round: every key the section's yaml block spells is a key a gate really takes."""
     # arrange
-    keys = {field.name for field in dataclasses.fields(Gate)}
+    keys = {field.name for field in dataclasses.fields(SuiteRun)}
     body = _text()
 
     # act / assert

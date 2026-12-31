@@ -74,6 +74,28 @@ def test_a_technologys_own_folder_or_the_first_below_it_is_one_component(tmp_pat
     assert [(f.path, f.state) for f in found] == [(component, "conformant")]
 
 
+@pytest.mark.parametrize("build_file", [
+    "src/python/shop/tests/requirements.txt", "src/python/shop/pkg/docker/requirements.txt", "src/python/shop/pkg/setup.py"])
+def test_a_build_file_in_the_tests_or_the_packaging_marks_the_component_they_belong_to(tmp_path, build_file):
+    found = _survey(tmp_path, "src/python/shop/price.py", build_file)
+    assert [(f.path, f.state) for f in found] == [("src/python/shop", "conformant")]
+
+
+def test_a_component_may_be_called_tests(tmp_path):
+    found = _survey(tmp_path, "src/python/tests/requirements.txt", "src/python/tests/a/b.py")
+    assert _paths(found, "conformant") == ["src/python/tests"]
+
+
+@pytest.mark.parametrize("level, detail", [
+    ("integration", None), ("system", None), ("acceptance", None),
+    ("unit", "expected beside the component, in src/<technology>/<component>/tests"),
+    ("component", "expected beside the component, in src/<technology>/<component>/tests"),
+    ("smoke", "not one of acceptance, system, integration")])
+def test_the_tests_of_each_level_have_one_place(tmp_path, level, detail):
+    found = _survey(tmp_path, f"tests/{level}/test_a.py")
+    assert [(f.path, f.detail) for f in found] == ([(f"tests/{level}", detail)] if detail else [])
+
+
 def test_a_firn_project_at_the_root_owns_the_whole_of_src_firn(tmp_path):
     """Its model folders are not components of their own, and without it each `firn.toml` is one."""
     # arrange
@@ -474,7 +496,7 @@ def test_report_honours_an_explicit_suites_reports(monkeypatch, tmp_path, capsys
     # arrange
     _write(tmp_path, "qa/out/r.xml")
     data = {"layout": {"template": 1, "tests": "qa"},
-            "suites": {"reports": "qa/out", "gates": [{"name": "unit", "suite": "x", "junit": "u.xml"}]}}
+            "suites": {"reports": "qa/out", "runs": [{"name": "unit", "suite": "x", "junit": "u.xml"}]}}
 
     # act
     rc = _run_report(monkeypatch, tmp_path, data)
@@ -491,7 +513,7 @@ def test_report_warns_on_malformed_suites_and_still_honours_the_explicit_reports
     # arrange
     _write(tmp_path, "qa/out/r.xml")
     data = {"layout": {"template": 1, "tests": "qa"},
-            "suites": {"reports": "qa/out", "gates": [{"name": "unit", "suite": "x"}]}}
+            "suites": {"reports": "qa/out", "runs": [{"name": "unit", "suite": "x"}]}}
 
     # act
     rc = _run_report(monkeypatch, tmp_path, data)

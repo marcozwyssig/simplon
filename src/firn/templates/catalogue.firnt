@@ -27,6 +27,9 @@ template Catalogue {
       for c : g.task {
         |    ${c.name.replace("_", "-")}:
         |      command: "${c.command.key}"
+        if c.advisory {
+          |      advisory: true
+        }
         if c.params {
           |      params:
           for p : c.params {
@@ -77,6 +80,12 @@ template Catalogue {
       }
       if t.token {
         |    token: ${t.token}
+      }
+      if t.level {
+        |    level: [<<for v : t.level sep ", ">>${v}<<end>>]
+      }
+      if t.type {
+        |    type: [<<for v : t.type sep ", ">>${v}<<end>>]
       }
       if t.passthrough_args {
         |    passthrough_args: true

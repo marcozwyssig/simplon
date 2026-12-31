@@ -1,7 +1,7 @@
 """simplon's own manifest, for every test that asks about this repository's pipeline (si#1345).
 
 It is a firn model, so its text exists only after a start of the kernel. The product context gives it here the way a
-command gets it: from the run that started the suite (`./simplon.sh test suite`), or from firn, once.
+command gets it: from the run that started the suite (`./simplon.sh test simplon`), or from firn, once.
 
 AT IMPORT, so once per session and before any test: a test that replaces `docker`, `run` or `PATH` and is the first
 to ask would otherwise run firn through its own stand-in, and be green or red by its neighbours.

@@ -27,6 +27,9 @@ from simplon.tasks import cipipeline, workflowgen, workflows
 from conftest import ROOT
 from test_refusal_census import _module
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 #: The `release:` tasks that publish nothing: they read (the merges, the API) and write only the checkout.
 #: A new `release:` task is in neither set until somebody says which it is - that is the point.
 PUBLISH_READS = frozenset({"release:notes", "release:github-unpublished", "release:check"})
@@ -279,7 +282,7 @@ RELEASE = """
 READERS = {
     "build:nuget-pack": "with: { name: net }",
     "build:nuget-restore": "with: { name: net }",
-    "test:nuget": "with: { name: net }",
+    "test:nuget": "level: system, with: { name: net }",
     "build:conan-cache": "with: { name: cache }",
     "build:image": "with: { name: base }",
     "build:image-file": "with: { name: base, file: binary, inside: /app }",

@@ -330,7 +330,7 @@ artifacts:
       extension: {{ command: "build:vsix-pack", produces: {{ vsix: ext }} }}
   test:
     tasks:
-      vsix: {{ command: "test:vsix", consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
+      vsix: {{ command: "test:vsix", level: system, consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
   release:
     tasks:
 {command}

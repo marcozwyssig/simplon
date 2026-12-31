@@ -6,7 +6,7 @@ running its one command.
   the job only after that upload (`workflowgen.Step.holds_handoff`).
 - A producer that consumes a promotion's output runs in the job of the promotion that consumes it, before its step
   (decision 2), with the parameters a rehearsal and a real run bind differently (decision 3, `BRANCHED`).
-- `docs` waits for the jobs that write a `published` artefact and for no other promotion (decision 6, and si#638).
+- `docs` waits for the jobs that write a `published` artefact, or publish what it reads (si#1458), and for no other promotion (decision 6, and si#638).
 - Rule 6 asks no test result that can be written only after the release published (`ports._downstream`), and still
   refuses a release with no test before it - the wheel's is `test:wheel`.
 
@@ -21,6 +21,9 @@ from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.model import artifactschema
 from simplon.tasks import cipipeline, releasepipeline, workflowgen
+
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
 
 _PRODUCT = """
 product: app
@@ -44,9 +47,9 @@ ci:
                  produces: { formula: formula }, ci: { skip: "after PyPI" } }
   test:
     tasks:
-      wheel: { command: "test:wheel", consumes: { wheel: dist }, produces: { test-result: wheel-check },
+      wheel: { command: "test:wheel", level: system, consumes: { wheel: dist }, produces: { test-result: wheel-check },
                with: { argv: "app --help" } }
-      formula: { command: "test:homebrew-formula", consumes: { formula: formula, wheel: dist },
+      formula: { command: "test:homebrew-formula", level: system, consumes: { formula: formula, wheel: dist },
                  produces: { test-result: formula-check }, ci: { skip: "after PyPI" } }
   release:
     tasks:
@@ -203,12 +206,12 @@ def _simplons_release() -> dict:
                                              artifacts=artifactsection.declared(data)))["jobs"]
 
 
-def test_simplons_docs_job_waits_for_pypi_and_for_no_other_promotion():
+def test_simplons_docs_job_waits_for_pypi_and_the_image_its_installer_names_and_for_no_other_promotion():
     # act
     jobs = _simplons_release()
 
-    # assert: si#638 - a red image push, pin or tap does not skip the site
-    assert jobs["docs"]["needs"] == ["release", "pypi"]
+    # assert: si#638 - a red pin or tap does not skip the site. si#1458: a red image push does, and `artifacts` hands it the wheel and the digest
+    assert jobs["docs"]["needs"] == ["release", "pypi", "push-image", "artifacts"]
 
 
 # --- simplon's own release: nothing hand-written is left ---------------------------------------------------------
@@ -223,7 +226,7 @@ def test_simplon_declares_no_release_job_and_every_promotion_is_derived():
 
     # assert
     assert "jobs" not in data["workflows"]["release"]
-    assert list(jobs) == ["release", "artifacts", "pypi", "push-image", "pin-pr", "homebrew-tap", "docs", "pages"]
+    assert list(jobs) == ["release", "artifacts", "pypi", "push-image", "pin-pr", "homebrew-tap", "docs", "pages", "test-report"]
     assert jobs["push-image"]["needs"] == ["release", "artifacts", "pypi"]
     assert jobs["pin-pr"]["needs"] == ["release", "push-image"]
     assert jobs["pin-pr"]["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write",
@@ -244,7 +247,7 @@ def test_a_test_that_runs_after_the_publish_is_not_asked_as_its_evidence():
 def test_a_release_with_only_a_test_after_it_is_still_refused():
     # arrange
     text = _PRODUCT.replace("consumes: { wheel: dist, evidence: [wheel-check] }", "consumes: { wheel: dist }").replace(
-        """      wheel: { command: "test:wheel", consumes: { wheel: dist }, produces: { test-result: wheel-check },
+        """      wheel: { command: "test:wheel", level: system, consumes: { wheel: dist }, produces: { test-result: wheel-check },
                with: { argv: "app --help" } }
 """, "")
 

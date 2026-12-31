@@ -303,11 +303,11 @@ def test_render_falls_back_to_root_for_an_unwritable_directory_below_the_tree(mo
 
 
 def test_a_venv_link_to_a_root_owned_interpreter_is_not_unusable(monkeypatch, tmp_path):
-    """si#1068: `test:unit` builds its venv under `build/`, and `bin/python` links to the host's
+    """si#1068: `test:suite` over directories builds its venv under `build/`, and `bin/python` links to the host's
     interpreter, which root owns. Measured as uid 1001 against `/usr/bin/python3.13`:
     `os.access(link, W_OK)` is False (it asks about the TARGET), `os.access(link, W_OK,
     follow_symlinks=False)` is True. The link is the caller's to replace or remove; the interpreter is not
-    in the tree at all. A render after `test:unit` in one job took the first answer and ran as root.
+    in the tree at all. A render after `test:suite` over directories in one job took the first answer and ran as root.
 
     The pin below is that measurement, not a guess: run as root, `os.access` says yes to everything and
     the case would be unreachable (si#261)."""

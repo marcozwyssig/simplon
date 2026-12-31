@@ -1,4 +1,4 @@
-"""`test:unit` (si#859, D7): a product's own pytest suite, run in a venv the kernel provisions.
+"""`test:suite` with `paths:` (si#859, D7): a product's own pytest suite, run in a venv the kernel provisions.
 
 AGAINST A REAL PRODUCT, NOT A STUB. Every test here writes a temporary product (a requirements file and
 test files), and the task builds a real venv with the host's `python3` and installs into it with real
@@ -7,7 +7,7 @@ task is about live in what those two tools really do: pip half-installing a requ
 keeping packages its requirements file no longer names, pytest exiting 5 on an empty collection.
 
 WHAT THIS MODULE NEEDS FROM THE MACHINE: `python3` with venv support on PATH (what `ensure_venv` needs
-for `test:gate` too), and a package index pip can reach, because pytest itself and the packages named
+for `test:suite` too), and a package index pip can reach, because pytest itself and the packages named
 below are installed from it. The suite has no offline-index convention to follow; pip's own cache keeps
 the repeat cost low.
 
@@ -81,6 +81,18 @@ def test_a_passing_root_is_green(product: Path, capfd: pytest.CaptureFixture[str
 
     assert rc == 0
     assert "1 passed" in capfd.readouterr().out
+
+
+def test_a_run_that_only_collects_does_not_say_passed(product: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """pytest ends 0 having run nothing, and "OK ... passed" stood under it."""
+    _write(product, "looked/test_red.py", "def test_fails():\n    assert False\n")
+
+    rc = unittests.run(paths=["looked"], requirements="requirements.txt", extra=["--collect-only"])
+
+    said = capfd.readouterr()
+    ours = [line for line in (said.out + said.err).splitlines() if "test:suite" in line]
+    assert rc == 0
+    assert "`--collect-only` ran no test" in ours[-1] and not any("passed" in line for line in ours)
 
 
 def test_a_failing_test_is_red(product: Path) -> None:
@@ -247,7 +259,7 @@ def test_a_cache_root_the_venv_cannot_be_held_in_is_red_and_named(tmp_path: Path
     assert unittests.run(paths=["t"], requirements="requirements.txt") == 1
 
     err = capfd.readouterr().err
-    assert "test:unit needs the cache root" in err and "The unit venv lives there" in err, err
+    assert "test:suite needs the cache root" in err and "The unit venv lives there" in err, err
     assert not (loose / "demo").exists()
 
 
@@ -424,7 +436,7 @@ def test_a_red_pytest_that_is_not_a_failing_test_says_why(product: Path, capfd: 
     result = unittests.run(paths=[root], requirements="requirements.txt", config=config)
 
     assert result == rc
-    assert f"test:unit: {said}" in capfd.readouterr().err
+    assert f"test:suite: {said}" in capfd.readouterr().err
 
 
 def test_config_is_passed_as_c(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

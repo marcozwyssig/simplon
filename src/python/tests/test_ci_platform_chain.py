@@ -18,6 +18,9 @@ from simplon.model import workflowschema
 from simplon.tasks import cipipeline, workflowgen
 from simplon.tasks import workflows as workflows_task
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 _HEAD = """
 words: 2
 commands:
@@ -38,7 +41,7 @@ ci:
       build: { depends_on: [fetch, compile, package], help: "The chain."%(more)s, ci: { %(ci)s } }
   test:
     tasks:
-      unit: { command: ship, unattended: true }
+      unit: { command: ship, level: unit, type: functional, unattended: true }
 """
 
 _CELLS = "platforms: [linux-x64, windows-x64]"
@@ -203,14 +206,14 @@ def test_a_chain_without_cadence_runs_in_ci_yml_beside_the_main_job():
 
 
 def test_a_chain_of_every_leaf_is_the_push_run_alone():
-    text = _text(_CELLS).replace("  test:\n    tasks:\n      unit: { command: ship, unattended: true }\n", "")
+    text = _text(_CELLS).replace("  test:\n    tasks:\n      unit: { command: ship, level: unit, type: functional, unattended: true }\n", "")
     push, text_out = _files(text)[_CI]
     assert list(push["jobs"]) == [_JOB]
     assert "this run has no main job" in _comments(text_out)
 
 
 def test_a_manual_chain_of_every_leaf_leaves_the_push_path_refused_naming_the_chain():
-    text = _text().replace("  test:\n    tasks:\n      unit: { command: ship, unattended: true }\n", "")
+    text = _text().replace("  test:\n    tasks:\n      unit: { command: ship, level: unit, type: functional, unattended: true }\n", "")
     with pytest.raises(ValueError, match=r"are all members of a gate or of an aggregate with a matrix axis, so "
                                          r"they run in ci-manual.yml and the push path verifies nothing"):
         cipipeline.derive(_load(text), yaml.safe_load(text))
@@ -244,11 +247,11 @@ def test_an_after_all_member_stays_in_the_main_job():
     text = _text(_CELLS, tail="""
         suites:
           reports: tests/reports
-          gates:
+          runs:
             - { name: unit, command: "test unit", results: clear }
         """).replace("depends_on: [fetch, compile, package]", "depends_on: [fetch, compile, package, report]") \
-        .replace("      unit: { command: ship, unattended: true }\n",
-                 "      unit: { command: ship, unattended: true }\n      report: { command: \"test:report\" }\n")
+        .replace("      unit: { command: ship, level: unit, type: functional, unattended: true }\n",
+                 "      unit: { command: ship, level: unit, type: functional, unattended: true }\n      report: { command: \"test:report\" }\n")
     push, _ = _files(text)[_CI]
     runs = [step["run"] for step in _steps(push, "ci") if "run" in step]
     assert "exec ./demo.sh test report" in runs
@@ -278,8 +281,8 @@ def test_a_member_that_may_not_run_unwatched_or_skips_is_refused(written, said):
 
 
 def test_a_member_consuming_from_outside_the_chain_is_refused():
-    text = _text().replace("      unit: { command: ship, unattended: true }\n",
-                           "      unit: { command: \"toolchain:run\", unattended: true, produces: { out: tree } }\n") \
+    text = _text().replace("      unit: { command: ship, level: unit, type: functional, unattended: true }\n",
+                           "      unit: { command: \"toolchain:run\", level: unit, type: functional, unattended: true, produces: { out: tree } }\n") \
         .replace('fetch: { command: "toolchain:run", unattended: true, produces: { out: tree } }',
                  "fetch: { command: ship, unattended: true }")
     with pytest.raises(ValueError, match=r"'build compile' runs in the matrix job of `build build` and consumes "
@@ -289,8 +292,8 @@ def test_a_member_consuming_from_outside_the_chain_is_refused():
 
 
 def test_a_member_producing_for_outside_the_chain_is_refused():
-    text = _text().replace("      unit: { command: ship, unattended: true }\n",
-                           "      unit: { command: \"toolchain:run\", unattended: true, consumes: { source: tree } }\n")
+    text = _text().replace("      unit: { command: ship, level: unit, type: functional, unattended: true }\n",
+                           "      unit: { command: \"toolchain:run\", level: unit, type: functional, unattended: true, consumes: { source: tree } }\n")
     with pytest.raises(ValueError, match=r"'test unit' consumes 'tree', which 'build fetch' produces in the matrix "
                                          r"job of `build build`, once per cell - one run hands an artifact over once"):
         cipipeline.select(_load(text), artifacts={}, data={})
@@ -299,8 +302,8 @@ def test_a_member_producing_for_outside_the_chain_is_refused():
 def test_a_registry_artifact_crosses_the_chain():
     text = _text().replace("produces: { out: tree }", "produces: { out: note }") \
         .replace("consumes: { source: tree }", "consumes: { source: note }") \
-        .replace("      unit: { command: ship, unattended: true }\n",
-                 "      unit: { command: \"toolchain:run\", unattended: true, consumes: { source: note } }\n")
+        .replace("      unit: { command: ship, level: unit, type: functional, unattended: true }\n",
+                 "      unit: { command: \"toolchain:run\", level: unit, type: functional, unattended: true, consumes: { source: note } }\n")
     selection = cipipeline.select(_load(text), artifacts=_declared(text), data={})
     assert "test unit" in [leaf.words for leaf in selection.leaves]
 
@@ -314,9 +317,9 @@ ci:
       build: { depends_on: [fetch, compile], help: "x", ci: { platforms: [linux-x64] } }
   test:
     tasks:
-      unit: { command: "toolchain:run", unattended: true, consumes: { source: tree } }
+      unit: { command: "toolchain:run", level: unit, type: functional, unattended: true, consumes: { source: tree } }
       check: { depends_on: [%(members)s], help: "y", ci: { python: ["3.14"] } }
-      other: { command: ship, unattended: true }
+      other: { command: ship, level: system, type: functional, unattended: true }
 """
 
 
@@ -389,7 +392,7 @@ def test_an_aggregate_with_an_axis_as_a_gate_member_is_refused(axis, written):
               lab: {{ depends_on: [inner], help: "Lab.", ci: {{ gate: {{ label: needs-lab }} }} }}
           test:
             tasks:
-              unit: {{ command: ship, unattended: true }}
+              unit: {{ command: ship, level: unit, type: functional, unattended: true }}
         """)
     with pytest.raises(ValueError, match=rf"'build inner' is a member of the gate of `build lab`, and declares "
                                          rf"`ci: {axis}:`"):

@@ -96,3 +96,33 @@ def test_a_connection_closed_without_an_answer_is_an_error(index):
     # raises http.client.RemoteDisconnected from reading the response
     with pytest.raises(pypi.PyPIError, match=r"hangup/1\.0/json.*rerun"):
         pypi.files("hangup", "1.0", index=index)
+
+
+def test_a_version_that_was_just_uploaded_is_waited_for_and_no_other(index, monkeypatch, capsys):
+    # arrange: listed at the third question
+    asked = []
+
+    def late(name, version, *_):
+        asked.append(name)
+        if len(asked) < 3:
+            raise pypi.NotListed("not yet")
+        return ()
+    monkeypatch.setattr(pypi, "_files", late)
+
+    # act / assert
+    assert pypi.files("simplon", "1.0", index=index, uploaded=True) == () and len(asked) == 3
+    said = capsys.readouterr()
+    assert (said.out + said.err).count(f"waiting for {index} to list simplon 1.0, which was just uploaded") == 2
+    asked.clear()
+    with pytest.raises(pypi.NotListed):
+        pypi.files("simplon", "1.0", index=index)
+    assert len(asked) == 1
+
+
+def test_the_wait_for_an_upload_ends(index, monkeypatch):
+    slept = []
+    monkeypatch.setattr(pypi, "LAG_PAUSE", 20.0)
+    monkeypatch.setattr(pypi.time, "sleep", slept.append)
+    with pytest.raises(pypi.NotListed, match="is not listed on"):
+        pypi.files("simplon", "9.9", index=index, uploaded=True)
+    assert sum(slept) == 300

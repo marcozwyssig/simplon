@@ -101,7 +101,7 @@ Value typeOf firn.core.Class extends simplon.pipeline.Keyed {
   }
 }
 
-// An element of a list rather than of a mapping (`suites: gates:`). Its `name:` is the resource's name, or `name`
+// An element of a list rather than of a mapping (`suites: runs:`). Its `name:` is the resource's name, or `name`
 // where firn cannot spell it; an anonymous element without `name` has no `name:` key.
 ListEntry typeOf firn.core.Class extends simplon.pipeline.Keyed {
   modifier = firn.core.InheritanceModifier.Abstract
@@ -162,6 +162,12 @@ Port typeOf firn.core.Class extends simplon.pipeline.Keyed {
   // true, and a test holds it equal to the bodies that call `results.untested`.
   property compares_evidence typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  // si#1296: an INPUT port that changes what a test looks at, and so its level: `test:denylist` reads the sources, or the
+  // finished artifact bound here. A task that says a `level` itself keeps it.
+  property level typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
 }
@@ -245,6 +251,30 @@ Command typeOf firn.core.Class extends simplon.pipeline.CommandBase {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  // si#450: what the test looks at (unit, component, integration, system, acceptance) and which quality it looks for
+  // (functional, or a characteristic of ISO/IEC 25010:2023), one or several. The words are held by the loader
+  // (`simplon.manifest.testlevels`), which refuses a test that has neither here nor on what it runs.
+  property level typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property type typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  // si#450: the test does not execute what it looks at, as a type checker or a linter does not. The catalogue's alone;
+  // the page of the coordinates says it.
+  property static typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  // si#450: the command looks at one package, image or file, which is one component of a product or, where it is all the
+  // product ships, the system. The catalogue takes the first, and the task says the second. Generated as
+  // `artifactschema.DEFAULT_LEVEL`: the migration names the tasks that got the default.
+  property levelIsDefault typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
   // si#916: the token scopes the command's step needs beyond the `contents: read` every derived job has. A derived
   // promotion job carries them as its own `permissions:`; generated as `artifactschema.PERMISSIONS`.
   property permission typeOf firn.core.Composition {
@@ -299,8 +329,8 @@ CommandParam typeOf firn.core.Class extends firn.core.NamedResource {
     subjectCardinality = 0..1
   }
   // si#887: the body cannot run without a value for this parameter: it refuses an empty one, or has no default
-  // at all. Absent means false. The signature cannot say it: `test:unit`'s `paths` and `requirements` have empty
-  // defaults and are refused empty all the same. The derived CI reads it (the command class's `REQUIRED`) and
+  // at all. Absent means false. The signature cannot say it: a body's empty default may be
+  // refused all the same. The derived CI reads it (the command class's `REQUIRED`) and
   // refuses a leaf whose `with:` and `ci: { params: }` leave it unbound, which would otherwise be red on every
   // run. Not written into catalogue.yaml: `params:` there is presentation, and a product's own entry replaces
   // the command's whole, so a mark carried there would fall away with a re-worded help.
@@ -354,6 +384,17 @@ ProductCommand typeOf firn.core.Class extends simplon.pipeline.CommandBase {
   property after_all typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
+  }
+  // si#450: what the test looks at (unit, component, integration, system, acceptance) and which quality it looks for
+  // (functional, or a characteristic of ISO/IEC 25010:2023), one or several. The words are held by the loader
+  // (`simplon.manifest.testlevels`), which refuses a test that has neither here nor on what it runs.
+  property level typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property type typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
 }
 
@@ -431,6 +472,11 @@ PlacedTask typeOf firn.core.Class extends firn.core.NamedResource {
     range = simplon.pipeline.CommandParam
     subjectCardinality = 0..N
     objectCardinality = 0..1
+  }
+  // si#450: a placed task that a derived job runs is one nobody asked for, so its red decides nothing.
+  property advisory typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
   }
 }
 
@@ -787,6 +833,17 @@ Task typeOf firn.core.Class extends simplon.pipeline.TaskBase {
   property advisory typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
+  }
+  // si#450: what the test looks at (unit, component, integration, system, acceptance) and which quality it looks for
+  // (functional, or a characteristic of ISO/IEC 25010:2023), one or several. The words are held by the loader
+  // (`simplon.manifest.testlevels`), which refuses a test that has neither here nor on what it runs.
+  property level typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property type typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
   // si#490, si#534: the token the leaf's step is handed, `github` or `app`.
   property token typeOf firn.core.Attribute {

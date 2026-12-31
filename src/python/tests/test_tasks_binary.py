@@ -308,7 +308,7 @@ def test_release_github_attachs_files_port_reads_a_binary_entry_as_a_file(produc
     assert entry.asset_name == f"tool-{{tag}}-{HOST.replace('/', '-')}"
 
 
-# --- test:gate's `binary` input port (si#447, Marco 2026-12-15) ----------------------------------------------
+# --- test:suite's `binary` input port (si#447, Marco 2026-12-15) ----------------------------------------------
 
 @pytest.fixture
 def gate_run(monkeypatch):
@@ -374,7 +374,7 @@ def test_a_gate_bound_to_another_platforms_binary_is_refused_before_any_test_run
     assert rc == 1
     assert gate_run == []
     said = capsys.readouterr()
-    assert f"test:gate: binary 'tool' is declared for {other} and this host is {HOST}" in said.out + said.err
+    assert f"test:suite: binary 'tool' is declared for {other} and this host is {HOST}" in said.out + said.err
 
 
 def test_a_gate_bound_to_a_binary_not_yet_compiled_is_refused_before_any_test_runs(product, gate_run, capsys):
@@ -433,11 +433,14 @@ ci:
   test:
     tasks:
       unit:
-        command: "test:gate"
+        command: "test:suite"
+        level: unit
+        type: functional
         consumes: { binary: tool }
         with: { name: unit }
 artifacts:
   tool: { kind: binary, path: build/tool, platform: linux/amd64 }
+suites: { runs: [{ name: unit, level: unit, suite: tests/unit, junit: u.xml, results: clear }] }
 """
 
     # act
@@ -457,7 +460,8 @@ words: 2
 ci:
   test:
     tasks:
-      unit: { command: "test:gate", consumes: { binary: tool }, with: { name: unit } }
+      unit: { command: "test:suite", type: functional, consumes: { binary: tool }, with: { name: unit } }
 artifacts:
   tool: { kind: binary, path: build/tool, platform: linux/amd64 }
+suites: { runs: [{ name: unit, level: unit, suite: tests/unit, junit: u.xml, results: clear }] }
 """, catalogue=catalogue.load(), manifest_path="demo.yaml")

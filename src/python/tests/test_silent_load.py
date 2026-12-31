@@ -43,7 +43,7 @@ def test_a_misspelt_cd_with_its_matrix_is_refused():
 def test_a_data_section_without_commands_still_loads():
     # #159: a top-level key the kernel does not read is product data, and stays so - even one with
     # `impl:` inside it, which netctl's and swi's `suites:` gates carry.
-    text = ownmanifest.TEXT + "\npacker:\n  default: dev\n  build: { cpus: 2 }\n  gates:\n    - { impl: \"x.y:z\" }\n"
+    text = ownmanifest.TEXT + "\npacker:\n  default: dev\n  build: { cpus: 2 }\n  runs:\n    - { impl: \"x.y:z\" }\n"
     manifest.load(text, catalogue=catalogue.load())
 
 
@@ -56,7 +56,7 @@ def test_every_reachable_manifest_still_loads_after_migration():
         result = migrate_text(text)
         assert result.status == "migrated", (path.name, result.reason)
         try:
-            manifest.load(result.text, catalogue=catalogue.load())
+            manifest.load(realmanifests.say_levels(result.text), catalogue=catalogue.load())
         except ValueError as exc:
             # the release rule (si#344 C.3) is the one refusal a migrated fixture may meet, and only the
             # products measured to release untested

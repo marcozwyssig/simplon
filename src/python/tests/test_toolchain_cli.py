@@ -555,13 +555,13 @@ def test_a_command_that_runs_the_gates_keeps_every_forwarded_name(product):
     # stripping to the gate command's own (empty) list would take a gated command's name away silently
     _write(product, _PUBLISH + _OTHER)
     product.write_text(product.read_text(encoding="utf-8").replace(
-        "support:\n", '  test:\n    tasks:\n      gate: { command: "test:gate" }\nsupport:\n', 1), encoding="utf-8")
+        "support:\n", '  test:\n    tasks:\n      gate: { command: "test:suite", level: system, type: functional }\nsuites: { runs: [{ name: gate, suite: t, junit: s.xml, results: clear }] }\nsupport:\n', 1), encoding="utf-8")
 
     # act
     text = taskgen.render(context.current().manifest(), source="demo.yaml", product="demo")
 
     # assert: the gate command's call is not confined, every other command's is
-    gate_line = next(line for line in text.splitlines() if "TestGate().run(" in line)
+    gate_line = next(line for line in text.splitlines() if "TestSuite().run(" in line)
     assert "_launcherenv.confined(" not in gate_line
     assert "_launcherenv.confined((), lambda: _rc(" in text
 
@@ -570,9 +570,9 @@ def test_the_cli_leaves_every_forwarded_name_to_a_command_that_runs_the_gates(pr
     # arrange: the same manifest, assembled reflectively
     _write(product, _PUBLISH + _OTHER)
     product.write_text(product.read_text(encoding="utf-8").replace(
-        "support:\n", '  test:\n    tasks:\n      gate: { command: "test:gate" }\nsupport:\n', 1), encoding="utf-8")
+        "support:\n", '  test:\n    tasks:\n      gate: { command: "test:suite", level: system, type: functional }\nsuites: { runs: [{ name: gate, suite: t, junit: s.xml, results: clear }] }\nsupport:\n', 1), encoding="utf-8")
 
-    # act: the gate itself refuses (this product declares no `suites:`), after dispatch
+    # act: the gate itself refuses (its directory is not there), after dispatch
     CliRunner().invoke(_app(product), ["test", "gate"])
 
     # assert

@@ -16,9 +16,13 @@ import textwrap
 import pytest
 import yaml
 
+from simplon.adapters import modelstart
 from simplon.manifest import artifactsection, catalogue
 from simplon.manifest import load as manifest
 from simplon.tasks import cipipeline, workflowgen
+
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
 
 _RELEASE = ".github/workflows/release.yml"
 
@@ -42,7 +46,7 @@ ci:
       stage: { command: stage, consumes: { dist: dist }, ci: { skip: "it takes what the release's cells hand over" } }
   test:
     tasks:
-      check: { command: check, consumes: { dist: dist }, produces: { result: checked } }
+      check: { command: check, level: system, type: functional, consumes: { dist: dist }, produces: { result: checked } }
   release:
     tasks:
       dist: { command: "release:artifact", consumes: { directory: dist, evidence: checked } }
@@ -64,12 +68,12 @@ def _text(cells: str = _CELLS, later: str = _LATER, tail: str = "") -> str:
     return _TEXT % {"cells": cells, "later": later} + textwrap.dedent(tail)
 
 
-def _files(text: str) -> dict[str, dict]:
+def _files(text: str, start_image: str | None = None) -> dict[str, dict]:
     loaded = manifest.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
     data = yaml.safe_load(text)
     return {workflow.path: yaml.safe_load(workflowgen.render(workflow, manifest=loaded, product="demo", source="demo.yaml",
                                                              artifacts=artifactsection.declared(data)))
-            for workflow in cipipeline.workflows(loaded, data, product="demo")}
+            for workflow in cipipeline.workflows(loaded, data, product="demo", start_image=start_image)}
 
 
 def _release(text: str) -> dict:
@@ -109,6 +113,18 @@ def test_the_cells_run_the_members_in_order_on_the_rows_the_plan_chose():
         f"${{{{ matrix.entry }}}} {words}" for words in ("help", "build make", "test check", "release dist", "release asset")]
 
 
+def test_cells_whose_rows_the_plan_chooses_take_the_manifest_of_a_firn_model_too():
+    """si#1458: the rows are an expression, so what the matrix can hold is read from the entry's `platforms:`."""
+    # act
+    jobs = _files(_text(), "ghcr.io/o/firn:v1")[_RELEASE]["jobs"]
+    linux_only = _files(_text("platforms: [linux-x64, linux-arm64], timeout_minutes: 45"), "ghcr.io/o/firn:v1")[_RELEASE]["jobs"]
+
+    # assert
+    assert jobs["cells"]["needs"] == ["plan", "delivery-model"]
+    assert json.loads(jobs["cells"]["env"][modelstart.RESULT_ENV])["job"] == "delivery-model"
+    assert "delivery-model" not in linux_only
+
+
 def test_a_publishing_member_is_skipped_on_a_dry_run_and_nothing_else_is():
     cells = _release(_text())["jobs"]["cells"]
 
@@ -142,8 +158,8 @@ def test_no_version_is_handed_to_a_member_that_takes_a_tag():
 
 
 def test_a_nightly_runs_on_the_same_commit_before_any_cell():
-    text = _text().replace("      check: { command: check,", '      night: { help: "N.", depends_on: [test unit], ci: { '
-                           'cadence: nightly } }\n      unit: { command: stage, unattended: true }\n      check: { command: check,')
+    text = _text().replace("      check: { command: check, level: system, type: functional,", '      night: { help: "N.", depends_on: [test unit], ci: { '
+                           'cadence: nightly } }\n      unit: { command: stage, level: unit, type: functional, unattended: true }\n      check: { command: check, level: system, type: functional,')
     jobs = _release(text)["jobs"]
     (nightly,) = [name for name, job in jobs.items() if "uses" in job]
 
@@ -464,8 +480,8 @@ _AXES = {"platforms": "[linux-x64, macos-arm64], cadence: manual", "python": '["
 @pytest.mark.parametrize("place", ["each", "later"])
 def test_a_member_with_an_axis_of_its_own_is_refused_and_not_run_once(place, axis, aggregate):
     keys = f"ci: {{ {axis}: {_AXES[axis]} }}"
-    member = (f"      probe: {{ help: P., depends_on: [one], {keys} }}\n      one: {{ command: plain }}\n" if aggregate else
-              f"      probe: {{ command: plain, {keys} }}\n")
+    member = (f"      probe: {{ help: P., depends_on: [one], {keys} }}\n      one: {{ command: plain, level: system, type: functional }}\n" if aggregate else
+              f"      probe: {{ command: plain, level: system, type: functional, {keys} }}\n")
     text = _text().replace("  test:\n    tasks:\n", "  test:\n    tasks:\n" + member).replace(
         "\ncommands:\n", '\ncommands:\n  plain: { impl: "simplon.test_impls:nullary", help: "P.", unattended: true }\n')
     first = "depends_on: [build make," if place == "each" else "depends_on: [build stage,"

@@ -523,7 +523,7 @@ def _foreign_target(tmp_path):
 
 
 def test_a_link_the_caller_owns_is_not_flagged_for_its_target(tmp_path):
-    """si#1068, measured on a GitHub runner (uid 1001): `test:unit` builds `build/venvs/unit/<req>/` on
+    """si#1068, measured on a GitHub runner (uid 1001): `test:suite` over directories builds `build/venvs/unit/<req>/` on
     the host, its `bin/python` links to the root-owned interpreter, and every containerised gate after it
     refused with "not owned by uid 1001 - first: build/venvs/unit/.../bin/python". The link is the
     caller's; only its target is root's, and the target is not under the tree and not ours to remove."""

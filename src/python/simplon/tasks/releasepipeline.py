@@ -70,6 +70,10 @@ RELEASE_CUT = "release-cut"
 RELEASE_STAMP = "release-stamp"
 DRY_RUN_TAIL = "dry-run-tail"
 REPORT = "report"
+#: The last job of a release whose tests run in several jobs (si#450).
+REPORT_JOB_NOTE = """si#450: one report for this release. Its tests run in several jobs, so each hands its results on and this
+job, after all of them and also when one is red, renders one report by level. Nothing waits for it: what is published
+was decided by the jobs before it."""
 #: si#862: the kernel steps of the derived `docs` and `pages` jobs.
 RELEASE_ON_ORIGIN = "release-on-origin"
 PAGES_UPLOAD = "pages-upload"
@@ -762,6 +766,10 @@ DOCS_PUBLISHED = ("It waits for `release` and for {jobs}, the jobs that write a 
                   "so the site never documents a version they have not published, and a job that publishes "
                   "nothing the site describes cannot skip it by failing.")
 
+#: si#1458: the docs job's order where a job publishes what a command of the docs job reads.
+DOCS_MADE_FROM = ("It waits for {jobs} too, which publishes what a command of this job reads (si#1458), so the site never names "
+                  "what nobody can fetch.")
+
 PYPI_UPLOAD_NOTE = """si#916: the upload, by Trusted Publishing - an OIDC token, no API token in the repository.
 PyPI's publisher is bound to this file's name and the `{environment}` environment, which is why neither moves.
 On a real run only; the body before it checked the version and the evidence and wrote the record, which
@@ -1383,9 +1391,10 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         steps.insert(0, workflowschema.Step(kernel_step=PASS_SECRETS_CHECK))
     steps.append(workflowschema.Step(kernel_step=DRY_RUN_TAIL, condition=_DRY_RUN, params=(
         (workflowschema.StepParam(param_name=NOTES_PARAM, param_value=notes),) if notes else ())))
-    # si#789: the archive follows the tests the PLAN runs. A product that places `test:report` but whose
-    # aggregate runs no test has nothing in this job to report on, and the step would archive an empty report.
-    if any(leaf.command == workflowgen.REPORT_COMMAND for _, leaf in leaves):
+    # si#789: the archive follows the tests the PLAN runs. A product whose aggregate runs no test and does not name
+    # `test:report` has nothing in this job to report on, and the step would archive an empty report.
+    if any(leaf.command == workflowgen.REPORT_COMMAND for _, leaf in leaves) or (
+            cipipeline.reporter(manifest) and cipipeline._levels_of(manifest, data, [line for line, _ in leaves])):
         steps.append(workflowschema.Step(kernel_step=REPORT))
     # si#719: the workflow-level block is the default of every job without its own (`contents: read` when the
     # product declares none); the job's own block replaces it, so a scope the product declared there is carried
@@ -1421,8 +1430,6 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         # Every host job, not only those whose output the release consumes (the hand-off adds those): a smoke-only
         # host job that failed, or never got a machine, must stop the release, or a smoke nobody ran reads green.
         job = replace(job, needs=(*early, *job.needs))
-        if any(leaf.command == workflowgen.REPORT_COMMAND for _, leaf in leaves):
-            job = replace(job, env=(*job.env, *_levels_elsewhere(manifest, data, early, [line for line, _ in leaves])))
         if compared:
             # si#1261: after the host jobs and needed by nothing, so it never holds the release.
             labels_of = runners.resolve(ACROSS_CELLS_RUNNER, "si#1261")[1]
@@ -1445,7 +1452,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     job, later = _newest_handed(job, later)
     return logged_in(workflowschema.Workflow(
         path=path, title=title, trigger=(TRIGGER,),
-        job=(job, *tested, *(_on_the_commit(later_job, job) for later_job in later), *early),
+        job=_one_report(manifest, data, (job, *tested, *(_on_the_commit(later_job, job) for later_job in later), *early)),
         permission=_permissions(workflow_scopes)), manifest, data)
 
 
@@ -1963,21 +1970,41 @@ def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
             for platform, on in placed.items()}
 
 
-def _levels_elsewhere(manifest: Manifest, data: Mapping[str, object], early: Sequence[workflowschema.Job],
-                      here: Sequence[str]) -> tuple[workflowschema.RunnerEnv, ...]:
-    """si#1321: for the release job's `test:report`, the test levels the jobs `early` before it run: job -> `green`, which
-    is known because the release job needs it, or `advisory`, whose red would have stopped nothing (si#1248); and "" where
-    the job's own leaves `here` run the level too. They hand no results over. () for none."""
-    ran: dict[str, dict[str, str]] = {}
-    for each in early:
-        steps = [step for step in each.step if isinstance(step.task, Task)]
-        for verdict, words in (("green", {step.command_words for step in steps}),
-                               ("advisory", {step.command_words for step in steps if step.advisory})):
-            for slug in cipipeline._levels_of(manifest, data, words):
-                ran.setdefault(slug, {})[each.key] = verdict
-    mine = cipipeline._levels_of(manifest, data, here)
-    said = {slug: {**({"": ""} if slug in mine else {}), **jobs} for slug, jobs in ran.items()}
-    return (workflowschema.RunnerEnv(env_name=runreport.ELSEWHERE_ENV, env_value=json.dumps(said)),) if said else ()
+def _one_report(manifest: Manifest, data: Mapping[str, object],
+                jobs: Sequence[workflowschema.Job]) -> tuple[workflowschema.Job, ...]:
+    """The release's `jobs` with one report over all of them (si#450), as `cipipeline._one_report` makes ci.yml's. Where the
+    release job alone runs tests it makes the report itself (`REPORT`) and is told which ones; otherwise each job hands its
+    results on and a last job makes it, also when a job before the release was red. As strict as the step was: a report the
+    product asked for and did not get is a red run."""
+    leaf = cipipeline.reporter(manifest)
+    own = {job.key: cipipeline._levels_of(manifest, data, {step.command_words for step in job.step if isinstance(step.task, Task)})
+           for job in jobs}
+    testing = [job for job in jobs if own[job.key]]
+    if leaf is None or not testing:
+        return tuple(jobs)
+    if len(testing) == 1 and testing[0].key == workflowgen.RELEASE_JOB:
+        here = workflowschema.RunnerEnv(env_name=runreport.HERE_ENV, env_value=json.dumps(own[workflowgen.RELEASE_JOB]))
+        return tuple(replace(job, env=(*job.env, here)) if job is testing[0] else job for job in jobs)
+    out = []
+    for job in jobs:
+        steps = tuple(step for step in job.step if step.kernel_step != REPORT and not (
+            isinstance(step.task, Task) and step.task.command == workflowgen.REPORT_COMMAND))
+        if job in testing:
+            steps = (*steps, workflowschema.Step(kernel_step=cipipeline.RESULTS_UPLOAD))
+        out.append(replace(job, step=steps))
+    units = cipipeline.report_units(testing, own)
+    fixes, ref = (COMMIT_JOB, HOST_COMMIT_REF) if any(job.key == COMMIT_JOB for job in jobs) else (workflowgen.RELEASE_JOB, COMMIT_REF)
+    return (*out, workflowschema.Job(
+        key=cipipeline.REPORT_JOB, runner=cipipeline.report_machine(data, jobs), checkout_ref=ref,
+        needs_declared=tuple(dict.fromkeys((fixes, *(job.key for job in testing)))), condition="${{ !cancelled() }}",
+        timeout_minutes=cipipeline.report_minutes(leaf),
+        permission=(*_permissions({"contents": "read"}), *cipipeline.read_scopes((leaf.spec,))),
+        env=(workflowschema.RunnerEnv(env_name=runreport.ATTEMPT_ENV, env_value=f"${{{{ {cipipeline._ATTEMPT} }}}}"),
+             workflowschema.RunnerEnv(env_name=runreport.PLAN_ENV, env_value=json.dumps([unit._asdict() for unit in units])),
+             workflowschema.RunnerEnv(env_name=runreport.NEEDS_ENV, env_value="${{ toJSON(needs) }}")),
+        step=(workflowschema.Step(kernel_step=cipipeline.RESULTS_DOWNLOAD),
+              replace(cipipeline._leaf_step(leaf, "release.yml"), command_words=leaf.words, condition="always()"),
+              workflowschema.Step(kernel_step=cipipeline.REPORT_UPLOAD))))
 
 
 def _joined_before_anything_is_out(steps: Sequence[workflowschema.Step],
@@ -2828,7 +2855,8 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
 
     `docs` runs on the release job's machine and needs `release`, every promotion job (`promoted`) that writes a
     `published` artefact (si#916, Marco 2026-12-08, decision 6: simplon's `pypi`, so the site never documents a
-    version nobody can install), and every job that publishes an artifact the site includes (si#1320,
+    version nobody can install) or that takes an artifact a command of `by:` reads too (si#1458: simplon's `push-image`, whose
+    image the installer on the site names by digest), and every job that publishes an artifact the site includes (si#1320,
     `include_publishers`), a declared one too, or it would fetch what the last release published; F10 retired
     `website: after:`, so those are the only ways to order it. Any other job, derived
     or declared beside the release, cannot skip the site by failing for its own reason (si#638's missing tap secret).
@@ -2849,9 +2877,11 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
                 f"workflow '{entry.key}': declares a job '{name}', and `{site.SECTION}: pages: {pages.on}` derives "
                 f"a job named '{name}' - rename yours, or take `pages:` out of `{site.SECTION}:` and keep your own")
     kinds = artifactsection.declared(data)
-    publishing = {_job_key(leaf) for leaf in promotions(manifest, data)
-                  if any(kinds[a].kind == PUBLISHED_KIND for names in leaf.spec.produces.values() for a in names
-                         if a in kinds)}
+    leaves = promotions(manifest, data)
+    publishing = {_job_key(leaf) for leaf in leaves if _writes_published(leaf.spec, kinds)}
+    read = {a for _, leaf in workflowgen._leaves(manifest, workflowgen.Step(command=pages.by), f"'{site.SECTION}: by: {pages.by}'")
+            for names in leaf.consumes.values() for a in names}
+    publishing |= {_job_key(leaf) for leaf in leaves if read & {a for names in leaf.spec.consumes.values() for a in names}}
     publishers = include_publishers(manifest, data, entry, (release, *promoted))
     including = _that_publish(publishers, promoted)
     # Bounded like the release job on the same machine: a docs build that hangs is no verdict.
@@ -2864,6 +2894,10 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
                               *_unmoved_steps(data, publishers, condition=_NOT_DRY_RUN)))
     docs = replace(docs, needs_declared=_declared_that_publish(publishers))
     return docs, _pages_job(docs, condition=_NOT_DRY_RUN)
+
+
+def _writes_published(spec: Task, kinds: Mapping[str, artifactsection.Declared]) -> bool:
+    return any(kinds[a].kind == PUBLISHED_KIND for names in spec.produces.values() for a in names if a in kinds)
 
 
 def _docs_job(manifest: Manifest, data: Mapping[str, object], pages: site.Pages, *, runner: workflowschema.Runner,
@@ -3029,7 +3063,7 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
         release = replace(release, note="\n\n".join(p for p in (release.note, NO_NIGHTLY_NOTE) if p))
     planned = _planned_natives(model, spec)
     rest = [_to_job(job, manifest, data, spec, product=product, promotion=job.key in promotions, on_tag=on_tag,
-                    planned=planned)
+                    planned=planned, reported=model.job)
             for job in model.job[1:] if job.call is None]
     fixed = [job for job in rest if job.name not in promotions]
     artifacts = tuple(job for job in fixed if job.name in on_tag)
@@ -3043,6 +3077,7 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
         job for job in fixed if job.name == ACROSS_CELLS_JOB and hosts)
     website = tuple(job for job in fixed if job.name in (DOCS_JOB, PAGES_JOB, REFRESH_JOB))
     rollout = tuple(job for job in fixed if job.name == ROLLOUT_JOB)
+    report = tuple(job for job in fixed if job.name == cipipeline.REPORT_JOB)
     # si#920: what nothing on the tag builds is said on the job that would have built it, or on `release` where
     # no `artifacts` job is derived, so "nothing to build" and "cannot build" do not look alike.
     left = _left_out_note(left_off_the_tag(manifest, data))
@@ -3056,7 +3091,7 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     return replace(base, name=model.title, path=model.path, on=cipipeline._on(model.trigger), extras=extras,
                    jobs=(*early, release, *calls, *artifacts, *promoting,
                          *(_declared_on_the_commit(job, tuple(call.name for call in calls)) for job in base.jobs),
-                         *website, *rollout), release=words, derived=True)
+                         *website, *rollout, *report), release=words, derived=True)
 
 
 def _planned_natives(model: workflowschema.Workflow, spec: ReleaseTask) -> frozenset[str]:
@@ -3113,7 +3148,8 @@ def _needing(extras: Mapping[str, object], listed: Sequence[str]) -> dict[str, o
 def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, object], spec: ReleaseTask | None, *,
             product: str, checked: Sequence[workflowschema.Job] = (), promotion: bool = False,
             emulates: Sequence[str] = (), gated: Mapping[str, tuple[str, str, str]] | None = None,
-            on_tag: Set[str] = frozenset((ARTIFACTS_JOB,)), planned: Set[str] = frozenset()) -> workflowgen.Job:
+            on_tag: Set[str] = frozenset((ARTIFACTS_JOB,)), planned: Set[str] = frozenset(),
+            reported: Sequence[workflowschema.Job] = ()) -> workflowgen.Job:
     """One model job as the renderer's job. The kernel steps are written here, and the command steps carry the
     model's `if:`, `env:` and `id:` in the order GitHub's own documentation writes them. The machine is the
     model's runner: its labels, and the kind's own `env:` beside the job's. `spec` is the release aggregate
@@ -3123,7 +3159,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     says the job is one of those, whatever its name. `gated` (si#1122, `gates`) are the checked jobs skipped while
     a variable is unset: what only they need is checked only while it is set, and the job's outputs carry each
     variable's verdict to their `if:`. `on_tag` (si#1321) are the jobs that run the release's producers, `planned` those
-    that run a platform's leaves of the aggregate before `release`, which holds the rest of them."""
+    that run a platform's leaves of the aggregate before `release`, which holds the rest of them. `reported` (si#450) are
+    the jobs whose results the report's job reads."""
     gated = gated or {}
     reporting = any(step.kernel_step == REPORT for step in job.step)
     # The test archive is the release job's alone (si#509); `docs` and `pages` ask nothing of it.
@@ -3214,6 +3251,16 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                                     "if": step.condition, "run": tail}))
         elif step.kernel_step == REPORT:
             steps.extend(archive)
+        elif step.kernel_step == cipipeline.RESULTS_UPLOAD:
+            reports = cipipeline._reports(data)
+            steps += (cipipeline._results_into_cache(job, workflowgen.RELEASE_KEY, reports) if handoffs.declared(data)
+                      else [cipipeline._results_step(job, workflowgen.RELEASE_KEY, reports)])
+        elif step.kernel_step == cipipeline.RESULTS_DOWNLOAD:
+            reports = cipipeline._reports(data)
+            steps += (cipipeline._results_from_cache(reported, reports) if handoffs.declared(data)
+                      else [cipipeline._download_step(workflowgen.RELEASE_KEY, reports)])
+        elif step.kernel_step == cipipeline.REPORT_UPLOAD:
+            steps += workflowgen.report_upload(cipipeline._reports(data), required=not cipipeline._reports_unasked(job))
         elif step.kernel_step == PYPI_UPLOAD:
             path = next(p.param_value for p in step.params if p.param_name == PACKAGES_PARAM)
             steps.append(workflowgen.Step(verbatim={"name": "Upload to PyPI by Trusted Publishing",
@@ -3336,7 +3383,13 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras["needs"] = needs[0] if len(needs) == 1 else needs
     if job.condition:
         extras["if"] = job.condition
-    outputs: dict[str, str] = dict(advised)
+    outputs: dict[str, object] = dict(advised)
+    handed_on: dict[str, object] = {}
+    if cipipeline._hands_on(job):
+        handed_on, attempts = cipipeline._handing_on(job)
+        axis, values = cipipeline._cell_values(job)
+        outputs |= {**attempts, **(cachehandoff.outputs(cipipeline._results_cached(job), values if axis else (), axis)
+                               if handoffs.declared(data) else {})}
     if any(step.kernel_step == PASS_SECRETS_CHECK for step in job.step) and skips:
         outputs |= {variable: f"${{{{ steps.{PASS_SECRETS_CHECK}.outputs.{variable} }}}}"
                    for variable in dict.fromkeys(gate[0] for gate in skips.values())}
@@ -3357,13 +3410,15 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras["concurrency"] = {"group": job.concurrency, "cancel-in-progress": False}
     if job.timeout_minutes is not None:
         extras["timeout-minutes"] = job.timeout_minutes
+    if job.key == cipipeline.REPORT_JOB and cipipeline._reports_unasked(job):
+        extras["continue-on-error"] = True
     # The kind's own settings after the job's (si#267), as the entry's runner env stood before si#862.
-    job_env = {**{env.env_name: env.env_value for env in job.env}, **runner.env}
+    job_env = {**{env.env_name: env.env_value for env in job.env}, **handed_on, **runner.env}
     if job_env:
         extras["env"] = job_env
     note = {workflowgen.RELEASE_JOB: unarchived, ARTIFACTS_JOB: ARTIFACTS_NOTE, COMMIT_JOB: COMMIT_JOB_NOTE,
-            ACROSS_CELLS_JOB: ACROSS_CELLS_NOTE,
-            DOCS_JOB: _docs_note(job) if job.key == DOCS_JOB else "",
+            ACROSS_CELLS_JOB: ACROSS_CELLS_NOTE, cipipeline.REPORT_JOB: REPORT_JOB_NOTE,
+            DOCS_JOB: _docs_note(job, data) if job.key == DOCS_JOB else "",
             PAGES_JOB: PAGES_NOTE if spec is not None else PAGES_NOTE.replace("the release's machine",
                                                                               "the docs job's machine"),
             REFRESH_JOB: "\n".join((REFRESH_NOTE, *((REFRESH_REHEARSED,) if "inputs.dry_run" in job.condition else ()),
@@ -3376,7 +3431,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras.update(strategy=cipipeline._matrix(job.matrix, product), defaults=cipipeline.CELL_DEFAULTS)
         return workflowgen.Job(
             name=job.key, runs_on=cipipeline.CELL_MACHINE, steps=tuple(steps), runner=runner, extras=extras,
-            entry=cipipeline.CELL_ENTRY, windows_cells=cipipeline.windows_among(job.matrix))
+            entry=cipipeline.CELL_ENTRY, windows_cells=cipipeline.windows_among(job.matrix),
+            cells=job.matrix.platform if job.matrix.rows_from else ())
     return workflowgen.on_host(workflowgen.Job(
         name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
         python="" if job.no_checkout else job.runner.python, runner=runner, note=said, checkout=not job.no_checkout,
@@ -3479,15 +3535,22 @@ def _not_refreshed_step(unmoved: str, *, docs: bool = False, condition: str = ""
                                              'echo "- **website**: $said" >> "$GITHUB_STEP_SUMMARY"\n'})
 
 
-def _docs_note(job: workflowschema.Job) -> str:
+def _docs_note(job: workflowschema.Job, data: Mapping[str, object]) -> str:
     """The docs job's note: the command its one command step runs (`website: by:`) and what it waits for."""
     command = next(step for step in job.step if step.task is not None)
     including = [need.key for need in job.needs[1:] if any(_command_of_step(step) == INCLUDE_PUBLISHER for step in need.step)
                  ] + list(job.needs_declared)
-    jobs = ", ".join(f"`{need.key}`" for need in job.needs[1:] if need.key not in including)
+    kinds = artifactsection.declared(data)
+    others = [need for need in job.needs[1:] if need.key not in including]
+    writing = [need for need in others if any(
+        isinstance(step.task, Task) and _writes_published(step.task, kinds) for step in need.step)]
+    jobs = ", ".join(f"`{need.key}`" for need in writing)
+    made_from = " and ".join(f"`{need.key}`" for need in others if need not in writing)
     # si#995: pages.yml's docs job needs nothing; release.yml's needs `release` at least.
     waits = DOCS_PUSH if not job.needs else DOCS_PUBLISHED.format(jobs=jobs) if jobs else (
-        "It waits for `release`." if including else DOCS_ALONE)
+        "It waits for `release`." if including or made_from else DOCS_ALONE)
+    if made_from:
+        waits += " " + DOCS_MADE_FROM.format(jobs=made_from)
     if including:
         unmoved = [_unmoved_of(step) for step in job.step if step.kernel_step == REFRESH_NOTHING]
         waits += " " + DOCS_INCLUDED.format(
