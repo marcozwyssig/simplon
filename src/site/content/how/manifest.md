@@ -4980,7 +4980,8 @@ interface, and you switch it on in Proxmox.
   DROP too. Write what is to stay into `firewall:`. Then, in Proxmox, **switch the container's firewall off first** and only then remove the
   rules, because a firewall without rules lets nobody in. Run again right away: until then nothing is filtered.
 - **The machine that runs the command has to get in**, at 22 for SSH and at 9443 for Portainer. A `firewall:` that opens one of them to
-  nobody is refused at load. After the change the run connects to both. When it gets no answer, it switches a firewall that was off
+  nobody is refused at load. The run connects to 22 after the change, and to 9443 once Portainer listens there: behind Proxmox's firewall a
+  port where nothing listens may stay silent, like one that is shut. When it gets no answer, it switches a firewall that was off
   before the run off again. One that was on stays on: correct the rule and run again, which goes through Proxmox and not through the
   container. A run that is stopped while it connects leaves the new firewall on, and the next one takes it for one that was on before.
 - **The switch for the datacenter is yours.** Without it Proxmox applies no rule at all, and with it the firewall of every guest that has

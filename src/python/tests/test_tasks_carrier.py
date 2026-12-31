@@ -1303,7 +1303,8 @@ def _walled(monkeypatch, tmp_path):
 
     monkeypatch.setattr(carrier, "_pulumi", pulumi)
     monkeypatch.setattr(carrier, "_managed", lambda *a: state["before"] is not NONE)
-    monkeypatch.setattr(carrier, "_blocked", lambda address, ports: state["blocked"])
+    monkeypatch.setattr(carrier, "_blocked", lambda address, ports: [port for port in ports if port in state["blocked"]
+                        or port == carrier.PORTAINER_PORT and "ansible" not in seen])    # silent while nothing listens (si#1472)
     monkeypatch.setattr(carrier.time, "sleep", lambda s: seen.append("waited"))
     monkeypatch.setattr(carrier, "_vmid", lambda *a, **k: 100)
     monkeypatch.setattr(carrier.proxmoxapi, "firewall",
@@ -1341,6 +1342,18 @@ def test_a_firewall_that_shuts_this_machine_out_is_switched_off_again_unless_it_
 
     assert carrier.up("prod") == 1
     assert seen == calls, "what was protected before the run stays so"
+
+
+@pytest.mark.parametrize(("before", "calls"), [(NONE, ["on", "waited", "ansible", "off"]), (AS_DECLARED, ["on", "ansible"])])
+def test_portainers_port_is_asked_once_portainer_listens_there(_walled, capsys, before, calls):
+    """si#1472: a port where nothing listens yet may stay silent behind Proxmox's firewall, like one that is shut."""
+    state, seen = _walled
+    state.update(before=before, blocked=[carrier.PORTAINER_PORT])
+
+    assert carrier.up("prod") == 1
+    assert seen == calls, "SSH got through, so the container is set up first"
+    said = capsys.readouterr()
+    assert "does not answer this machine at port 9443" in said.out + said.err
 
 
 @pytest.mark.parametrize(("datacenter", "rc", "says"), [
