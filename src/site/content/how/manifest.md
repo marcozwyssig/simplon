@@ -1492,6 +1492,22 @@ The question goes through `oras` - the tool the kernel provisions anyway - and n
 client, because `docker manifest inspect` answers out of `~/.docker/manifests/` and will confirm a tag
 that only ever existed on your machine.
 
+##### A version's tag stays
+
+The tag of a release version (`vX.Y.Z`) stays on the image it was first pushed with (si#1460), as PyPI keeps the first wheel of a
+version. Before a push `release:image` asks the registry for the tag:
+
+- **It is not there:** the image is pushed.
+- **It is there with the same image:** nothing is pushed, and the command is green, so a re-run gets past it. `also:` is set as always.
+- **It is there with another image:** red, with both digests, and nothing is pushed. A build gives other bytes each time, so re-run
+  the failed jobs only and not the whole release, or release the next version.
+- **The registry does not say:** red, and nothing is pushed.
+
+`--dry-run` asks the same and says what the release would do. It is logged in nowhere, so for a private package it may get no answer; it
+says so and goes on. Every other tag goes on moving: `latest`, `sha-<7>`, and `1.4.0` without the `v`.
+
+##### Further tags of the same image
+
 Two tags of the same bytes are one publish (si#994): `with: { also: [latest] }` sets each further tag in
 the registry on the digest the primary tag was read back with, after the evidence check, and reads every
 one back against that digest. Nothing is built or tested a second time, so `latest` and `sha-<7>` name one

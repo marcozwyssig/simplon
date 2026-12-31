@@ -456,7 +456,8 @@ files and their `.sha256` sidecars on that draft after the build; and `publish` 
 once origin carries the tag. A question GitHub did not answer is red in each of them, never read as "no release".
 
 `release:image` is worth reading as a rule rather than a task. It pushes *and then asks the registry
-whether the tag is there*, because a push nobody verifies is the same defect as a report nobody reads.
+whether the tag is there*, because a push nobody verifies is the same defect as a report nobody reads. It asks before the push,
+too: [a version's tag stays](../../how/manifest/#a-versions-tag-stays) on the image it was first pushed with (si#1460).
 
 `release:nuget` had a false green of its own: `dotnet nuget push --skip-duplicate` answers a version that is taken with
 exit code 0. Since si#1315 it asks the feed before it pushes, and compares, and since si#1340 it
