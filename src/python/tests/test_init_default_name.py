@@ -427,6 +427,8 @@ def test_a_named_run_says_nothing_extra(tmp_path, monkeypatch, capsys):
     # arrange: nothing was defaulted, so there is nothing to announce - a note on every run is noise
     repo = _repo(tmp_path / "labctl")
     monkeypatch.chdir(repo)
+    monkeypatch.setattr(bootstrap.simplon, "__version__", "9.0")  # a release, whose checksum the installer names
+    monkeypatch.setenv(bootstrap.WHEEL_ENV, f"simplon==9.0 --hash=sha256:{'c' * 64}")
 
     # act
     bootstrap.main(["init", "fooctl"])
