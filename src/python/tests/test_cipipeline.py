@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import dataclasses
+import importlib
+import inspect
 import json
 import textwrap
+from collections.abc import Mapping
 
 import pytest
 import yaml
@@ -3278,7 +3281,7 @@ def test_an_image_the_job_builds_itself_is_not_probed(tmp_path, monkeypatch):
     (login,) = _login_steps(push, "ci")
     assert login["env"]["IMAGES"] == "ghcr.io/o/firn:v1"
     (cell,) = _login_steps(push, "test-alone-python")
-    assert cell["env"]["IMAGES"] == "ghcr.io/o/firn:v1 ghcr.io/o/img:0.1.0"
+    assert cell["env"]["IMAGES"] == "ghcr.io/o/img:0.1.0"  # and for no image another job runs (si#1447)
 
 
 def test_an_image_a_ci_prepare_aggregate_builds_is_not_probed(tmp_path, monkeypatch):
@@ -3395,6 +3398,7 @@ def test_a_platforms_cell_asks_only_for_the_images_its_leaf_names(tmp_path, monk
         ci:
           test:
             tasks:
+              one: { command: ship, level: system, type: functional, unattended: true }
               model: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
               named: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/img:25" },
                        ci: { platforms: [linux-x64] } }
@@ -3407,6 +3411,58 @@ def test_a_platforms_cell_asks_only_for_the_images_its_leaf_names(tmp_path, monk
     (cell,) = _login_steps(push, "test-named-platforms")
     assert cell["env"]["IMAGES"] == "ghcr.io/o/img:25"
     assert _login_steps(push, "test-bare-platforms") == []
+
+
+#: si#1447: a further command of the job `lint` is in stands in for `%s`.
+_TWO_IMAGES = """
+        ci:
+          build:
+            tasks: { %s }
+          test:
+            tasks:
+              lint: { command: "toolchain:run", level: system, type: functional, unattended: true,
+                      with: { image: "ghcr.io/o/tools:1", argv: ["true"] } }
+              failures: { command: "test:failures" }
+              model: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" }, ci: { cadence: nightly } }
+              alpine: { command: "toolchain:run", level: system, type: functional, unattended: true,
+                        with: { image: "docker.io/library/alpine:3.20", argv: ["true"] }, ci: { python: ["3.14"] } }
+        """
+
+
+@pytest.mark.parametrize("beside, asked", [
+    ('made: { command: "toolchain:run", unattended: true, with: { image: "docker.io/library/alpine:3.20", argv: ["true"] } }',
+     "ghcr.io/o/tools:1"),
+    ("own: { command: ship, unattended: true }", "ghcr.io/o/firn:v1 ghcr.io/o/tools:1"),
+    ("built: { command: \"build:image\", produces: { image: img }, with: { tag: \"1\" }, unattended: true }",
+     "ghcr.io/o/firn:v1 ghcr.io/o/tools:1"),
+], ids=["every image is in the manifest", "a body of the product's own", "a Dockerfile names images too"])
+def test_a_job_asks_for_the_images_its_own_commands_run_and_for_all_where_the_manifest_cannot_tell(
+        tmp_path, monkeypatch, beside, asked):
+    """si#1447: one image that could not be read made every job red, also those none of whose commands runs it."""
+    # act
+    files = _generated(tmp_path, monkeypatch, _TWO_IMAGES % beside)
+    push, nightly = files[_CI_PATH][0], files[".github/workflows/ci-nightly.yml"][0]
+
+    # assert
+    (login,) = _login_steps(push, "ci")
+    assert login["env"]["IMAGES"] == asked
+    (other,) = _login_steps(nightly, "ci")
+    assert other["env"]["IMAGES"] == "ghcr.io/o/firn:v1"
+    assert _login_steps(push, "test-alpine-python") == []
+
+
+def test_the_commands_whose_images_the_manifest_names_are_the_catalogues():
+    """Each runs one container, of its own `image` parameter, or none. A command with such a parameter that is not listed is
+    asked about here once, before its jobs ask for every image or for too few."""
+    known = catalogue.load()
+
+    def taken(impl: str) -> Mapping[str, inspect.Parameter]:
+        module, _, name = impl.partition(":")
+        return inspect.signature(getattr(importlib.import_module(module), name).run).parameters
+
+    takes = {key for key in known.commands if "image" in taken(known.resolve(key)["impl"])}
+    assert cipipeline.IN_ITS_IMAGE == takes
+    assert cipipeline.IN_NO_IMAGE <= set(known.commands) and not cipipeline.IN_NO_IMAGE & takes
 
 
 def test_a_built_reference_is_the_with_tag_else_the_entrys_own_else_none():

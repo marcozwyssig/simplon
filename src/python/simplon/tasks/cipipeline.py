@@ -2567,7 +2567,8 @@ exit "$refused"
 """
 REGISTRY_LOGIN_NOTE = """si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
 ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
-anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository
+anything pulls, and asks ghcr.io for each image named below: those its own commands run, or every pinned one where a
+command of it does not say which it runs (si#1447). So a package that does not grant this repository
 Read is red here, named, with the way out. The token is handed to docker by a credential helper, a script
 of mode 0700 under RUNNER_TEMP on the job's PATH, named in a docker config under RUNNER_TEMP that
 DOCKER_CONFIG points at for the job's later steps only; the runner empties RUNNER_TEMP for every job,
@@ -2773,12 +2774,32 @@ def _registry_login_step(pins: Sequence[str], *, start: bool = False) -> workflo
         "run": REGISTRY_LOGIN_SCRIPT})
 
 
+#: si#1447: the commands that run one container, of the image `with: image:` names, and give it no docker of its own.
+IN_ITS_IMAGE = frozenset({
+    "toolchain:run", "build:model", "build:model-binary", "build:model-decorate", "build:model-projects", "build:m2-library",
+    "build:editor-binary", "test:asciidoc", "test:manifest-model", "test:model", "test:model-format", "test:model-projects",
+    "test:model-verify", "test:plantuml", "support:firn-fmt", "support:firn-regions-move", "support:model-migrate"})
+#: And those that start no container with an image of the manifest: they read files, or the machine.
+IN_NO_IMAGE = frozenset({
+    "test:report", "test:failures", "test:typecheck-python", "test:kernel-pins", "test:release-notes", "test:stale-branch",
+    "build:acceptance-page", "build:cli-reference", "support:install", "support:sources", "runner:docker-preflight",
+    "runner:disk-preflight", "runner:disk-cleanup"})
+
+
+def _names_its_images(spec: object) -> bool:
+    """Whether the manifest says which images the command `spec` runs (si#1447). Not for a body of the product's own, a
+    suite, and a command that reads a file of the product's naming images (a Dockerfile, a compose file)."""
+    return isinstance(spec, Task) and spec.command in IN_ITS_IMAGE | IN_NO_IMAGE
+
+
 def _login_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job) -> tuple[str, ...]:
     """The images `job`'s registry login asks for (`_logged_in`): `job_pins`, and only the named ones on a platform
-    cell (si#1257) - a runner kind that is one, or a `ci: platforms:` cell (si#1247)."""
+    cell (si#1257) - a runner kind that is one, or a `ci: platforms:` cell (si#1247) - and in a job of which every command
+    says its images (si#1447)."""
     kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
     platform = bool(runners.TABLE[kind].platform or (job.matrix is not None and job.matrix.platform))
-    return job_pins(manifest, data, job, named=platform or job.key == REPORT_JOB)
+    return job_pins(manifest, data, job, named=platform or job.key == REPORT_JOB
+                    or all(_names_its_images(spec) for spec in _specs_of(manifest, job)))
 
 
 def _is_handed_the_model(job: workflowschema.Job) -> bool:
@@ -2832,6 +2853,10 @@ def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, ob
     names (si#1130). No platform cell of a reachable manifest runs such a suite (measured over the ten, 2026-12-17:
     firn's two host aggregates name no image, asbundle's `ci: platforms:` cells pin nothing on ghcr.io); the first
     that pulls a private ghcr.io image none of its leaves names reopens this.
+
+    si#1447: so does a job of which every command says its images: one image that cannot be read is red in the jobs that
+    run it, and says nothing in the others. Where one command does not say (a suite, the product's own body), the job asks
+    for every pin, as si#1130 has it.
 
     si#1334: with a `start_image` every such job has the step (`_registry_step`)."""
     steps = {job.key: None if job.gate is not None or job.merge is not None or job.take_over is not None
