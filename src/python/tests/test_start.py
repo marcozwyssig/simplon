@@ -2,6 +2,7 @@
 person's folder holds afterwards, or does not. The new product's commands are staged here, and so is firn's answer; `test_start_e2e.py`
 runs both. AAA throughout."""
 import hashlib
+import io
 import os
 import signal
 import stat
@@ -389,6 +390,25 @@ def test_a_ctrl_c_leaves_nothing_and_says_where_it_came(commands, tmp_path):
 
     # assert
     assert stop.value.__notes__ == ["build note"] and list(tmp_path.iterdir()) == []
+
+
+def test_a_stop_as_soon_as_the_name_of_a_step_can_be_read_names_it(monkeypatch):
+    # arrange: a signal that comes while the name is still being written
+    class Read(io.StringIO):
+        def write(self, text):
+            super().write(text)
+            if "build note" in text:
+                raise KeyboardInterrupt
+            return len(text)
+    said = Read()
+    monkeypatch.setattr(sys, "stderr", said)
+
+    # act
+    with pytest.raises(KeyboardInterrupt) as stop, start._step("build note"):
+        raise AssertionError("the step does not begin")
+
+    # assert
+    assert stop.value.__notes__ == ["build note"] and said.getvalue().split() == ["simplon:", "build", "note", "stopped"]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Windows ends a process without a signal")

@@ -449,8 +449,8 @@ def _stoppable() -> Iterator[None]:
 @contextlib.contextmanager
 def _step(what: str) -> Iterator[None]:
     """One line for a step: its name when it begins, for whoever waits, and how it ended. Whatever ends it names it."""
-    print(f"simplon: {what:<26}", end="", file=sys.stderr, flush=True)
     try:
+        print(f"simplon: {what:<26}", end="", file=sys.stderr, flush=True)      # in here: whoever reads the name may stop it at once
         yield
     except KeyboardInterrupt as stopped:
         print("stopped", file=sys.stderr)
