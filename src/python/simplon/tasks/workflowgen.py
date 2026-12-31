@@ -65,7 +65,7 @@ import shlex
 import textwrap
 import urllib.parse
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, cast
@@ -2341,7 +2341,7 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
                              rehearsing=rehearses(workflow.on), feeds=job.name in feeding, cached=workflow.cached,
                              makers=makers, handed=handed.get(job.name))
     if workflow.cached and _saves(jobs, handoffs):
-        lines += _render_job(_cleanup_job(jobs, workflow.key), expanded=(Step(verbatim=cleanup.body),),
+        lines += _render_job(_cleanup_job(jobs, workflow.key, _advisory(jobs, handoffs, handed)), expanded=(Step(verbatim=cleanup.body),),
                              crossing=handoff.Handoff((), {}, {}, {}), artifacts={}, manifest=manifest,
                              product=product, workflow=workflow.key, workflow_extras=workflow.extras, conditions={})
     text = _scripts_once("\n".join(lines).rstrip("\n") + "\n")
@@ -2765,7 +2765,15 @@ def _saves(jobs: Sequence[Job], handoffs: "Mapping[str, handoff.Handoff]") -> bo
             cachehandoff.KEY_PREFIX) for job in jobs for step in job.steps)
 
 
-def _cleanup_job(jobs: Sequence[Job], workflow: str) -> Job:
+def _advisory(jobs: Sequence[Job], handoffs: "Mapping[str, handoff.Handoff]", handed: Mapping[str, Handed]) -> set[str]:
+    """si#1471: the jobs that only report: red is no verdict of theirs, no job waits for them, and they need no hand-off (one
+    they read where it is there does not count). What they did keeps no hand-off for a re-run."""
+    waited = {need for job in jobs for need in _declared_needs(job.extras)}
+    return {job.name for job in jobs if job.extras.get("continue-on-error") is True and job.name not in waited
+            and job.name not in handed and not handoffs[job.name].downloads}
+
+
+def _cleanup_job(jobs: Sequence[Job], workflow: str, advisory: Collection[str] = ()) -> Job:
     """si#1389: the last job of a workflow whose hand-offs cross through the cache. On a GitHub-hosted Linux machine where
     a job of this workflow runs on one, so that the product's own is not kept for it; else where its first job runs."""
     if cachehandoff.CLEANUP_JOB in {job.name for job in jobs}:
@@ -2775,7 +2783,8 @@ def _cleanup_job(jobs: Sequence[Job], workflow: str) -> Job:
     return Job(name=cachehandoff.CLEANUP_JOB, runs_on=machine, steps=(), checkout=False, reap=False, prepared=True,
                note=cachehandoff.CLEANUP_NOTE,
                on_takeover=takeover.SKIPPED if any(job.on_takeover for job in jobs) else "",
-               extras={"needs": [job.name for job in jobs], "if": cachehandoff.CLEANUP_IF, "continue-on-error": True,
+               extras={"needs": [job.name for job in jobs], "if": cachehandoff.cleanup_if([job.name for job in jobs], advisory),
+                       "continue-on-error": True,
                        "permissions": {"actions": "write"}, "timeout-minutes": CLEANUP_TIMEOUT_MINUTES})
 
 

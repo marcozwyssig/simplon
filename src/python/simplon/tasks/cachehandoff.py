@@ -32,7 +32,7 @@ from __future__ import annotations
 import hashlib
 import re
 import urllib.parse
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
@@ -304,10 +304,21 @@ CLEANUP_JOB = "handoff-cleanup"
 #: Every job's own result, because one that ends `cancelled` by itself (its time limit, a displaced concurrency group) sets
 #: neither `failure()` nor `cancelled()`, and "Re-run failed jobs" runs it again.
 CLEANUP_IF = ("${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}")
-CLEANUP_NOTE = """si#1389: no job of this run failed or was cancelled, so nothing takes its hand-offs again, and they are removed from the
-Actions cache, whose 10 GB they share with every other cache of the repository. Otherwise they stay for a re-run of the
+CLEANUP_NOTE = """si#1389: no job of this run failed or was cancelled (one that only reports is not asked, si#1471), so nothing
+needs its hand-offs again, and they are removed from the Actions cache, whose 10 GB they share with every other cache of the repository. Otherwise they stay for a re-run of the
 failed jobs, until GitHub removes what nobody read for 7 days. Removing them is no verdict: what could not be removed is
 a warning, each question to GitHub ends after a minute, and this job's own red does not turn the run red."""
+
+
+def cleanup_if(jobs: Sequence[str], advisory: Collection[str]) -> str:
+    """The clean-up's condition, `CLEANUP_IF` where no job of `jobs` is `advisory`. Such a job is waited for and its result
+    not asked: it decides nothing, so an ended run is not run again for it."""
+    if not advisory:
+        return CLEANUP_IF
+    asked = [f"needs.{job}.result != '{ended}'" for job in jobs if job not in advisory for ended in ("failure", "cancelled")]
+    return f"${{{{ {' && '.join(('!cancelled()', *asked))} }}}}"
+
+
 CLEANUP_SCRIPT = r"""if ! ids="$(timeout 60 gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/actions/caches" -f key="simplon-handoff/${GITHUB_RUN_ID:?}/${WORKFLOW:?}/" -f per_page=100 --jq '.actions_caches[].id')"; then
   echo "::warning::the hand-offs of this run stay in the Actions cache until GitHub removes them: they could not be listed within a minute, or gh says why above"
   exit 0

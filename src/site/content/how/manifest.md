@@ -2200,8 +2200,9 @@ ci:
     in the log and the job summary, per `target:`. First, every case that failed on some cells and passed on
     others, also as a warning. Second, every case one record holds and another does not. Third, every cell whose
     record is missing (with its job's result), unreadable or `ran: false`. Such a cell is never read as passed, and
-    with fewer than two records that ran nothing is compared. Nothing needs the job, and it always ends green, its
-    own failure included (which it says): it reports, as the members it reads do, and decides nothing. The case is
+    with fewer than two records that ran nothing is compared. Nothing needs the job, and its script always ends green, its
+    own failure included (which it says): it reports, as the members it reads do, and decides nothing. The job says
+    `continue-on-error: true` too, for a job that GitHub never starts. The case is
     the record's `classname::name`; grouping cases into a product's fixtures is the product's reading. No manifest
     key: the same test target on two cells is the same suite.
   - **Not measured, or not said** (si#1261 review):
@@ -4308,7 +4309,8 @@ result.
     registry that keeps a version refuses them or stays with the old ones, and an image's tag is overwritten. Release the
     next version.
 - **When no job failed or was cancelled**, the last job, `handoff-cleanup`, removes the run's files. Otherwise they stay, so
-  that the failed jobs can be run again. Its own red never turns the run red.
+  that the failed jobs can be run again. A job that only reports (`continue-on-error: true`, takes no artifact, no job needs it) is
+  not asked: `advisory-across-cells`, and a `test-report` that no `test:report` of yours placed. Its own red never turns the run red.
 - **It needs zstd**, because an entry is found again only with the same compression. GitHub's machines have it. On a
   Linux machine of your own without it the job runs it through docker, from a pinned image. **That docker has to be on the
   runner's own PATH**: a client that `DELIVERY_DOCKER_BOOTSTRAP` fetches comes too late. On a Windows machine of your own,

@@ -697,6 +697,7 @@ def test_the_comparison_job_runs_after_every_host_job_whatever_they_did_and_noth
 
     assert _needs(job) == ["test-native-macos", "test-native-windows"]
     assert job["if"] == "always()"
+    assert job["continue-on-error"] is True  # si#1471: red where GitHub never starts it, and that says nothing of the release
     assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] == 10
     assert job["permissions"] == {"contents": "read"}
     # No checkout, no launcher, no container to reap: python reads the records and nothing else.
