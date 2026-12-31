@@ -37,9 +37,10 @@
 # differently and its own block says why - there is no second consumer for it to agree with, and
 # inventing one would be a source nothing reads.
 #
-# THE INTERPRETER IS THE ONE THE GATE PROVES. src/firn/delivery/simplon.firn declares python 3.12 for its own CI job, so
-# that is the interpreter every push is measured on and the one this image runs. `requires-python` is
-# >=3.11, so the image is a statement about what is tested, not about what is possible.
+# THE INTERPRETER IS THE ONE THE GATE PROVES. `src/firn/delivery/simplon.firn` declares python 3.14 for the job that runs
+# the suite, so that is the interpreter every push is measured on and the one both stages below run. This sentence
+# went on saying 3.12 after CI had moved, so tests/test_own_image.py holds both stages against the manifest (si#1474).
+# `requires-python` is >=3.11, so the image is a statement about what is tested, not about what is possible.
 #
 # THE VERSION IS DERIVED IN HERE, ONCE. setuptools-scm reads the git tag, which is why the build context
 # carries `.git` (see .dockerignore, which excludes the venv and the build tree and keeps that one
@@ -54,7 +55,7 @@
 # and PEP 440 wants `0.12.1.dev6+gf3862e6`, so it would need a rule that rewrites the number, and a
 # rewritten number is a second statement about the version - which is the thing si#200 removed.
 
-FROM --platform=$BUILDPLATFORM python:3.12-slim AS build
+FROM --platform=$BUILDPLATFORM python:3.14-slim AS build
 
 # git, because setuptools-scm shells out to it. Without it the wheel builds as the 0.1.dev1 no-tag
 # sentinel and the image would carry a version nobody chose.
@@ -82,7 +83,7 @@ RUN test -d .git || { \
 RUN pip install --no-cache-dir build \
  && python -m build --wheel --outdir /wheels
 
-FROM python:3.12-slim
+FROM python:3.14-slim
 
 ARG VERSION=dev
 ARG REVISION=unknown

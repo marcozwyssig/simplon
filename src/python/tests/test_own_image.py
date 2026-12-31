@@ -289,6 +289,19 @@ def test_the_image_carries_the_kernel_from_this_tree_rather_than_from_a_release(
     assert "pip install --no-cache-dir simplon" not in dockerfile
 
 
+def test_the_image_runs_the_python_the_suite_is_measured_on():
+    """si#1474: the image ran 3.12 while CI had moved to 3.14, and the Dockerfile went on saying that the two are one."""
+    # arrange
+    dockerfile = (ROOT / "src" / "docker" / "simplon" / "Dockerfile").read_text(encoding="utf-8")
+    suite = _manifest()["ci"]["test"]["tasks"]["simplon"]["ci"]["python"]
+
+    # act: the stage that builds the wheel, and the image itself
+    stages = re.findall(r"^FROM (?:--platform=\S+ )?python:(\S+)-slim(?: AS \w+)?$", dockerfile, re.MULTILINE)
+
+    # assert
+    assert len(suite) == 1 and stages == [suite[0], suite[0]], (suite, stages)
+
+
 def test_the_docker_client_in_the_image_is_the_version_the_kernel_already_pins():
     """One source for the docker CLI version, two consumers (si#201).
 
