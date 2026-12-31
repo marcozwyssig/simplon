@@ -25,7 +25,8 @@ it is the one section held only to existing.
 
 ## 0.102.0
 
-This is M5.4. A product that exists has to do nothing but set the pin.
+This is M5.4. A product that exists has to do nothing but set the pin, unless it runs on the container route and its `requirements.txt` does not
+name simplon: see the kernel image below.
 
 **`simplon init` can make an application** (si#1461). `simplon init <name> --start <image>` takes the questions and the files from an image, adds the launchers, runs the
 commands that finish the product, and stages the result in git without a commit. At a terminal it asks; elsewhere `--answer`, `--answers`, `--replace` and `--package`
@@ -40,6 +41,19 @@ the line asks nothing, as before. Both need Python 3.11 or newer on the machine.
 toolchain shows a difference there. Commit it; a product's own rules in its own region still win.
 
 **simplon works on Python 3.11 again** (si#1470). Since 0.85.0 commands such as `support github workflows` ended there with a `SyntaxError`.
+
+**The kernel image runs Python 3.14 instead of 3.12** (si#1474), the version simplon's CI tests on. It matters on the container route only, where the packages of
+your `requirements.txt` stand in `build/container/python`, in a folder that has the Python version in its name. simplon itself still runs on Python 3.11 and newer.
+
+- **Your `requirements.txt` names simplon**: nothing to do. The new pin makes the launcher install again.
+- **It does not, and only `deploy/image/image.pin` moves**: a launcher from before this release does not install again, and a command that needs one of your
+  packages ends with `ModuleNotFoundError`. Once, after you moved the pin: delete `build/container/python`, run `./<product>.sh support launchers`, and commit the
+  launchers. Another checkout that gets both files with one pull has nothing to do.
+- **A package of yours that has no wheel for Python 3.14** is red at the install. The image holds no compiler: take a version that has one.
+
+**Another kernel image makes the launcher install again** (si#1429), on the container route and also when nothing but the image changed. Before, the packages of the
+old image stayed in use. The new launchers do so by themselves, and once more on the first run after they are written, which takes some seconds. An image of your own that
+you build again under the same name is not noticed: delete `build/container/python` then.
 
 **simplon's own runner is asked for by the project's name** (si#1468). A product has nothing to do.
 
