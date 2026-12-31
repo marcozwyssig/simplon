@@ -94,7 +94,8 @@ from pathlib import Path
 
 from simplon.adapters import github
 from simplon.kernel import log, verdict as gate_verdict
-from simplon.manifest import context
+from simplon.manifest import context, testlevels
+from simplon.manifest.load import Manifest
 from simplon.tasks import gitops, runreport, testrun
 
 #: THE SKIP REASON A PRODUCT GIVES A TEST IT NO LONGER STARTS, and the kernel's contract with it: a test
@@ -150,6 +151,33 @@ class Suite:
     @property
     def total(self) -> int:
         return len(self.failed) + self.passed + self.skipped + len(self.xfailed) + self.not_started
+
+
+#: The one command that leaves a suite's own record beside its results, and the one that does it for every suite.
+ACCEPT, FAILURES = "test:accept", "test:failures"
+
+
+def without_a_record(manifest: Manifest, cfg: testrun.Suites) -> list[str]:
+    """One sentence per suite this command would call NO VERDICT however its run ended, because its task is not
+    `test:suite` (si#1467). None for a product without this command, and for a suite it does not read.
+
+    A NOTICE AND NO REFUSAL. An entry no `test:suite` runs is meant in most manifests that have one (measured
+    2026-12-31 over every reachable manifest): it names a command of the product's for its level and its results, and
+    without this command nothing asks for a record. One started only by `test:accept` or with `--name` is meant too."""
+    leaves = testlevels.leaves(manifest.tasks)
+    lists = [f"`{leaf.words}`" for leaf in leaves if leaf.spec.command == FAILURES]
+    accepted = any(leaf.spec.command == ACCEPT for leaf in leaves)
+    said = []
+    for run in cfg.runs if lists else ():
+        by = [leaf for leaf in leaves if leaf.stands_for(testlevels.Run(run.name, run.command, testlevels.Kind(run.level, run.type)))]
+        if not (run.suite or run.results_from) or any(leaf.executes == run.name for leaf in by) or (accepted and not by):
+            continue
+        runs = (f"{' and '.join(f'`{leaf.words}`' for leaf in by)} runs it without `{testrun.GATE_COORDINATE}`" if by
+                else "no task runs it")
+        said.append(f"suite `{run.name}`: {runs}, so no record says how it ended, and {' and '.join(lists)} is red with "
+                    f"NO VERDICT for it, however its tests end. Run it by a task that is "
+                    f'{{ command: "{testrun.GATE_COORDINATE}", with: {{ name: {run.name} }} }}')
+    return said
 
 
 def _is_junit(root: ElementTree.Element) -> bool:

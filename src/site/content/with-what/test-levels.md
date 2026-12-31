@@ -944,6 +944,13 @@ that printed nothing for it would read as "0 failures". The catalogue marks it `
 job runs it last and `if: always()`, beside the report step. It has no cutoff: on a workstation, a report
 an earlier run left is read as this run's.
 
+**A suite it could never read is named before a run** ([simplon#1467](https://github.com/marcozwyssig/simplon/issues/1467)).
+Only `test:suite` writes the record of how a suite ended (and `test:accept`, which runs every suite that way). A product
+that places `test:failures` and runs an entry of `suites: runs:` by a command of its own gets NO VERDICT for it however its
+tests end. `support github workflows` names such an entry, with and without `--check`, and the task to write:
+`{ command: "test:suite", with: { name: "<the entry's name>" } }`. It is a notice, not a refusal: without `test:failures`
+such an entry is a normal one.
+
 **There is no switch that makes a missing report exit 0**, though one was asked for: a product whose own
 reporter always exited 0, because *the verdict belongs to the suite step*. Where that step is red, this red
 is a second one on a run that is red anyway, and costs nothing. Where it is not - the reports never reached

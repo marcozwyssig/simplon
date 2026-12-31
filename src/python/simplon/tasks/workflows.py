@@ -26,7 +26,7 @@ from pathlib import Path
 
 from simplon.manifest import artifactsection, context
 from simplon.kernel import log
-from simplon.tasks import automerge, cipipeline, workflowgen
+from simplon.tasks import automerge, cipipeline, junitsummary, runreport, workflowgen
 
 
 def assemble(manifest, data: Mapping, *, product: str, root: Path,
@@ -73,6 +73,9 @@ def generate(check: bool = False) -> int:
     `workflows:` key switches off the derived workflow of that key and no other, so `workflows: ci:` keeps the
     cadence files, and a hand-written `ci-nightly.yml` is kept by declaring `workflows: ci-nightly:` as
     `exception: "<why>"` (the way out the foreign-file refusal names, with the file's own key).
+
+    si#1467: A SUITE WHOSE RUN LEAVES NO RECORD IS NAMED here, before a run ends red for it
+    (`junitsummary.without_a_record`). A notice: it changes neither the files nor the exit code.
     """
     ctx = context.current()
     source = ctx.manifest_path.name
@@ -83,6 +86,9 @@ def generate(check: bool = False) -> int:
                          start_image=ctx.start_image())
 
     artifacts = artifactsection.declared(ctx.manifest_data())
+    suites = runreport.suites_of(ctx.manifest_data(), source)
+    for sentence in junitsummary.without_a_record(manifest, suites) if suites else ():
+        log.warn(sentence)
     if not check:
         # si#996: read before the write, which overwrites the only place the lost command was written down.
         lost = workflowgen.lost_support(workflows, ctx.root, manifest=manifest, product=ctx.name, source=source,
