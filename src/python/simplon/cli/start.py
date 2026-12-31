@@ -44,7 +44,7 @@ from simplon.kernel import secrets
 from simplon.kernel.run import PYTHON_PATHS, run
 from simplon.manifest import catalogue, context, load, startchoices
 from simplon.manifest.startchoices import Combination, Need, StartRefused
-from simplon.tasks import fetchfile, gitops
+from simplon.tasks import fetchfile, gitops, launchers
 from simplon.tasks.hostnative import FOREIGN
 
 #: The folder of a run, below the person's.
@@ -309,10 +309,12 @@ def _told(product: str, target: Path, options: Options, given: Mapping[str, str]
                       *(f"In every new shell: {export.format(name)}" for name in variables), f"Type next:  {' && '.join(following)}"])
 
 
-def environment(more: Mapping[str, str]) -> dict[str, str]:
-    """What the new product's commands see: this process's environment without what belongs to the caller, and `more`."""
+def environment(product: str, more: Mapping[str, str]) -> dict[str, str]:
+    """What the commands of the new `product` see: this process's environment without what belongs to the caller, and `more`. A caller
+    of the same name names its own environment in the variable the new product reads its from, and the new one may not declare it."""
+    callers = (*_THE_CALLERS, launchers.env_var_name(product))
     return {**{name: value for name, value in os.environ.items() if name in MACHINE
-               or not name.startswith(("LAUNCH_", "DELIVERY_")) and name not in _THE_CALLERS}, **more}
+               or not name.startswith(("LAUNCH_", "DELIVERY_")) and name not in callers}, **more}
 
 
 def refuse_a_place(product: str, target: Path) -> None:
@@ -397,7 +399,7 @@ def make(name: str, target: Path, files: Mapping[str, bytes], *, finish: Iterabl
             folder = outer / name
             folder.mkdir()
             folder.chmod(0o755)
-            ours, theirs = environment({}), environment(variables or {})
+            ours, theirs = environment(name, {}), environment(name, variables or {})
             steps = [*((each, ours) for each in FIRST), *((each, theirs) for each in finish), *((each, ours) for each in LAST)]
             own, commands = _finished(name, folder, files, steps, packages or {})
             with _step("into your folder"):
