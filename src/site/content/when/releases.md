@@ -116,6 +116,11 @@ beside it, so delete one.
 | `simplon.tasks.testrun.LEVELS` | `simplon.manifest.testlevels.LEVELS` |
 | `simplon.tasks.testrun.level_of` | none: `Task.level` has what the manifest says |
 
+**The first `deploy carrier` with a `firewall:` and a Portainer goes through** (si#1472). It asked Portainer's port before Portainer was there, and behind
+Proxmox's firewall that silence looked like a shut port. Now it asks once Portainer is installed. If the port is shut then, the firewall stays on.
+
+**simplon works on Python 3.11 again** (si#1470). Since 0.85.0 commands such as `support github workflows` ended there with a `SyntaxError`.
+
 **Also in this release:** the kernel pins its own 0.100.0 image (#1455).
 
 **For who works on simplon itself:** its own tests are named after what they look at (si#450): `test suite` is `test simplon`, `test walk` is `test simplon-acceptance` and

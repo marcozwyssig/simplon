@@ -1344,16 +1344,17 @@ def test_a_firewall_that_shuts_this_machine_out_is_switched_off_again_unless_it_
     assert seen == calls, "what was protected before the run stays so"
 
 
-@pytest.mark.parametrize(("before", "calls"), [(NONE, ["on", "waited", "ansible", "off"]), (AS_DECLARED, ["on", "ansible"])])
+@pytest.mark.parametrize(("before", "calls"), [(NONE, ["on", "waited", "ansible"]), (AS_DECLARED, ["on", "ansible"])])
 def test_portainers_port_is_asked_once_portainer_listens_there(_walled, capsys, before, calls):
-    """si#1472: a port where nothing listens yet may stay silent behind Proxmox's firewall, like one that is shut."""
+    """si#1472: a port where nothing listens yet may stay silent behind Proxmox's firewall, like one that is shut. The
+    firewall stays on then: Portainer is installed, and would be open to everybody without it."""
     state, seen = _walled
     state.update(before=before, blocked=[carrier.PORTAINER_PORT])
 
     assert carrier.up("prod") == 1
     assert seen == calls, "SSH got through, so the container is set up first"
     said = capsys.readouterr()
-    assert "does not answer this machine at port 9443" in said.out + said.err
+    assert "does not answer this machine at port 9443" in said.out + said.err and "stays on" in said.out + said.err
 
 
 @pytest.mark.parametrize(("datacenter", "rc", "says"), [

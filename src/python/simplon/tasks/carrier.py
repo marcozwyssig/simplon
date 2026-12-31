@@ -1708,6 +1708,9 @@ def up(environment: str = "") -> int:
         if before is not None and before.in_force:
             log.error(f"{said} The firewall was on before this run and stays on. Correct `firewall:` and run this again: the "
                       f"rules are changed through Proxmox, so that works from here")
+        elif port != carrierspec.SSH_PORT:      # what the firewall protects is installed by now, so it is not taken away
+            log.error(f"{said} The firewall stays on, because Portainer is installed. Correct `firewall:` and run this again: "
+                      f"the rules are changed through Proxmox, so that works from here")
         elif _pulumi(carrier, machine, token, program, root / STATE_DIR, carrier.name, provider=provider, ca=ca,
                      enforced=False) == 0:
             log.error(f"{said} The firewall was off before this run and is off again. Correct `firewall:` and run this again")
