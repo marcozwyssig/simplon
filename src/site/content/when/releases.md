@@ -29,7 +29,8 @@ This is M5.5.
 
 **The test report of a workflow run has the results of large suites too** (si#1479). A job handed its results on file by file, and GitHub's upload action gives up on a
 list of over 100000 files, which a suite of some 18000 pytest tests leaves. The job stayed green and the report lacked its tests. Now each job hands on one archive. A job that ran and whose
-results did not arrive is also a warning on the run's page, with its name. Regenerate your workflows with `support github workflows` and commit the difference.
+results did not arrive is also a warning on the run's page, with its name. The report of a pytest suite no longer lists the fixtures that only went through, which was more
+than half of its size; one that failed, or has a step or an attachment, is there as before. Regenerate your workflows with `support github workflows` and commit the difference.
 
 **A public product can check that every pull request from outside waits for a maintainer** (si#1465) before a workflow runs. The command is `support:fork-approval`; place it
 in your manifest. It checks, and `--force` sets it. It needs an administrator's login, so it runs on your machine and not in a workflow

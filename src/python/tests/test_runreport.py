@@ -480,6 +480,30 @@ def test_unit_asks_pytest_for_a_junit_file_unless_the_product_already_does(produ
     assert unittests._junit(root, []) == []
 
 
+@pytest.mark.parametrize("fixture, kept", [
+    ({"name": "tmp_path", "status": "passed", "start": 1, "stop": 2}, False),
+    ({"name": "tmp_path::<lambda>", "start": 1}, False),              # as allure-pytest writes a finalizer
+    ({"name": "lab", "status": "broken", "start": 1}, True),
+    ({"name": "lab", "status": "passed", "steps": [{"name": "boot"}]}, True),
+    ({"name": "lab", "status": "passed", "attachments": [{"source": "a.txt"}]}, True),
+])
+def test_a_fixture_that_only_went_through_is_not_handed_in(tmp_path, fixture, kept):
+    # arrange
+    root = tmp_path / "product"
+    files = [root / "allure-results" / name for name in ("a-container.json", "b-container.json", "c-result.json")]
+    for path, text in zip(files, (json.dumps({"uuid": "a", "children": ["c"], "befores": [], "afters": [fixture]}), "{", "{}")):
+        _write(path, text)
+    handin = runreport.HandIn(UNIT, tmp_path / "in", root, None, 0.0)
+    handin.open()
+
+    # act
+    handin._take(files)
+
+    # assert: the one that cannot be read stays, whatever it says
+    assert {path.name for path in handin.directory.iterdir()} - {runreport.RECORD} == (
+        {"b-container.json", "c-result.json"} | ({"a-container.json"} if kept else set()))
+
+
 # --- the jobs of one workflow run ---------------------------------------------------------------------------
 
 

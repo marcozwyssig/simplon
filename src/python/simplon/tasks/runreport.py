@@ -210,6 +210,22 @@ def _tally(path: Path) -> tuple[int | None, int]:
     return cases, red
 
 
+def _says_nothing(path: Path) -> bool:
+    """Whether a file is pytest's word that a fixture went through and nothing else (si#1479): one for each fixture of each
+    test, 189364 of the 209833 files of simplon's own suite, and more than half of its report. One with a step, an
+    attachment, a link, a description or a fixture that did not pass is kept, and so is one that cannot be read."""
+    if not path.name.endswith("-container.json"):
+        return False
+    try:
+        container = json.loads(path.read_text(encoding="utf-8"))
+        fixtures = [*(container.get("befores") or []), *(container.get("afters") or [])]
+        return not (container.get("links") or container.get("description") or any(
+            set(fixture) - {"name", "status", "start", "stop", "stage"} or fixture.get("status", "passed") != "passed"
+            for fixture in fixtures))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
 def _stamp(path: Path) -> tuple[str, int]:
     """A result file as a hand-in claims it, so a lookup and never a search: a suite leaves over 100000 of them."""
     return str(path), path.stat().st_mtime_ns
@@ -300,6 +316,8 @@ class HandIn:
     def _take(self, files: Sequence[Path]) -> None:
         modules: dict[str, str] = {}
         for path in files:
+            if _says_nothing(path):
+                continue
             name, n = path.name, 1
             while (self.directory / name).exists():  # two modules with a test class of one name
                 n += 1
