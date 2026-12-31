@@ -535,7 +535,7 @@ exit $rc
     assert plain.returncode == 0 and "by version and not by checksum" in plain.stderr, plain.stderr
     assert hashed.returncode == 0 and hashed.stderr == "", hashed.stderr
     assert "ran with /src/build/container/python/" in plain.stdout and hashed.stdout == plain.stdout
-    assert (plain_stamps, hashed_stamps, left) == ([".deps-stamp"], [".deps-hashed"], False)
+    assert (plain_stamps, hashed_stamps, left) == ([".deps-image", ".deps-stamp"], [".deps-hashed", ".deps-image"], False)
     assert again.returncode == 0 and again.stdout == plain.stdout and kept, again.stderr
     assert own == "HERE = 'after'\n"
     assert changed.returncode == 0 and stamp == before + b"# one\n" and text.endswith("# one\n# another\n"), changed.stderr
