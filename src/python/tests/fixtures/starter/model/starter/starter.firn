@@ -1,0 +1,60 @@
+package starter
+
+Login typeOf firn.core.Class extends firn.core.NamedResource {
+  allowRoot = true
+}
+
+Entra typeOf Login {}
+
+GitLab typeOf Login {}
+
+NewProduct typeOf firn.core.Class extends firn.core.NamedResource {
+  allowRoot = true
+  property product typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property owner typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property image typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property combination typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property title typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property login typeOf firn.core.Association {
+    range = Login
+    subjectCardinality = 1..1
+    objectCardinality = 0..N
+  }
+  property libraryVersion typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property librarySha256 typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  aspect typeOf firn.core.validation.ValidationAspectImplementation {
+    implements = firn.core.ResourceValidationAspect
+    validationStrategy = firn.core.validation.strategy.impl.RegexValidationStrategy
+    inconsistencyType = firn.core.validation.InconsistencyType.Error
+    message = "a product's name has single hyphens only, and none at its end"
+    property typeOf firn.core.validation.StringSpecification {
+      propertyDefinition = firn.core.validation.strategy.impl.RegexValidationStrategy.Regex
+      string = "[a-z][a-z0-9]*(-[a-z0-9]+)*"
+    }
+    property typeOf firn.core.validation.AttributeStatementSpecification {
+      propertyDefinition = firn.core.validation.strategy.impl.RegexValidationStrategy.AttributeToValidate
+      attribute = NewProduct.product
+    }
+  }
+}

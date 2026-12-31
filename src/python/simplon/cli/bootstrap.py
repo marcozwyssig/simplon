@@ -8,6 +8,7 @@ minimal, valid product skeleton and prints the next steps, after which the new p
 Run it standalone (with `simplon` installed, e.g. `pip install simplon`)::
 
     simplon init [<product>] [--dir DIR] [--orch-dir DIR] [--force]
+    simplon init [<product>] [--dir DIR] --start IMAGE [--answer NAME=VALUE ...]      # `simplon.cli.start`
 
 `python -m simplon.cli.bootstrap <product> ...` keeps working for anyone who has it in muscle memory, but
 the console script is the entry point the README documents.
@@ -690,7 +691,7 @@ def _beside_a_model(files: dict[str, str], product: str, target: Path, orch_dir:
 
 
 @contextlib.contextmanager
-def _whole_or_nothing(target: Path, files: Iterable[str]) -> Iterator[None]:
+def whole_or_nothing(target: Path, files: Iterable[str]) -> Iterator[None]:
     """What the body writes of `files` under `target` is there whole, or not at all (si#1458): a disk that fills up, or a
     Ctrl-C, would leave a part of a product, which the next run takes for one that exists. Files that were there stay,
     and an ignore file that was there gets its old length back, since the body only appends to it."""
@@ -758,7 +759,7 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
             f"only the two launchers; to re-scaffold one of these files, move it aside first")
 
     written: list[Path] = []
-    with _whole_or_nothing(target, [*files, GITIGNORE]):
+    with whole_or_nothing(target, [*files, GITIGNORE]):
         for rel, content in files.items():
             path = target / rel
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -951,9 +952,43 @@ def main(argv: list[str] | None = None) -> int:
                               "runs the product's published library, and estate.yaml with LIBRARY "
                               "(<registry>/<repository>) in it. An estate.yaml that is there stays as it is, and then "
                               "LIBRARY is left out"))
+    parser.add_argument("--start", default=None, metavar="IMAGE",
+                        help=("make a whole new product out of an image that starts products (si#1461), finished by its own commands and "
+                              "staged: cleon-firn, or an image of your own. Take an image of somebody you trust: its commands run on this machine"))
+    parser.add_argument("--answer", action="append", default=[], metavar="NAME=VALUE",
+                        help="with --start: the answer to one of its questions; repeat it")
+    parser.add_argument("--answers", default=None, metavar="FILE", help="with --start: answers from a file, one NAME=VALUE a line")
+    parser.add_argument("--ask", action="store_true",
+                        help=("be sure to be asked: refused where there is no terminal. At a terminal the questions come without it; the "
+                              "one-line installer asks only with it"))
+    parser.add_argument("--questions", action="store_true", help="with --start: print its questions and their values, and end")
+    parser.add_argument("--replace", action="append", default=[], metavar="NAME=VALUE",
+                        help="with --start: another version than the one its maintainers tried, for a trial")
+    parser.add_argument("--package", action="append", default=[], metavar="ARTIFACT=FILE",
+                        help="with --start: a file of this machine for a package the product would fetch; its sha256 has to fit")
     args = parser.parse_args(argv)
     if args.image_pin and (args.launchers_only or args.estate is not None):
         parser.error("--image-pin goes with writing a product, not with --launchers-only or --estate")
+    from simplon.cli import start, startdialog       # `start` takes the scaffold from here
+    empty = [option for option, given in (("--force", args.force), ("--orch-dir", args.orch_dir is not None),
+                                          ("--launchers-only", args.launchers_only), ("--estate", args.estate is not None),
+                                          ("--image-pin", args.image_pin)) if given]
+    if args.ask and empty:
+        parser.error(f"not with --ask, since there is nothing to ask: {', '.join(empty)}")
+    if args.ask and not startdialog.at_a_terminal():
+        print("simplon init: --ask needs a terminal to ask at, and there is none here. Nothing was written. Without one, the answers are "
+              "options: --start <image> --questions lists them", file=sys.stderr)
+        return 2
+    if args.start is None:
+        if beside := [option for option, given in (("--answer", args.answer), ("--answers", args.answers is not None),
+                                                   ("--questions", args.questions), ("--replace", args.replace),
+                                                   ("--package", args.package)) if given]:
+            parser.error(f"only with --start: {', '.join(beside)}")
+    else:
+        if empty:
+            parser.error(f"not with --start, which makes a whole new product: {', '.join(empty)}")
+        if args.questions:
+            return start.questions(args.start)
     if args.estate is not None:
         return _init_estate(args.product, Path(args.directory or "."), args.estate)
 
@@ -985,6 +1020,17 @@ def main(argv: list[str] | None = None) -> int:
                   f"rather than in a subdirectory (pass --dir to change that)", file=sys.stderr)
         else:
             print(f"simplon init: writing it to {target}, as --dir asks", file=sys.stderr)
+    # An option for the empty product is the answer to the question what it shall be.
+    if args.start is None and not empty:
+        try:
+            args.start = start.chosen(product, target)
+        except KeyboardInterrupt as stop:
+            return start.stopped(stop)
+        except start.StartRefused as why:
+            return start.refused(why)
+    if args.start is not None:
+        return start.command(product, target, start.Options(args.start, args.directory, tuple(args.answer), args.answers,
+                                                            tuple(args.replace), tuple(args.package)))
     if args.launchers_only:
         try:
             orch_dir_read = launcher_orch_dir(product, target, args.orch_dir)

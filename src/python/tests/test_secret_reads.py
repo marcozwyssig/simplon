@@ -657,6 +657,11 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.adapters.uvtool", "_install"): _FETCHED,
     ("simplon.cli.bootstrap", "apply_ignore_block"): _GENERATED,
     ("simplon.cli.bootstrap", "write"): _GENERATED,
+    # si#1461: what an image made of a person's answers; a token goes to the product's commands by the environment
+    ("simplon.cli.start", "_extend"): _GENERATED,
+    ("simplon.cli.start", "_hand_over"): _GENERATED,
+    ("simplon.cli.start", "_write"): _GENERATED,
+    ("simplon.cli.start", "make"): "one `*`, the ignore file of the folder a run happens in",
     ("simplon.tasks.launchers", "write_launchers"): _GENERATED,
     ("simplon.kernel.degraded", "add"):
         "kernel-authored notes handed between the processes of one run; `items` prints them through the "

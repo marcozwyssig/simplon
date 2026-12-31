@@ -295,7 +295,7 @@ def preflight() -> int:
 
 def cleanup() -> int:
     """Give back what this machine's jobs left and nobody touched for a day: build cache, images without a name,
-    and the known names in the temporary directory. Non-zero when some of it was refused."""
+    and the known names in the temporary directory, there also what pytest gave up however young it is. Non-zero when some of it was refused."""
     rc = diskguard.cleanup()
     temporary = _temporary_directory()
     if temporary is None:
@@ -308,7 +308,7 @@ def cleanup() -> int:
                  f"other")
         return rc
     done = tempclean.clean(temporary, now=time.time())
-    log.ok(f"{done.removed} left-over entries older than a day removed from {temporary} ({done.freed / 2**20:.0f} MB)")
+    log.ok(f"{done.removed} left-over entries removed from {temporary} ({done.freed / 2**20:.0f} MB)")
     for which, why in done.failed:
         log.warn(f"one entry was not removed: {why}" if diskguard.in_ci() else f"not removed: {which!r}: {why}")
     if done.left and diskguard.in_ci():

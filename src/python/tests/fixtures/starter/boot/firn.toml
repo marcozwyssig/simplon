@@ -1,0 +1,9 @@
+name = "new-product"
+templates = []
+
+[dependencies]
+starter = { path = "/opt/starter" }
+
+[target.product]
+path = "product"
+templates = ["Frame"]

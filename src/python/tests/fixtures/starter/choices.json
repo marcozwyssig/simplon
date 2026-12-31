@@ -1,0 +1,17 @@
+{
+  "seam": 1,
+  "simplon": {"from": "0.100.0", "tested": "0.101.0"},
+  "type": "starter.NewProduct",
+  "combinations": [{
+    "name": "web",
+    "label": "A stand-in application",
+    "questions": [
+      {"name": "title", "label": "Title people read", "text": {"longest": 60, "without": ["{", "}"]}},
+      {"name": "login", "label": "How people sign in", "default": "gitlab", "values": [
+        {"name": "entra", "label": "Office 365 (Entra)", "write": "starter.Entra"},
+        {"name": "gitlab", "label": "GitLab groups", "write": "starter.GitLab"}]}],
+    "replaceable": ["libraryVersion", "librarySha256"],
+    "needs": [{"env": "LIBRARY_TOKEN", "repository": "acme/library", "artifacts": ["library"], "why": "the package the product stands on"}],
+    "finish": ["build library", "build note"]
+  }]
+}

@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 import simplon
+import typed
 from simplon.adapters import pypi
 from simplon.cli import bootstrap
 from simplon.kernel.run import Result
@@ -250,6 +251,51 @@ def test_a_repository_of_somebody_else_is_not_answered_with_git_init(machine):
     assert "--add safe.directory /r" in done.stderr and "git init" not in done.stderr
 
 
+# --- --ask and --start (si#1461) ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("args", [["--ask"], ["myctl", "--dir", ".", "--ask", "--start", "x:1"]])
+def test_ask_without_a_terminal_is_refused_before_anything_is_looked_for(machine, args):
+    # act: git is not even asked
+    (machine.tools / "git").unlink()
+    done = machine(_render("install.sh"), *args)
+
+    # assert
+    assert done.returncode == 1 and "--ask needs a terminal to ask at, and there is none here. Nothing was written." in done.stderr
+    assert "git" not in done.stderr
+
+
+@pytest.mark.parametrize("args", [["--start", "x:1"], ["--start=x:1", "--answer", "a=b"]])
+def test_an_application_on_a_machine_without_python_says_what_is_needed(machine, args):
+    # arrange
+    _docker(machine, f'touch "{machine.repo}/ran"')
+
+    # act
+    done = machine(_render("install.sh"), "myctl", "--dir", ".", *args)
+
+    # assert
+    assert done.returncode == 1 and not (machine.repo / "ran").exists()
+    assert "Python 3.11 or newer is needed on this machine for --start. Nothing was written." in done.stderr
+    assert "python3 is not on PATH" in done.stderr
+
+
+@pytest.mark.parametrize("args, says", [
+    (["--ask"], "Python 3.11 or newer is needed on this machine for --ask."),
+    (["myctl", "--start", "x:1", "--ask"], "Python 3.11 or newer is needed on this machine for --start and --ask."),
+])
+def test_ask_on_a_machine_without_python_says_what_is_needed(machine, tmp_path, args, says):
+    # arrange: a terminal, and the script in a file, since the terminal is stdin here
+    _docker(machine, f'touch "{machine.repo}/ran"')
+    script = tmp_path / "install.sh"
+    script.write_text(_render("install.sh"), encoding="ascii")
+
+    # act
+    rc, said = typed.at_a_terminal([str(shutil.which("sh")), str(script), *args], machine.repo, {"PATH": str(machine.tools), "HOME": str(tmp_path)}, [])
+
+    # assert
+    assert rc == 1 and says in said and not (machine.repo / "ran").exists(), said
+
+
 # --- the lock and the command -----------------------------------------------------------------------------
 
 
@@ -413,20 +459,40 @@ def test_the_line_on_this_machine_is_only_green_when_the_launcher_ran(tmp_path, 
     assert failed.startswith(said) and bool(failed) == bool(said)
 
 
-@pytest.mark.parametrize("failed, rc", [("", 0), ("the line failed", 1)])
-def test_the_command_says_what_the_line_did(product, monkeypatch, failed, rc):
+REFUSED = "echo '--ask needs a terminal' >&2; exit 1"
+
+
+@pytest.mark.parametrize("without, with_one, said", [
+    (REFUSED, "read x; echo 'What shall it be?'; touch myctl.sh", ""),
+    ("touch myctl.sh", "true", "without a terminal it was not refused"), ("exit 1", "true", "without a terminal it was not refused"),
+    ("touch left; " + REFUSED, "true", "without a terminal it was not refused"),
+    (REFUSED, "echo 'What shall it be?'", "at a terminal it made no product"), (REFUSED, "touch myctl.sh", "at a terminal it made no product"),
+    (REFUSED, "echo 'What shall it be?'; touch myctl.sh; exit 3", "at a terminal it made no product"),
+])
+def test_the_line_with_ask_is_only_green_when_it_was_refused_and_had_a_terminal(tmp_path, without, with_one, said):
+    line = f"if [ -t 1 ] && (: </dev/tty); then {with_one}; else {without}; fi"
+    failed = installer._asked(["sh", "-c", line], tmp_path / "w\u00f6rk", "http://127.0.0.1:9/")
+    assert failed.startswith(said) and bool(failed) == bool(said)
+
+
+@pytest.mark.parametrize("tried, asked, rc", [("", "", 0), ("the line failed", "", 1), ("", "it was not refused", 1)])
+def test_the_command_says_what_the_line_did(product, monkeypatch, tried, asked, rc):
     product.wheel("1.2.3")
     (product.root / "dist" / "w.whl").write_bytes(b"")
-    monkeypatch.setattr(installer, "_tried", lambda *args: failed)
+    monkeypatch.setattr(installer, "_tried", lambda *args: tried)
+    monkeypatch.setattr(installer, "_asked", lambda *args: asked)
     assert installer.check(wheel="dist") == rc
 
 
 def test_windows_is_asked_with_both_powershells(monkeypatch):
     monkeypatch.setattr(installer.os, "name", "nt")
-    shells = installer._shells("{load} http://x/{name} | {into}")
+    shells, asking = installer._shells("{load} http://x/{name} | {into}"), installer._asking("http://x/")
     monkeypatch.undo()
     assert {name: argv[-1] for name, argv in shells.items()} == dict.fromkeys(
         ("powershell", "pwsh"), "irm http://x/install.ps1 | iex")
+    assert {name: argv[-1] for name, argv in asking.items()} == dict.fromkeys(
+        ("powershell", "pwsh"), "& ([scriptblock]::Create((irm http://x/install.ps1))) myctl --dir . --ask")
+    assert not [argv for argv in asking.values() if "-NonInteractive" in argv]
 
 
 # --- `simplon init`, which the installer calls ------------------------------------------------------------

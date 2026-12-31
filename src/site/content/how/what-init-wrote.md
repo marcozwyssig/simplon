@@ -35,6 +35,8 @@ failing further down.
 `--dir` overrides both.
 {{< /callout >}}
 
+With `--start`, or where `init` asks, the folder must be the root of a git repository or lie outside of one: a folder further down in a repository is refused.
+
 ## Why the first command comes from outside
 
 A fresh product has a chicken-and-egg problem: it has no virtual environment, so it has no Simplon to
@@ -199,7 +201,9 @@ installer](../getting-started/#1-install) does so on a machine without Python (s
 
 Two things stay yours on that route. The image carries the KERNEL and nothing of any product, so your
 `requirements.txt` is still installed - into `build/container/python`, not into the venv, because the two
-routes' interpreters differ and a venv built by one is a broken interpreter link to the other. And the
+routes' interpreters differ and a venv built by one is a broken interpreter link to the other. The launcher
+installs it again when `image.pin` names another image (si#1429), since that one may hold other packages or
+another Python; an image built again under the same name is not noticed. And the
 route needs a real checkout: a linked git worktree's `.git` is a file naming a directory outside the
 mount, so git inside the container would see no repository, and the launcher refuses rather than let the
 release-notes guard and `release tag` fail one at a time.

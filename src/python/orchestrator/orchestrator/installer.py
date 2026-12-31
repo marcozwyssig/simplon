@@ -13,6 +13,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 from functools import partial
@@ -216,7 +218,8 @@ def _shells(line: str) -> dict[str, list[str]]:
 
 def check(wheel: str = "") -> int:
     """Run the website's line on this machine, with every shell people use here, in a repository with an umlaut and a space
-    in its path, and then the launcher it wrote. The script and the wheel come from a server on this machine."""
+    in its path, and then the launcher it wrote; and the line with `--ask`, with and without a terminal. The script and the
+    wheel come from a server on this machine."""
     ctx = context.current()
     held = homebrewformula.the_wheel(ctx.root / ctx.manifest_data()["artifacts"][wheel]["path"])
     meta = homebrewformula.wheel_meta(held)
@@ -238,12 +241,72 @@ def check(wheel: str = "") -> int:
                 failed = _tried(argv, work / f"w\u00f6rk {shell}", url)
                 red += bool(failed)
                 (log.error if failed else log.ok)(f"{shell}: {failed or 'installed, and the launcher ran `help`'}")
+            for shell, argv in _asking(url).items():
+                failed = _asked(argv, work / f"ask {shell}", url)
+                red += bool(failed)
+                (log.error if failed else log.ok)(f"{shell} --ask: {failed or 'refused without a terminal, and `init` had one with it'}")
             server.shutdown()
     return 1 if red else 0
 
 
-def _tried(argv: list[str], place: Path, url: str) -> str:
-    """What went wrong with the line `argv` and the launcher in a new repository below `place`, or ""."""
+#: A program at a terminal of its own, on Linux and macOS; what stands there comes out here.
+_AT_A_TERMINAL = "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))"
+
+#: A program in this process's console on Windows, and somebody who types Enter there every second until it ends. An INPUT_RECORD is
+#: a key that goes down (1) or up (0): the event's kind, padding, down, count, the key, its place, its character, no Shift or Ctrl.
+_ENTER_IN_A_CONSOLE = """
+import ctypes, struct, subprocess, sys, time
+api = ctypes.WinDLL("kernel32", use_last_error=True)
+api.CreateFileW.restype = ctypes.c_void_p
+console = ctypes.c_void_p(api.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None))
+enter = b"".join(struct.pack("<HxxiHHHHI", 1, down, 1, 0x0D, 0x1C, 0x0D, 0) for down in (1, 0))
+running = subprocess.Popen(sys.argv[1:])
+while running.poll() is None:
+    if not api.WriteConsoleInputW(console, enter, 2, ctypes.byref(ctypes.c_ulong())):
+        running.kill()
+        sys.exit(f"nobody can type in this console: error {ctypes.get_last_error()}")
+    time.sleep(1)
+sys.exit(running.returncode)
+"""
+
+
+def _asking(url: str) -> dict[str, list[str]]:
+    """The line with `--ask`, by the name of the shell that runs it."""
+    if os.name == "nt":
+        script = f"& ([scriptblock]::Create((irm {url}install.ps1))) myctl --dir . --ask"
+        return {name: [name, "-NoProfile", "-Command", script] for name in ("powershell", "pwsh")}
+    return {"sh": ["sh", "-c", f"curl -fsSL {url}install.sh | sh -s -- myctl --dir . --ask"]}
+
+
+def _asked(argv: list[str], place: Path, url: str) -> str:
+    """What is wrong with the line `argv`, which has `--ask`, or "". NOT SEEN HERE: a person who answers. On Windows not what stood in
+    the console either, only how it ended."""
+    repo, env = _new(place, url)
+    run(["git", "init", "-q"], cwd=str(repo), env=env, inherit=False, check=True, terminal=False)
+    refused = run(argv, cwd=str(repo), env=env, inherit=False, timeout=CHECK_TIMEOUT_S, terminal=False)
+    if refused.ok or "--ask needs a terminal" not in refused.out + refused.err or [each.name for each in repo.iterdir()] != [".git"]:
+        print(refused.out + refused.err, flush=True)
+        return f"without a terminal it was not refused, or not for that (rc={refused.rc}); its own words are above"
+    if os.name == "nt":
+        try:
+            ended = subprocess.run([sys.executable, "-c", _ENTER_IN_A_CONSOLE, *argv], cwd=repo, env=env, timeout=CHECK_TIMEOUT_S,
+                                   creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0)).returncode
+        except subprocess.TimeoutExpired:
+            return f"it did not end within {CHECK_TIMEOUT_S} s in a console of its own"
+        written = (repo / "myctl.cmd").is_file()
+        return "" if ended == 0 and written else f"in a console of its own it ended with rc={ended}, and its words went with it"
+    # Enter, for the first question: it takes the empty product.
+    done = run([sys.executable, "-c", _AT_A_TERMINAL, *argv], cwd=str(repo), env=env, inherit=False, input_text="\n",
+               timeout=CHECK_TIMEOUT_S, terminal=False)
+    print(done.out + done.err, flush=True)
+    if done.ok and (repo / "myctl.sh").is_file() and "What shall it be?" in done.out:
+        return ""
+    return f"at a terminal it made no product or did not say what it asks (rc={done.rc}); its own words are above"
+
+
+def _new(place: Path, url: str) -> tuple[Path, dict[str, str]]:
+    """A folder below `place` that names the product, and the environment of a person's shell there, with `place / "tmp"` for
+    temporary files."""
     repo, temporary = place / "myctl", place / "tmp"
     repo.mkdir(parents=True)
     temporary.mkdir()
@@ -251,12 +314,18 @@ def _tried(argv: list[str], place: Path, url: str) -> str:
     env = {name: value for name, value in without_python_paths().items() if not name.startswith(("DELIVERY_", "LAUNCH_"))}
     env |= {"DELIVERY_ROUTE": "venv", "PIP_INDEX_URL": f"{url}simple/", "PIP_EXTRA_INDEX_URL": "https://pypi.org/simple/",
             **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temporary))}
+    return repo, env
+
+
+def _tried(argv: list[str], place: Path, url: str) -> str:
+    """What went wrong with the line `argv` and the launcher in a new repository below `place`, or ""."""
+    repo, env = _new(place, url)
     launcher = ["cmd", "/c", "myctl.cmd", "help"] if os.name == "nt" else ["./myctl.sh", "help"]
     for what, words in (("git init", ["git", "init", "-q"]), ("the line", argv), ("the launcher", launcher)):
         done = run(words, cwd=str(repo), env=env, inherit=False, timeout=CHECK_TIMEOUT_S, terminal=False)
         print(done.out + done.err, flush=True)
         if not done.ok:
             return f"{what} failed (rc={done.rc}); its own words are above"
-        if words is argv and (left := [each.name for each in temporary.iterdir()]):
+        if words is argv and (left := [each.name for each in (place / "tmp").iterdir()]):
             return f"the line left {', '.join(left)} in the temporary folder"
     return "" if "myctl" in done.out else "the launcher ran and named no myctl"

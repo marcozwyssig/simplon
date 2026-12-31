@@ -654,6 +654,9 @@ manifest_code typeOf ComponentCode {
   module m_manifest_deliverymodel typeOf Module {
     path = "manifest.deliverymodel"
   }
+  module m_manifest_startchoices typeOf Module {
+    path = "manifest.startchoices"
+  }
   module m_manifest_starter typeOf Module {
     path = "manifest.starter"
   }
@@ -784,6 +787,9 @@ adapters_code typeOf ComponentCode {
   }
   module m_adapters_modelstart typeOf Module {
     path = "adapters.modelstart"
+  }
+  module m_adapters_startimage typeOf Module {
+    path = "adapters.startimage"
   }
   module m_adapters_nexusproxy typeOf Module {
     path = "adapters.nexusproxy"
@@ -1163,6 +1169,12 @@ cli_code typeOf ComponentCode {
   layer = 6
   module m_cli___init__ typeOf Module {
     path = "cli.__init__"
+  }
+  module m_cli_start typeOf Module {
+    path = "cli.start"
+  }
+  module m_cli_startdialog typeOf Module {
+    path = "cli.startdialog"
   }
   module m_cli_bootstrap typeOf Module {
     path = "cli.bootstrap"

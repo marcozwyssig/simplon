@@ -397,8 +397,8 @@ def test_the_hosted_suite_job_can_run_linux_arm64_before_the_suite():
     assert "arm64" in step["with"]["platforms"]
 
 
-def test_ci_runs_on_ghr8():
-    """si#863: the main job runs where `self-build` ran, on ghr-8, named by the top-level `runner:`. ghr-8 is an
+def test_ci_runs_on_simplons_own_runner():
+    """si#863: the main job runs where `self-build` ran, on the machine labelled `simplon` (si#1468). It is an
     LXC container (Marco, 2026-11-25), so its kind `self-hosted-container` registers no emulation (#722): the
     job has no QEMU step and its note names `test simplon` as the leaf that needs one registered by hand. It
     reaches docker through the bootstrap, as every self-hosted kind does."""
@@ -407,7 +407,7 @@ def test_ci_runs_on_ghr8():
                                                 kind="self-hosted-container"))
     text = _flat(_committed_text("ci.yml"))
 
-    assert job["runs-on"] == "ghr-8"
+    assert job["runs-on"] == "simplon"
     assert job["env"]["DELIVERY_DOCKER_BOOTSTRAP"] == "1"
     assert not any(step.get("uses", "").startswith("docker/setup-qemu-action@") for step in job["steps"])
     assert gap in text
@@ -496,7 +496,7 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
     assert "test simplon-acceptance" not in leaves
     assert f"# `test simplon-acceptance` - {cipipeline.ATTENDED}" in rendered
     assert "workflows" not in data or "ci" not in data["workflows"]
-    assert job["runs-on"] == "ghr-8"
+    assert job["runs-on"] == "simplon"
     # The gate (spec 5.2): on ghr-8 simplon places the docker probe and the disk preflight (and, since si#1003, no
     # install step: it names no `ci: prepare:`), the first leaf waits on them by GitHub's default, every later one
     # runs unless cancelled or a preparation went red, the report always.

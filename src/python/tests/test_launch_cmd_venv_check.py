@@ -302,6 +302,22 @@ def test_every_stamp_of_an_install_by_checksum_is_the_copy_made_before_it(tmp_pa
     assert not [line for line in shell if line.startswith("cp ") or "|| cp " in line]
 
 
+def test_the_batch_launcher_drops_the_stamps_of_another_image_and_names_its_own(tmp_path):
+    """Text only: there is no Windows here. `test_launch_container` drives the same rule in the shell launcher (si#1429)."""
+    # arrange
+    lines = _cmd(tmp_path)
+    place = "%CDEPS%\\.deps-image"
+    dropped = lines.index('if not "%DEPS_IMAGE%"=="%KERNEL_IMAGE%" del /q "%CDEPS%\\.deps-hashed" "%CDEPS%\\.deps-stamp" 2>nul')
+    named = lines.index(f'>"{place}" echo %KERNEL_IMAGE%')
+
+    # assert: read outside every block, where cmd.exe fills a variable in line by line, and before either check
+    assert lines[dropped - 2:dropped] == ['set "DEPS_IMAGE="', f'if exist "{place}" for /f "usebackq delims=" %%L in ("{place}") '
+                                          'do set "DEPS_IMAGE=%%L"']
+    assert dropped < min(i for i, line in enumerate(lines) if "getmtime" in line and '"%CDEPS%"' in line)
+    # and written after the check for a shadowing simplon, before the stamp
+    assert launchers.USERBASE_CHECK in lines[named - 2] and launchers.STAMP in lines[named + 1]
+
+
 @pytest.mark.parametrize(("how", "there"), [(".deps-hashed", {".deps-hashed": "one"}),
                                             (".deps-stamp", {".deps-stamp": "", launchers.INSTALLING: "one"})])
 def test_the_stamp_the_batch_launcher_writes(tmp_path, how, there):

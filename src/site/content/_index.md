@@ -35,7 +35,7 @@ In the git repository of your product (new? `git init myctl; cd myctl`):
 
 {{< install >}}
 
-<a class="hx:text-primary-600 hx:underline" href="how/getting-started/">Read the script first, or install with pipx or Homebrew</a>
+<a class="hx:text-primary-600 hx:underline" href="how/getting-started/">Read the script first, be asked with <code>--ask</code>, or install with pipx or Homebrew</a>
 
 </div>
 

@@ -23,6 +23,50 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.102.0
+
+This is M5.4. A product that exists has to do nothing but set the pin, unless it runs on the container route and its `requirements.txt` does not
+name simplon: see the kernel image below.
+
+**`simplon init` can make an application** (si#1461). `simplon init <name> --start <image>` takes the questions and the files from an image, adds the launchers, runs the
+commands that finish the product, and stages the result in git without a commit. At a terminal it asks; elsewhere `--answer`, `--answers`, `--replace` and `--package`
+answer, and `--questions` prints what there is to ask. Your folder is changed once, at the end, or not at all. simplon names one image, cleon-firn
+v0.11.0, which is private and for amd64 only. **A plain `simplon init` at a terminal now asks first**: Enter takes the empty product, as before. It is then also refused in a
+folder further down in a git repository. In a script and in CI nothing changes. The image runs without network and without access to your files, but the commands of the new product
+run on your machine: take an image of somebody you trust ([how](../../how/getting-started/#an-application-instead-of-an-empty-product)).
+
+**The one-line installer takes `--ask` and `--start`** (si#1461). With `--ask` it reads the answers from the terminal, though the script comes through the pipe. Without it
+the line asks nothing, as before. Both need Python 3.11 or newer on the machine. Answering at a terminal is tested on Linux.
+
+**`CLAUDE.md` gets the rules for milestones, tickets and releases** (si#1463). They stand in the central part, so the next `support claude md` of a product with the `claude`
+toolchain shows a difference there. Commit it; a product's own rules in its own region still win.
+
+**`deploy carrier` runs Pulumi 3.284.0** (si#1473), up from 3.262.0, so its warning about a new version is gone until Pulumi has a newer one. Nothing to do: a carrier made
+before goes on, and a run without changes leaves it as it is. Such a run still writes the state under `deploy/carriers`, as every run does, and this one says the new version
+in it: commit it. 3.262.0 reads that state too. Tested against a stand-in of Proxmox, not a real one.
+
+**The kernel image runs Python 3.14 instead of 3.12** (si#1474), the version simplon's CI tests on. It matters on the container route only, where the packages of
+your `requirements.txt` stand in `build/container/python`, in a folder that has the Python version in its name. simplon itself still runs on Python 3.11 and newer.
+
+- **Your `requirements.txt` names simplon**: nothing to do. The new pin makes the launcher install again.
+- **It does not, and only `deploy/image/image.pin` moves**: a launcher from before this release does not install again, and a command that needs one of your
+  packages ends with `ModuleNotFoundError`. Once, after you moved the pin: delete `build/container/python`, run `./<product>.sh support launchers`, and commit the
+  launchers. Another checkout that gets both files with one pull has nothing to do.
+- **A package of yours that has no wheel for Python 3.14** is red at the install. The image holds no compiler: take a version that has one.
+
+**Another kernel image makes the launcher install again** (si#1429), on the container route and also when nothing but the image changed. Before, the packages of the
+old image stayed in use. The new launchers do so by themselves, and once more on the first run after they are written, which takes some seconds. An image of your own that
+you build again under the same name is not noticed: delete `build/container/python` then.
+
+**simplon's own runner is asked for by the project's name** (si#1468). A product has nothing to do.
+
+**`support runner disk-cleanup` removes what pytest gave up** (si#1480). pytest renames an old run to `garbage-<id>` before it deletes it, and a deletion that did
+not get through left it in `/tmp` for good, until no job found room there. They go at the end of the next job now, whatever their age. One file
+of another user, as a container leaves it, no longer stops the removal of the rest. Nothing to do.
+
+**Also in this release:** the kernel pins its own 0.101.0 image (#1477). The fixes of 0.101.0 for `deploy carrier` (si#1472) and for
+Python 3.11 (si#1470) are in here unchanged.
+
 ## 0.101.0
 
 This is M5.3.

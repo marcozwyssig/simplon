@@ -57,7 +57,7 @@ IMAGES: Mapping[str, str] = {
     "nexus": "sonatype/nexus3:3.99.2@sha256:a42004464801b1d873efade58fc8b9a974bd2855362b0fd034eed9102a92c94b",
     "portainer": "portainer/portainer-ce:2.45.0",
     "postgres": "postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
-    "pulumi": "pulumi/pulumi-python:3.262.0@sha256:2151f086158d82034f869443e1514c48d7be515a9341cd85a1a525e2999d0ea4",
+    "pulumi": "pulumi/pulumi-python:3.284.0@sha256:1f59439005161ae8db0872a199a21674566398d594fc2fe347da949f22df6994",
     "traefik": "traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09",
 }
 

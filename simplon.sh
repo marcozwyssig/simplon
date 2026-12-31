@@ -462,6 +462,13 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     # THE PRODUCT'S DEPENDENCIES, installed on the same condition the venv route uses: only when
     # requirements.txt or its lock is newer than the last successful install. The stamp is on the host side of
     # the mount, so this comparison costs no container at all on the normal run.
+    #
+    # AND WHEN THE IMAGE IS ANOTHER ONE (si#1429): an install leaves to the image what the image holds, and goes where that
+    # image's Python looks, so under another image it proves nothing. .deps-image names the image it was made under, and the
+    # stamps go when that is not this one; a folder of an older launcher has no such file and is due once. By the name and
+    # not by the time of image.pin, which a git checkout sets anew. An image built again under the same name is not seen.
+    [ "$(cat "$CDEPS/.deps-image" 2>/dev/null | tr -d '[:space:]')" = "$KERNEL_IMAGE" ] \
+        || rm -f "$CDEPS/.deps-hashed" "$CDEPS/.deps-stamp"
     if [ -f "$LOCK" ] && [ -e "$CDEPS" ] && _install_due "$CDEPS"; then
         # What the image itself brings is there either way.
         _make_room "$CDEPS" "${DOCKER_RUN[@]}" --name "$(_launch_name)" "$KERNEL_IMAGE" \
@@ -499,6 +506,8 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         "${DOCKER_RUN[@]}" --name "$(_launch_name)" "$KERNEL_IMAGE" \
             python -I -c "import sys,sysconfig; from importlib import metadata as m; ub,req,pin,prod=sys.argv[1:5]; site=sysconfig.get_path('purelib','posix_user',{'userbase':ub}); found=[d for d in m.distributions(path=[site]) if (d.metadata['Name'] or '').lower()=='simplon']; own=m.version('simplon'); bad=[d.version for d in found if not d.version==own and not 'editable' in (d.read_text('direct_url.json') or '')]; bad and print(prod+': '+req+' pins simplon '+bad[0]+', and pip installed it over the simplon '+own+' the kernel image carries ('+pin+'), so every command would run '+bad[0]+' - make the simplon pin there and the image in that file agree, and run again.',file=sys.stderr); sys.exit(2 if bad else 0)" /src/build/container/python \
                 "${REQ#"$ROOT/"}" "${LAUNCH_IMAGE_PIN#"$ROOT/"}" "$LAUNCH_PRODUCT" || exit 2
+        # Before the stamp, which is what says that the install is good.
+        printf '%s\n' "$KERNEL_IMAGE" > "$CDEPS/.deps-image"
         if [ "$_how" = .deps-stamp ]; then
             touch "$CDEPS/.deps-stamp"
         else
