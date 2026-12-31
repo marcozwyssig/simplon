@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 762 | nothing - the declaration had no working meaning |
+| diagnosis | 766 | nothing - the declaration had no working meaning |
 | expression rule | 111 | something it could otherwise have said |
-| **all load-time refusals** | **873** | |
+| **all load-time refusals** | **877** | |
+
+si#1469 added five diagnoses around `flow:` and struck one. A stage without a version is no longer refused: it is started by hand. The new
+ones: a `depends_on:` that names no command, one where nobody can say whether anything runs there yet, a product without the command that asks
+it, a value whose name GitHub does not take, and an input of the product by the name of one the kernel writes.
 
 si#1296 added two diagnoses: `test:denylist` over an artifact that `artifacts:` does not declare, and over one that has nothing on this
 machine to read.

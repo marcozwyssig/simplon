@@ -2719,13 +2719,89 @@ on a dry run, with a token that may start workflows (`actions: write`) and nothi
 because GitHub starts no workflow for an event the run's own `GITHUB_TOKEN` created, the pushed tag or a
 GitHub Release included - a rollout on `push: tags` or `release: published` would never hear of this
 release. An `on:` you write is kept, and the dispatch is added beside it. Without a derived release there
-is nothing to dispatch from, so the rollout writes `on:` itself.
+is nothing to dispatch from, so a rollout with stages that start on their own writes `on:` itself. The `rollout`
+job runs on the machine your release runs on (si#1469).
 
 **Two declarations, because they answer two questions.** The environment says **what** it receives, with
 `deploys:` — `latest` for the newest published version, or a pinned tag. The flow says in **which order**
 environments are reached and which stage a person releases. A staging instance wants the newest
 publication and a production one wants a chosen tag, and that is true however the rollout is triggered;
 putting the version in the flow as well would give one truth two homes.
+
+**An environment without `deploys:` is started by hand** (si#1469). The release never starts its stage. A person does,
+under Actions, the rollout workflow, *Run workflow*, with the environment and the version, or on the command line:
+
+```sh
+gh workflow run rollout.yml --ref v1.4.0 -f environment=prod -f version=v1.4.0
+```
+
+Only that stage runs then. Start it on the version's tag, as above: the checkout the job deploys from is the branch or
+tag it was started on. Started without an environment, the run is the one the release starts: every stage with
+`deploys:`, in order.
+
+**`depends_on:` names what must succeed before a stage deploys** (si#1469), a list of your own commands:
+
+```yaml
+cd:
+  environments:
+    test: { backend: portainer, carrier: haus, stack: app-test, compose: compose.yml, deploys: latest }
+    prod: { backend: portainer, carrier: haus, stack: app-prod, compose: compose.yml, required: [APP_HOST, DB_PASSWORD], secret: [DB_PASSWORD] }
+  deploy:
+    tasks:
+      up: { command: "deploy:up" }
+      version: { command: "deploy:version" }
+      snapshot: { command: "deploy:run", with: { service: backend, argv: [backup] } }
+
+workflows:
+  rollout:
+    runner: { kind: github-ubuntu }
+    flow:
+      - { to: test }
+      - { to: prod, depends_on: [deploy snapshot] }
+```
+
+In a firn model a stage is an object of its own:
+
+```firn
+workflows {
+  entry rollout {
+    flow {
+      to = "test"
+    }
+    flow {
+      to = "prod"
+      depends_on = "deploy snapshot"
+    }
+    entry runner {
+      entry kind {
+        text = "github-ubuntu"
+      }
+    }
+  }
+}
+```
+
+The commands run in the stage's own job, in the order written, for the stage's environment. A red one stops the stage,
+so nothing is deployed. At the very first rollout nothing runs there yet: they are skipped, and the run says so. The job
+asks `deploy:version` for that, which is why the product has to have that command, and the environment
+`backend: portainer`. A Portainer that does not answer, or a stack whose last deployment failed, is no first rollout: the
+stage is red.
+
+**The values a stage reads come from the repository's settings** (si#1469). The names are derived from the manifest: the
+environment's `required:` and `optional:`, the carrier's `url_from:` and the repository's `credential_from:`. Under
+Settings, *Secrets and variables*, *Actions*, a name that is secret belongs under Secrets and any other under
+Variables. For `prod` above, with `url_from: HAUS`:
+
+| kind | names |
+|---|---|
+| secrets | `HAUS_TOKEN`, `DB_PASSWORD` |
+| variables | `HAUS_URL`, `APP_HOST` |
+
+Each job gets the names of its own environment only. A step before the first stage names every one that is missing, for all
+stages the release starts. A stage started by hand and a stage with `approval: true` check their own, since the values of
+the latter may stand in GitHub's `environment:`, where only its own job reads them. An `optional:` name, the carrier's
+own ghcr.io login (`HAUS_GHCR_USER`, `HAUS_GHCR_PASSWORD`) and `HAUS_INSECURE` are passed and may be missing. A name that
+begins with `GITHUB_` is refused, because GitHub takes none.
 
 What comes out is `deploy-test` and `deploy-prod`, the second with `needs: deploy-test` — chained rather
 than merely ordered in the file, because **GitHub runs jobs in parallel unless told otherwise** and a
@@ -2737,12 +2813,10 @@ account configures required reviewers, wait timers and the secrets that stage ma
 an account setting, and it is the only half that can be changed without a commit.
 
 {{< callout type="warning" >}}
-**The version is a literal, and that is a security property rather than a simplification.** It comes from
-`deploys:` in your manifest, so the kernel writes `deploy up --version 1.4.0` with a value nobody outside
-the repository chose. The obvious alternative — a `workflow_dispatch` input interpolated into the command
-— is the classic Actions script injection, in a job holding deployment credentials, emitted by the
-kernel on your behalf. A product that wants a person to choose the version at dispatch can still do it,
-in a `jobs:` block of its own, where the hazard is visible in its own file.
+**No version is ever written into a script by GitHub.** One from `deploys:` is a literal in your manifest, so the kernel
+writes `deploy up --version 1.4.0`. One a person types for a stage by hand reaches the command through the environment
+alone (`--version "$ROLLOUT_VERSION"`), and the job's first step of its own checks that it is a release version,
+`1.4.0` or `v1.4.0`, before anything reads it.
 {{< /callout >}}
 
 **Your own jobs stand beside it.** A workflow may declare `flow:` and `jobs:` together — the generated
@@ -2776,7 +2850,7 @@ minutes into a job.
 The step renders as `./<product>.sh release tag -- "$RELEASE_VERSION"`: GitHub writes nothing into the
 script, the shell expands the variable, and the double quotes keep whatever a person typed one
 argument. Writing `${{ inputs.version }}` into `params:` would put the input into the script itself,
-which is the injection the callout above declines. A plain `$RELEASE_VERSION` value would not work
+which the callout above rules out. A plain `$RELEASE_VERSION` value would not work
 either: it is quoted like any literal and reaches the command as those characters.
 
 A variable an `env:` of the step, its job or the workflow sets, or one GitHub sets itself (`GITHUB_*`,

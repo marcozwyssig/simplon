@@ -347,12 +347,22 @@ def start(ctx: typer.Context) -> int:
     return _operate(ctx.command_path or START_COMMAND, portainer.start)
 
 
-def version(ctx: typer.Context) -> int:
-    """Print the version the environment's stack runs, read from the stack's own `SIMPLON_VERSION`."""
+#: What `deploy:version --or-none` prints where there is no stack.
+NOTHING_RUNS = "none"
+
+
+def version(ctx: typer.Context, or_none: bool = False) -> int:
+    """Print the version the environment's stack runs, read from the stack's own `SIMPLON_VERSION`.
+
+    `or_none` makes "there is no stack" an answer rather than a refusal (si#1469), for a rollout that has to tell its
+    first run from a later one. A Portainer that did not answer is red with it as without it."""
     where = ctx.command_path or "deploy:version"
     env, target = _portainer_target(where)
     try:
         stack = portainer.find_stack(target)
+        if stack is None and or_none:
+            print(NOTHING_RUNS)
+            return 0
         if stack is None:
             raise portainer.PortainerError(
                 f"there is no stack named '{target.stack_name}' on endpoint {target.endpoint_id}, so no "
@@ -458,9 +468,12 @@ def variables_read(data: Mapping[str, object], command: str) -> tuple[str, ...]:
     return tuple(variable_roles(data, command))
 
 
-def variable_roles(data: Mapping[str, object], command: str) -> dict[str, str]:
+def variable_roles(data: Mapping[str, object], command: str, environment: str = "") -> dict[str, str]:
     """`variables_read`, each name with its role (si#833): what the reader that spells the name says about
-    whether its value is secret. A reader cannot hand the launcher a name without saying which it is."""
+    whether its value is secret. A reader cannot hand the launcher a name without saying which it is.
+
+    `environment` narrows a deploy command's names to one environment's (si#1469): a rollout's stage runs for that one
+    alone, where a launcher is rendered for all of them."""
     if command == manifest_load.FETCH:
         # si#1057: for the launcher's list alone. What the command keeps is on it already, as its own entry's name
         # (`load._reads_its_secret`). A name every launcher forwards stays off: listed, other commands would lose it.
@@ -492,6 +505,8 @@ def variable_roles(data: Mapping[str, object], command: str) -> dict[str, str]:
     carriers = carrierspec.declared(data)
     roles: dict[str, str] = {}
     for env in registry.environments.values():
+        if environment and env.name != environment:
+            continue
         if env.backend != portainer.BACKEND:
             # si#877: what the kernel cannot know about a backend it does not ship is what it reads beyond
             # its declaration. `required:`/`optional:` IS a declaration, given to the product's backend, so a
@@ -505,6 +520,16 @@ def variable_roles(data: Mapping[str, object], command: str) -> dict[str, str]:
             if roles.get(name) != secrets.SECRET:
                 roles[name] = role
     return roles
+
+
+def may_be_unset(data: Mapping[str, object], environment: str) -> set[str]:
+    """si#1469: which of `variable_roles`' names a command for `environment` runs without: its `optional:`, and what its
+    Portainer needs only sometimes. Every other name counts as needed, so a reader that gains one is asked for."""
+    env = environments.parse_data(data).environments[environment]
+    spare = {name for name in env.optional if name not in env.required}
+    if env.backend == portainer.BACKEND:
+        spare |= portainer.may_be_unset(env, carrierspec.declared(data))
+    return spare
 
 
 def _sets_also(data: Mapping[str, object], command: str) -> bool:

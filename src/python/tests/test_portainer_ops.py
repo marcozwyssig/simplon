@@ -397,3 +397,55 @@ def test_a_failed_deployment_is_reported_as_unsettled_and_without_a_record(monke
 
     # assert
     assert (found.record, found.settled, len(found.containers)) == (None, False, 1) and "failed" in found.note
+
+
+# --- si#1469: what a rollout asks and what it runs first -----------------------------------------------------------
+
+@pytest.mark.parametrize("stacks, said", [([], "none"), ([_stack(portainer.STATUS_UP)], "1.4.0"),
+                                          ([_stack(portainer.STATUS_INACTIVE)], "1.4.0")], ids=["none", "runs", "stopped"])
+def test_whether_a_version_runs_is_answered_where_nothing_does(monkeypatch, capsys, stacks, said) -> None:
+    # arrange
+    _portainer_env(monkeypatch, Recorder({"/stacks": stacks}))
+
+    # act
+    rc = deploy.version(_Ctx(), or_none=True)  # type: ignore[arg-type]
+
+    # assert
+    assert rc == 0 and capsys.readouterr().out.splitlines()[-1] == said
+
+
+def _silent(*_args, **_named) -> object:
+    raise portainer.PortainerError("Portainer did not answer")
+
+
+@pytest.mark.parametrize("answers", [_silent, Recorder({"/stacks": {"message": "not a list"}}),
+                                     Recorder({"/stacks": [_stack(portainer.STATUS_FAILED)]})],
+                         ids=["silent", "no-list", "failed-deployment"])
+def test_a_question_that_failed_is_never_the_answer_that_nothing_runs(monkeypatch, capsys, answers) -> None:
+    # arrange
+    _portainer_env(monkeypatch, answers)
+
+    # act / assert
+    with pytest.raises(context.TaskRefused):
+        deploy.version(_Ctx(), or_none=True)  # type: ignore[arg-type]
+    assert "none" not in capsys.readouterr().out.splitlines()
+
+
+def test_without_the_flag_no_stack_is_still_refused(monkeypatch) -> None:
+    # arrange
+    _portainer_env(monkeypatch, Recorder({"/stacks": []}))
+
+    # act / assert
+    with pytest.raises(context.TaskRefused, match="there is no stack named 'app-prod'"):
+        deploy.version(_Ctx())  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("answers", [_silent, Recorder({"/stacks": []}), Recorder({"/stacks": [_stack(portainer.STATUS_FAILED)]})],
+                         ids=["silent", "no-stack", "failed-deployment"])
+def test_a_one_off_that_never_started_is_refused_and_not_zero(monkeypatch, answers) -> None:
+    # arrange
+    _portainer_env(monkeypatch, answers)
+
+    # act / assert
+    with pytest.raises(context.TaskRefused):
+        deploy.run_once(_Ctx(), service="backend", argv=["backup"])  # type: ignore[arg-type]

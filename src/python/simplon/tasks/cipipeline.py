@@ -3817,8 +3817,13 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     workflow. The derived file stands where the entry stood, or after the declared ones."""
     from simplon.tasks import releasecells, releasepipeline  # they write their trigger with this module's `_on`
     entry = next((workflow for workflow in declared if workflow.key == workflowgen.RELEASE_KEY), None)
-    # si#786: the rollouts a derived release dispatches once it has published.
-    rollouts = [workflow for workflow in declared if workflow.generated and workflow.flow]
+    # An entry of the derived release with a `flow:` is that derivation's to refuse, so it is none of these.
+    flows = [workflow.key for workflow in declared if workflow.generated and workflow.flow
+             and not (workflow is entry and releasepipeline.release_tasks(manifest))]
+    declared = [releasepipeline.started_by_hand(workflow, data) if workflow.key in flows else workflow for workflow in declared]
+    # si#786: the rollouts a derived release dispatches once it has published; not one a person starts whole (si#1469).
+    rollouts = [workflow for workflow in declared if workflow.key in flows
+                and len(workflow.flow) > len(workflowgen.stages_by_hand(workflow, data))]
     # si#1286: or the release per platform, which owns release.yml the same way.
     cells = releasecells.declared(manifest)
     if not releasepipeline.release_tasks(manifest):

@@ -2633,6 +2633,11 @@ deploy_version typeOf simplon.pipeline.Command {
   help = "Print the version the environment's stack runs"
   details = "Read from the Portainer stack's SIMPLON_VERSION."
   unattended = true
+  // si#1469: a rollout with a `depends_on:` tells its first run from a later one with it.
+  params p_or_none typeOf simplon.pipeline.CommandParam {
+    key = "or_none"
+    help = "print `none` instead of failing when the environment has no stack yet"
+  }
 }
 
 // The shape of `docker compose run --rm --no-deps`. `extra` and `passthrough_args` are `toolchain:run`'s
