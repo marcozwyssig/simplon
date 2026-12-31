@@ -39,6 +39,8 @@ the line asks nothing, as before. Both need Python 3.11 or newer on the machine.
 **`CLAUDE.md` gets the rules for milestones, tickets and releases** (si#1463). They stand in the central part, so the next `support claude md` of a product with the `claude`
 toolchain shows a difference there. Commit it; a product's own rules in its own region still win.
 
+**simplon works on Python 3.11 again** (si#1470). Since 0.85.0 commands such as `support github workflows` ended there with a `SyntaxError`.
+
 **simplon's own runner is asked for by the project's name** (si#1468). A product has nothing to do.
 
 ## 0.101.0
