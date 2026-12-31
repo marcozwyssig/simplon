@@ -39,8 +39,6 @@ the line asks nothing, as before. Both need Python 3.11 or newer on the machine.
 **`CLAUDE.md` gets the rules for milestones, tickets and releases** (si#1463). They stand in the central part, so the next `support claude md` of a product with the `claude`
 toolchain shows a difference there. Commit it; a product's own rules in its own region still win.
 
-**simplon works on Python 3.11 again** (si#1470). Since 0.85.0 commands such as `support github workflows` ended there with a `SyntaxError`.
-
 **`deploy carrier` runs Pulumi 3.284.0** (si#1473), up from 3.262.0, so its warning about a new version is gone until Pulumi has a newer one. Nothing to do: a carrier made
 before goes on, and a run without changes leaves it as it is. Such a run still writes the state under `deploy/carriers`, as every run does, and this one says the new version
 in it: commit it. 3.262.0 reads that state too. Tested against a stand-in of Proxmox, not a real one.
