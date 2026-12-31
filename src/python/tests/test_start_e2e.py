@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+import packageindex
 import simplon
 import starterimage
 import typed
@@ -30,11 +31,6 @@ pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker answer
 
 ROOT = Path(__file__).resolve().parents[3]
 TITLE = "Kassenbuch \"Süd\" $HOME \\ `id`"
-
-
-class _Quiet(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format, *args):  # noqa: A002 - the base class's name for it
-        pass
 
 
 @pytest.fixture(scope="module")
@@ -50,9 +46,9 @@ def index(tmp_path_factory):
     subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", str(page), str(source)], check=True, timeout=600,
                    capture_output=True, env={**os.environ, "SETUPTOOLS_SCM_PRETEND_VERSION": bootstrap.released_pin(simplon.__version__)})
     wheel = homebrewformula.wheel_meta(homebrewformula.the_wheel(page))
-    # With the checksum, as PyPI's page has it: pip then takes this one of two files with one version.
+    # With the checksum, as PyPI's page has it.
     (page / "index.html").write_text(f'<a href="{wheel.filename}#sha256={wheel.sha256}">{wheel.filename}</a>', encoding="utf-8")
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(site)))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(packageindex.Index, directory=str(site)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_port}/simple/"
     server.shutdown()
@@ -83,7 +79,7 @@ def here(image, index, tmp_path):
     library.write_bytes(b"a wheel")
     env = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "DELIVERY_", "LAUNCH_"))}
     env |= {"PYTHONPATH": str(ROOT / "src" / "python"), "LAUNCH_ROOT": "/elsewhere", "LAUNCH_PRODUCT": "other", "DELIVERY_ROUTE": "container",
-            "VIRTUAL_ENV": "/elsewhere/venv", "PIP_INDEX_URL": index, "PIP_EXTRA_INDEX_URL": "https://pypi.org/simple/",
+            "VIRTUAL_ENV": "/elsewhere/venv", "PIP_INDEX_URL": index,
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
     return Here(tmp_path, env, ["--start", image, "--answer", f"title={TITLE}", "--answer", "login=gitlab", "--answer", "owner=acme",
                                 "--package", f"library={library}", "--replace", f"librarySha256={hashlib.sha256(b'a wheel').hexdigest()}"])

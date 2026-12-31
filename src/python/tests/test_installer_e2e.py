@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+import packageindex
 import starterimage
 import typed
 from conftest import docker_is_usable
@@ -50,11 +51,6 @@ class Served:
 
     def __init__(self, directory: Path, url: str) -> None:
         self.directory, self.url = directory, url
-
-
-class _Quiet(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format, *args):  # noqa: A002 - the base class's name for it
-        pass
 
 
 @pytest.fixture(scope="module")
@@ -98,7 +94,7 @@ def served(tmp_path_factory, images):
                    capture_output=True, env={**os.environ, "SETUPTOOLS_SCM_PRETEND_VERSION": bootstrap.released_pin(simplon.__version__)})
     wheel = homebrewformula.wheel_meta(homebrewformula.the_wheel(index))
     def listed(directory: Path, held: "homebrewformula.WheelMeta") -> None:
-        """A page with the checksum, as PyPI's has it: pip then takes this one of two files with one version."""
+        """A page with the checksum, as PyPI's has it."""
         link = f'<a href="{held.filename}#sha256={held.sha256}">{held.filename}</a>'
         (directory / "index.html").write_text(link, encoding="utf-8")
     listed(index, wheel)
@@ -106,7 +102,7 @@ def served(tmp_path_factory, images):
     version = f"v{wheel.version}"
     released = f"{context.KERNEL_REPOSITORY}:{version}"
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(_Quiet, directory=str(site)))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(packageindex.Index, directory=str(site)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/"
 
@@ -147,7 +143,7 @@ def on(images, served):
         shell = ["pwsh", "-NoProfile", "-NonInteractive", "-c"] if machine == "powershell" else ["sh", "-c"]
         return subprocess.run(
             ["docker", "run", "--rm", "--init", "--network", "host", "-e", f"PIP_INDEX_URL={served.url}simple/",
-             "-e", "PIP_EXTRA_INDEX_URL=https://pypi.org/simple/", "-e", f"LINE=curl -fsSL {served.url}{script}",
+             "-e", f"LINE=curl -fsSL {served.url}{script}",
              "-e", f"URL={served.url}", "-e", "LANG=C.UTF-8", *docker, images(machine), *shell, command],
             capture_output=True, text=True, errors="replace", timeout=600)
     return run
@@ -380,7 +376,7 @@ def at(images, served):
         shell = ["pwsh", "-NoProfile", "-c"] if machine == "powershell" else ["sh", "-c"]
         return typed.at_a_terminal(
             ["docker", "run", "--rm", "--init", "-it", "--network", "host", "-e", f"PIP_INDEX_URL={served.url}simple/",
-             "-e", "PIP_EXTRA_INDEX_URL=https://pypi.org/simple/", "-e", f"LINE=curl -fsSL {served.url}install.sh",
+             "-e", f"LINE=curl -fsSL {served.url}install.sh",
              "-e", f"URL={served.url}", "-e", "LANG=C.UTF-8", "-e", "TERM=dumb", *docker, images(machine), *shell, command],
             Path("/"), dict(os.environ), talk)
     return run
@@ -424,7 +420,7 @@ def _line_at_a_terminal(at, served, tmp_path: Path, machine: str, line: str, tal
     if machine != "host":
         return *at(machine, line, talk, *here), repo
     env = {name: value for name, value in os.environ.items() if not name.startswith(("DELIVERY_", "LAUNCH_", "GIT_", "PYTHON"))}
-    env |= {"PIP_INDEX_URL": f"{served.url}simple/", "PIP_EXTRA_INDEX_URL": "https://pypi.org/simple/"}
+    env |= {"PIP_INDEX_URL": f"{served.url}simple/"}
     return *typed.at_a_terminal(["sh", "-c", line], repo, env, talk), repo
 
 
