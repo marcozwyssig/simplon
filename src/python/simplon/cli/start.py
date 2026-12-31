@@ -78,15 +78,16 @@ _SHOWN = 30
 
 
 class Application(NamedTuple):
-    """What `--start <name>` and the first question offer: `image` is the one simplon names, by its digest, "" as long as there is none."""
+    """What `--start <name>` and the first question offer: `image` is the one simplon names, by its digest."""
 
     name: str
     label: str
     image: str
 
 
-#: NAMING THE IMAGE HERE IS ALL IT TAKES for a plain `simplon init` at a terminal to offer it.
-APPLICATION = Application("cleon-firn", "an application made with cleon-firn (private: needs access to its image)", "")
+#: The first cleon-firn that starts products as this simplon reads it. A newer one is tried with `init` before it stands here.
+APPLICATION = Application("cleon-firn", "an application made with cleon-firn (private: needs access to its image)",
+                          "ghcr.io/marcozwyssig/cleon-firn:v0.11.0@sha256:61ecd83fba4a87adc73eb00ad5a7c469aac2600b1d52d7472cfe5b00fa6914ff")
 
 
 class Options(NamedTuple):
@@ -105,15 +106,9 @@ class Made(NamedTuple):
     commands: frozenset[str]
 
 
-def chosen(product: str, target: Path, *, asked: bool) -> str | None:
-    """What a `simplon init` without `--start` makes: the name of the application, or None for the empty product. `asked` is `--ask`,
-    which wants an answer when there is nothing to ask. KeyboardInterrupt when the person stops,
-    StartRefused where neither may lie."""
-    if not APPLICATION.image:
-        if asked:
-            print("simplon init: there is nothing to ask, since this simplon names no application yet: it makes the empty product. "
-                  "--start <image> --ask asks what an image asks", file=sys.stderr)
-        return None
+def chosen(product: str, target: Path) -> str | None:
+    """What a `simplon init` without `--start` makes: the name of the application, or None for the empty product. KeyboardInterrupt
+    when the person stops, StartRefused where neither may lie."""
     if not startdialog.at_a_terminal():
         return None
     try:
@@ -225,8 +220,6 @@ def _image(start: str) -> str:
 def _asked(start: str) -> startchoices.Choices:
     """The choices of the image `start` names, which is loaded when it is not here."""
     image = _image(start)
-    if not image and start:
-        raise StartRefused(f"this simplon does not know which image of {start} to take: give one, --start <registry>/<repository>:<version>")
     if image.startswith("-"):
         raise StartRefused(f"--start: {image} is no image")
     try:

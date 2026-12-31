@@ -244,7 +244,6 @@ def test_an_option_nobody_can_read_is_refused_before_docker_is_asked(image, tmp_
 
 
 @pytest.mark.parametrize("name, says", [
-    ("cleon-firn", "does not know which image of cleon-firn to take: give one, --start <registry>/<repository>:<version>"),
     ("--privileged", "--start: --privileged is no image"), ("", "must pin a version"),
     ("registry.example/starter", "must pin a version"), ("registry.example/starter:latest", "moving tag 'latest'"),
 ])

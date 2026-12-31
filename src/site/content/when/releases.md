@@ -30,8 +30,9 @@ name simplon: see the kernel image below.
 
 **`simplon init` can make an application** (si#1461). `simplon init <name> --start <image>` takes the questions and the files from an image, adds the launchers, runs the
 commands that finish the product, and stages the result in git without a commit. At a terminal it asks; elsewhere `--answer`, `--answers`, `--replace` and `--package`
-answer, and `--questions` prints what there is to ask. Your folder is changed once, at the end, or not at all. simplon names no image of its own yet: a plain
-`simplon init` makes the empty product as before and asks nothing. The image runs without network and without access to your files, but the commands of the new product
+answer, and `--questions` prints what there is to ask. Your folder is changed once, at the end, or not at all. simplon names one image, cleon-firn
+v0.11.0, which is private and for amd64 only. **A plain `simplon init` at a terminal now asks first**: Enter takes the empty product, as before. It is then also refused in a
+folder further down in a git repository. In a script and in CI nothing changes. The image runs without network and without access to your files, but the commands of the new product
 run on your machine: take an image of somebody you trust ([how](../../how/getting-started/#an-application-instead-of-an-empty-product)).
 
 **The one-line installer takes `--ask` and `--start`** (si#1461). With `--ask` it reads the answers from the terminal, though the script comes through the pipe. Without it

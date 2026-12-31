@@ -137,8 +137,11 @@ wrote](../what-init-wrote/#the-orchestrator-block-is-a-parameter) says what move
 `simplon init <name> --start <image>` makes a whole application: an image holds the questions and makes the files, and simplon adds the launchers, runs the
 commands that finish the product, and stages the result in git without a commit. It needs git, docker, and Python 3.11 or newer.
 
-**simplon names no such image yet**, so a plain `simplon init` makes the empty product and asks nothing. With an image of your own:
+**simplon names one such image**, cleon-firn. It is private: you need a GitHub login that may read it, and `docker login ghcr.io`. It is built for amd64 only. At a
+terminal a plain `simplon init` asks first whether you want the empty product, which Enter takes, or this application. Elsewhere it makes the empty product and asks nothing.
+Written out, or with an image of your own:
 
+    simplon init myctl --start cleon-firn
     simplon init myctl --start registry.example/starter:1
 
 At a terminal it asks what no option answers, shows the answers and asks before it makes anything. Enter takes what stands in brackets, and Ctrl-C leaves the

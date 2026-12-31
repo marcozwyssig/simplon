@@ -463,11 +463,11 @@ REFUSED = "echo '--ask needs a terminal' >&2; exit 1"
 
 
 @pytest.mark.parametrize("without, with_one, said", [
-    (REFUSED, "echo there is nothing to ask; touch myctl.sh", ""), (REFUSED, "read x; echo 'What shall it be?'; touch myctl.sh", ""),
+    (REFUSED, "read x; echo 'What shall it be?'; touch myctl.sh", ""),
     ("touch myctl.sh", "true", "without a terminal it was not refused"), ("exit 1", "true", "without a terminal it was not refused"),
     ("touch left; " + REFUSED, "true", "without a terminal it was not refused"),
-    (REFUSED, "echo there is nothing to ask", "at a terminal it made no product"), (REFUSED, "touch myctl.sh", "at a terminal it made no product"),
-    (REFUSED, "echo there is nothing to ask; touch myctl.sh; exit 3", "at a terminal it made no product"),
+    (REFUSED, "echo 'What shall it be?'", "at a terminal it made no product"), (REFUSED, "touch myctl.sh", "at a terminal it made no product"),
+    (REFUSED, "echo 'What shall it be?'; touch myctl.sh; exit 3", "at a terminal it made no product"),
 ])
 def test_the_line_with_ask_is_only_green_when_it_was_refused_and_had_a_terminal(tmp_path, without, with_one, said):
     line = f"if [ -t 1 ] && (: </dev/tty); then {with_one}; else {without}; fi"

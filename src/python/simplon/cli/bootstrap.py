@@ -954,7 +954,7 @@ def main(argv: list[str] | None = None) -> int:
                               "LIBRARY is left out"))
     parser.add_argument("--start", default=None, metavar="IMAGE",
                         help=("make a whole new product out of an image that starts products (si#1461), finished by its own commands and "
-                              "staged. Take an image of somebody you trust: its commands run on this machine"))
+                              "staged: cleon-firn, or an image of your own. Take an image of somebody you trust: its commands run on this machine"))
     parser.add_argument("--answer", action="append", default=[], metavar="NAME=VALUE",
                         help="with --start: the answer to one of its questions; repeat it")
     parser.add_argument("--answers", default=None, metavar="FILE", help="with --start: answers from a file, one NAME=VALUE a line")
@@ -1023,7 +1023,7 @@ def main(argv: list[str] | None = None) -> int:
     # An option for the empty product is the answer to the question what it shall be.
     if args.start is None and not empty:
         try:
-            args.start = start.chosen(product, target, asked=args.ask)
+            args.start = start.chosen(product, target)
         except KeyboardInterrupt as stop:
             return start.stopped(stop)
         except start.StartRefused as why:

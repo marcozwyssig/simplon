@@ -31,6 +31,7 @@ import pytest
 
 import checkoutcopy
 from conftest import ROOT  # noqa: E402 - the one product-root anchor (si#283)
+from simplon.cli import start
 from simplon.kernel.run import without_python_paths
 from simplon.manifest import modelwords
 
@@ -170,12 +171,16 @@ ARCHITECTURE = re.compile(rb"\bpackage simplon\.(?:architecture|components|arc42
 
 def test_the_wheel_carries_nothing_that_needs_cleon_firn(wheel):
     """si#1418: simplon's own architecture is modelled with cleon-firn, which is private. A product gets none of it: not its
-    classes, not the model that uses them. The m2 library jar is packed from these same files."""
+    classes, not the model that uses them. The m2 library jar is packed from these same files. What `simplon init` offers names its
+    image (si#1461), once and in one file: nothing of it is there, and nothing else in the package needs it."""
     # arrange
-    archive = zipfile.ZipFile(wheel)
+    archive, offered = zipfile.ZipFile(wheel), f'"{start.APPLICATION.image}"'.encode()
+    texts = {name: archive.read(name) for name in archive.namelist()}
+    assert texts["simplon/cli/start.py"].count(offered) == 1
+    texts["simplon/cli/start.py"] = texts["simplon/cli/start.py"].replace(offered, b"")
 
     # act
-    found = sorted(name for name in archive.namelist() for text in [archive.read(name)]
+    found = sorted(name for name, text in texts.items()
                    if CLEON_FIRN.search(text) or name.startswith("simplon/m2/") and ARCHITECTURE.search(text))
 
     # assert

@@ -252,6 +252,23 @@ def check(wheel: str = "") -> int:
 #: A program at a terminal of its own, on Linux and macOS; what stands there comes out here.
 _AT_A_TERMINAL = "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))"
 
+#: A program in this process's console on Windows, and somebody who types Enter there every second until it ends. An INPUT_RECORD is
+#: a key that goes down (1) or up (0): the event's kind, padding, down, count, the key, its place, its character, no Shift or Ctrl.
+_ENTER_IN_A_CONSOLE = """
+import ctypes, struct, subprocess, sys, time
+api = ctypes.WinDLL("kernel32", use_last_error=True)
+api.CreateFileW.restype = ctypes.c_void_p
+console = ctypes.c_void_p(api.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None))
+enter = b"".join(struct.pack("<HxxiHHHHI", 1, down, 1, 0x0D, 0x1C, 0x0D, 0) for down in (1, 0))
+running = subprocess.Popen(sys.argv[1:])
+while running.poll() is None:
+    if not api.WriteConsoleInputW(console, enter, 2, ctypes.byref(ctypes.c_ulong())):
+        running.kill()
+        sys.exit(f"nobody can type in this console: error {ctypes.get_last_error()}")
+    time.sleep(1)
+sys.exit(running.returncode)
+"""
+
 
 def _asking(url: str) -> dict[str, list[str]]:
     """The line with `--ask`, by the name of the shell that runs it."""
@@ -272,17 +289,17 @@ def _asked(argv: list[str], place: Path, url: str) -> str:
         return f"without a terminal it was not refused, or not for that (rc={refused.rc}); its own words are above"
     if os.name == "nt":
         try:
-            ended = subprocess.run(argv, cwd=repo, env=env, timeout=CHECK_TIMEOUT_S,
+            ended = subprocess.run([sys.executable, "-c", _ENTER_IN_A_CONSOLE, *argv], cwd=repo, env=env, timeout=CHECK_TIMEOUT_S,
                                    creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0)).returncode
         except subprocess.TimeoutExpired:
             return f"it did not end within {CHECK_TIMEOUT_S} s in a console of its own"
         written = (repo / "myctl.cmd").is_file()
         return "" if ended == 0 and written else f"in a console of its own it ended with rc={ended}, and its words went with it"
-    # Enter, for the question a simplon that names an application asks first: it takes the empty product.
+    # Enter, for the first question: it takes the empty product.
     done = run([sys.executable, "-c", _AT_A_TERMINAL, *argv], cwd=str(repo), env=env, inherit=False, input_text="\n",
                timeout=CHECK_TIMEOUT_S, terminal=False)
     print(done.out + done.err, flush=True)
-    if done.ok and (repo / "myctl.sh").is_file() and ("there is nothing to ask" in done.out or "What shall it be?" in done.out):
+    if done.ok and (repo / "myctl.sh").is_file() and "What shall it be?" in done.out:
         return ""
     return f"at a terminal it made no product or did not say what it asks (rc={done.rc}); its own words are above"
 

@@ -387,12 +387,12 @@ def at(images, served):
     ("powershell", "& ([scriptblock]::Create((irm $env:URL/install.ps1))) myctl --dir . --ask"),
 ])
 def test_ask_brings_the_terminal_to_init_though_the_script_came_through_the_pipe(at, machine, line):
-    # act: this simplon names no image, so `init` says that there is nothing to ask, which it does at a terminal only
-    rc, said = at(machine, f"mkdir /myctl; cd /myctl; git init -q; {line}", [])
+    # act: Enter takes the empty product
+    rc, said = at(machine, f"mkdir /myctl; cd /myctl; git init -q; {line}", [("Choose [1]: ", "")])
 
     # assert
     assert rc == 0, said
-    assert "there is nothing to ask" in said and "Type next:  ./myctl.sh help" in said
+    assert "What shall it be?" in said and "Type next:  ./myctl.sh help" in said
 
 
 def test_powershell_refuses_ask_without_a_terminal_and_start_without_python(on):

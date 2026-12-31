@@ -2,6 +2,7 @@
 new product's commands are those of `test_start_command.py`. `test_start_e2e.py` has a real terminal. AAA throughout."""
 import io
 import json
+import re
 import subprocess
 
 import pytest
@@ -30,7 +31,7 @@ def types(image, monkeypatch):  # noqa: F811 - the fixture of the other module
 
 @pytest.fixture
 def named(monkeypatch):
-    """simplon as it will be once it names an image."""
+    """simplon with an image of the test's own in the place of the one it names."""
     monkeypatch.setattr(start, "APPLICATION", start.APPLICATION._replace(image=NAMED))
 
 
@@ -218,15 +219,8 @@ def test_a_ctrl_c_at_a_question_stops_and_leaves_nothing(types, named, tmp_path,
 EMPTY = "What shall it be?\n  1  an empty product: launchers, a manifest and the folders\n  2  an application made with cleon-firn"
 
 
-def test_as_long_as_no_image_is_named_a_plain_init_asks_nothing(types, tmp_path, capsys):
-    # act
-    types()
-    rc = _init("ledger")
-
-    # assert
-    said = capsys.readouterr()
-    assert start.APPLICATION.image == "" and rc == 0 and "What shall it be" not in said.out and "ask" not in said.err
-    assert (tmp_path / "ledger" / "ledger.yaml").is_file() and types.image.asked == []
+def test_the_image_simplon_names_is_one_version_by_its_digest():
+    assert re.fullmatch(r"ghcr\.io/marcozwyssig/cleon-firn:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", start.APPLICATION.image)
 
 
 def test_enter_gives_the_empty_product_as_without_a_question(types, named, tmp_path, capsys, monkeypatch):
@@ -299,14 +293,11 @@ def test_inside_a_repository_it_is_refused_before_the_first_question(types, name
     assert types.left() == "1\n" and types.image.asked == [] and [path.name for path in tmp_path.iterdir()] == [".git"]
 
 
-@pytest.mark.parametrize("is_named", [True, False])
-def test_a_plain_init_that_asks_nothing_makes_the_empty_product_inside_a_repository(types, tmp_path, monkeypatch, is_named):
+def test_a_plain_init_that_asks_nothing_makes_the_empty_product_inside_a_repository(types, named, tmp_path, monkeypatch):
     # arrange
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     types()
-    if is_named:
-        monkeypatch.setattr(start, "APPLICATION", start.APPLICATION._replace(image=NAMED))
-        monkeypatch.setattr(startdialog, "at_a_terminal", lambda: False)
+    monkeypatch.setattr(startdialog, "at_a_terminal", lambda: False)
 
     # act / assert: it makes no repository, so the one around it holds the product
     assert _init("ledger") == 0 and not (tmp_path / "ledger" / ".git").exists()
@@ -334,15 +325,6 @@ def test_ask_without_a_terminal_is_refused(types, named, tmp_path, capsys, monke
     assert _init("ledger", "--ask", *args) == 2
     assert "--ask needs a terminal to ask at, and there is none here. Nothing was written." in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == [] and types.image.asked == []
-
-
-def test_ask_says_when_there_is_nothing_to_ask(types, capsys):
-    # act
-    types()
-
-    # assert
-    assert _init("ledger", "--ask") == 0
-    assert "there is nothing to ask, since this simplon names no application yet: it makes the empty product" in capsys.readouterr().err
 
 
 def test_ask_asks_what_a_plain_init_asks(types, named, capsys):
