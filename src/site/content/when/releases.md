@@ -60,6 +60,10 @@ you build again under the same name is not noticed: delete `build/container/pyth
 
 **simplon's own runner is asked for by the project's name** (si#1468). A product has nothing to do.
 
+**`support runner disk-cleanup` removes what pytest gave up** (si#1480). pytest renames an old run to `garbage-<id>` before it deletes it, and a deletion that did
+not get through left it in `/tmp` for good, until no job found room there. They go at the end of the next job now, whatever their age. One file
+of another user, as a container leaves it, no longer stops the removal of the rest. Nothing to do.
+
 **Also in this release:** the kernel pins its own 0.101.0 image (#1477). The fixes of 0.101.0 for `deploy carrier` (si#1472) and for
 Python 3.11 (si#1470) are in here unchanged.
 

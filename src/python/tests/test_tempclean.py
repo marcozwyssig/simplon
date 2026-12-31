@@ -79,6 +79,18 @@ def test_in_pytests_directory_only_its_runs_go(tmp_path):
     assert not run.exists() and other.exists() and (runs / "pytest-7").exists()
 
 
+def test_a_run_pytest_gave_up_goes_however_young_it_is(tmp_path):
+    # arrange: a test may have left a time in the future there
+    runs = tmp_path / "pytest-of-ci"
+    given_up, elsewhere, young = _tree(runs, "garbage-1b2c"), _tree(tmp_path, "garbage-1b2c"), _tree(runs, "pytest-2")
+    for path in (given_up, given_up / "deep" / "file"):
+        os.utime(path, (time.time() + 10 * LATER, time.time() + 10 * LATER))
+
+    # act / assert
+    assert _clean(tmp_path, ahead=0).removed == 1
+    assert not given_up.exists() and elsewhere.exists() and young.exists()
+
+
 def test_the_pytest_directory_itself_stays_when_its_last_run_went(tmp_path):
     _tree(tmp_path / "pytest-of-ci", "pytest-1")
     assert _clean(tmp_path).removed == 1
@@ -137,20 +149,55 @@ def test_a_link_inside_an_old_entry_goes_and_what_it_points_at_stays(tmp_path):
 def test_what_could_not_be_removed_is_named(tmp_path, monkeypatch):
     _tree(tmp_path, "pip-unpack-abc")
 
-    def refuse(path):
-        raise PermissionError(13, "Permission denied", str(path))
+    def refuse(path, onerror):
+        onerror(os.unlink, str(path), (PermissionError, PermissionError(13, "Permission denied", str(path)), None))
     monkeypatch.setattr(tempclean.shutil, "rmtree", refuse)
     done = _clean(tmp_path)
     assert done.removed == 0
     assert len(done.failed) == 1 and "pip-unpack-abc" in done.failed[0][0] and done.failed[0][1] == "Permission denied"
 
 
+@pytest.mark.parametrize("anothers", [True, False])
+def test_one_file_that_refuses_keeps_nothing_else_there(tmp_path, monkeypatch, anothers):
+    """si#1480: a container leaves root's files in a run, and the first of them ended the removal of 200000 others."""
+    # arrange
+    entry = _tree(tmp_path / "pytest-of-ci", "garbage-1b2c", size=300_000)
+    for name in ("a", "z"):
+        (entry / name).mkdir()
+        (entry / name / "ours").write_bytes(b"x")
+    (entry / "m").mkdir()
+    (entry / "m" / "theirs").write_bytes(b"x")
+    real = os.unlink
+
+    def unlink(path, *, dir_fd=None):
+        if os.path.basename(path) == "theirs":
+            raise PermissionError(13, "Permission denied", path)
+        real(path, dir_fd=dir_fd)
+    monkeypatch.setattr(os, "unlink", unlink)
+    monkeypatch.setattr(tempclean, "_is_ours", lambda path: not (anothers and path.name == "theirs"))
+
+    # act
+    done = _clean(tmp_path)
+
+    # assert
+    assert [path.name for path in entry.rglob("*")] == ["m", "theirs"]
+    assert done.removed == 0 and done.freed >= 300_000
+    assert (done.left, done.failed) == (([(str(entry), tempclean.ANOTHERS)], []) if anothers else ([], [(str(entry), "Permission denied")]))
+
+
+def test_a_file_of_another_user_is_seen(tmp_path, monkeypatch):
+    entry = _tree(tmp_path, "pip-unpack-abc")
+    assert not tempclean._anothers(entry)
+    monkeypatch.setattr(tempclean.os, "getuid", lambda: os.stat(entry).st_uid + 1)
+    assert tempclean._anothers(entry)
+
+
 def test_an_entry_that_vanishes_meanwhile_is_no_failure(tmp_path, monkeypatch):
     """Another runner's cleanup on the same machine may be faster."""
     _tree(tmp_path, "pip-unpack-abc")
 
-    def gone(path):
-        raise FileNotFoundError(2, "No such file or directory", str(path))
+    def gone(path, onerror):
+        onerror(os.unlink, str(path), (FileNotFoundError, FileNotFoundError(2, "No such file or directory", str(path)), None))
     monkeypatch.setattr(tempclean.shutil, "rmtree", gone)
     assert _clean(tmp_path).failed == []
 
