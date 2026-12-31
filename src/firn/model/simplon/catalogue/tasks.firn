@@ -1179,6 +1179,20 @@ support_default_branch typeOf simplon.pipeline.Command {
   }
 }
 
+// si#1465: what GitHub asks before a workflow runs for a pull request from outside. OFFERED, NOT PLACED: it needs an
+// administrator's token, so in a workflow it is red by design, and a private product has no use for it.
+support_fork_approval typeOf simplon.pipeline.Command {
+  key = "support:fork-approval"
+  body = "simplon.tasks.forkapproval:check"
+  help = "Check that pull requests from outside wait for approval"
+  details = "For a public GitHub repository, before any workflow runs. Needs an administrator's login, so run it on your machine. --force sets it."
+  unattended = true
+  params p_force typeOf simplon.pipeline.CommandParam {
+    key = "force"
+    help = "set it on GitHub"
+  }
+}
+
 // --- docs: the documentation render ------------------------------------------------------------------
 // Placed as a COMMAND, not as a task in the `build` group above: it needs the product's pinned image tag
 // and a `docToolchainConfig.groovy` in the checkout, so a task declared here would die on its first

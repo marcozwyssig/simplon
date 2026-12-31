@@ -31,6 +31,10 @@ This is M5.5.
 list of over 100000 files, which a suite of some 18000 pytest tests leaves. The job stayed green and the report lacked its tests. Now each job hands on one archive. A job that ran and whose
 results did not arrive is also a warning on the run's page, with its name. Regenerate your workflows with `support github workflows` and commit the difference.
 
+**A public product can check that every pull request from outside waits for a maintainer** (si#1465) before a workflow runs. The command is `support:fork-approval`; place it
+in your manifest. It checks, and `--force` sets it. It needs an administrator's login, so it runs on your machine and not in a workflow
+([how](../../how/ci-hosts/#a-public-repository-asks-before-it-runs-anything-for-a-pull-request-from-outside-si1465)). A private product has nothing to do.
+
 **Also in this release:** the kernel pins its own 0.102.0 image (#1481).
 
 ## 0.102.0

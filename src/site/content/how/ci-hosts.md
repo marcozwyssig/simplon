@@ -295,6 +295,23 @@ the reap and the reclaim. The product writes nothing for it.
   step. The kernel's checkout takes the base commit there, but a product job that checks out the pull
   request's head itself on a self-hosted runner is not guarded.
 
+### A public repository asks before it runs anything for a pull request from outside (si#1465)
+
+The step above stands in the workflow file. GitHub's own setting stands outside it, and it decides whether a workflow runs at all
+before a maintainer approved the run. GitHub's default asks only at a person's first contribution. simplon wants it to ask
+every time:
+
+| `support:fork-approval` | |
+|---|---|
+| checks | the setting is `all_external_contributors` ("Require approval for all external contributors") |
+| `--force` | sets it |
+| a private repository | green: it does not apply |
+| the setting cannot be read | red, `NOT CHECKED`, with GitHub's words |
+
+**Run it on your machine**, logged in with `gh` as an administrator of the repository. A workflow's own token can never read the
+setting, so no workflow runs the check for you. A new repository starts with GitHub's default: run it once after you made one, or
+made one public.
+
 ## Verifying it
 
 ```bash

@@ -24,7 +24,7 @@ _simplon_nodes() {
         'build') _simplon_reply=('wheel' 'reference' 'acceptance' 'image' 'installer' 'install-lock' 'site' 'docs' 'homebrew-formula' 'model' 'architecture' 'architecture-decorate' 'm2-library' 'maven-pack') ;;
         'test') _simplon_reply=('simplon' 'typecheck-python' 'release-notes' 'report' 'model-output' 'architecture' 'generated' 'simplon-acceptance' 'image' 'installer' 'wheel' 'maven-m2' 'homebrew-formula' 'all' 'model' 'manifest-model') ;;
         'release') _simplon_reply=('check' 'notes' 'tag' 'maven' 'pypi' 'push-image' 'pin-pr' 'homebrew-tap' 'all') ;;
-        'support') _simplon_reply=('claude' 'firn' 'github' 'runner' 'git' 'tasks' 'manifest' 'model' 'install' 'sources' 'layout' 'toolchain' 'completion' 'launchers' 'doctor' 'workflows-census' 'pins') ;;
+        'support') _simplon_reply=('claude' 'firn' 'github' 'runner' 'git' 'tasks' 'manifest' 'model' 'install' 'sources' 'layout' 'toolchain' 'completion' 'launchers' 'doctor' 'workflows-census' 'pins' 'fork-approval') ;;
         'support.claude') _simplon_reply=('plugins' 'md') ;;
         'support.firn') _simplon_reply=('editor') ;;
         'support.github') _simplon_reply=('workflows') ;;

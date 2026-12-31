@@ -28,6 +28,8 @@ not its behaviour. One repository, `o/n`, and only the routes the adapters call:
                                              the head, as GitHub answers), PATCH /pulls/<n> changes title and body
     POST  /repos/o/n/branches/<b>/rename     rename `b` to the body's `new_name` (si#1020): 201, 404, 422;
                                              see `_rename`
+    GET, PUT /repos/o/n/actions/permissions/fork-pr-contributor-approval
+                                             `state["fork_approval"]` (si#1465)
     POST  /repos/o/n/check-runs              create a check run (si#1112): 201 with the body, an `id` and an
                                              `html_url`, kept in `state["check_runs"]`; 422 without `name` or
                                              `head_sha`, as GitHub answers a body missing a required field
@@ -295,6 +297,13 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                         "html_url": f"https://github.example/{REPO}/runs/{len(shared['check_runs']) + 1}"}
                 shared["check_runs"].append(made)
                 self._send(201, made)
+            elif rest == "/actions/permissions/fork-pr-contributor-approval" and method in ("GET", "PUT"):
+                if method == "PUT":
+                    shared["fork_approval"] = body["approval_policy"]
+                    self.send_response(204)
+                    self.end_headers()
+                else:
+                    self._send(200, {"approval_policy": shared["fork_approval"]})
             elif method == "POST" and rest.startswith("/branches/") and rest.endswith("/rename"):
                 assert isinstance(body, dict)
                 self._rename(unquote(rest[len("/branches/"):-len("/rename")]), body["new_name"])

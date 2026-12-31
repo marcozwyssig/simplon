@@ -834,6 +834,10 @@ Run it logged in to gh as the owner of the repositories. The table is written to
     run pins typeOf Task {
       command = support_pins
     }
+    // si#1465: simplon is public. By hand, by an administrator: a workflow's token cannot read the setting.
+    run fork-approval typeOf Task {
+      command = support_fork_approval
+    }
     // si#1194: the CI-host commands have their own coordinates, `runner:*`, and their own shelf, `support runner`,
     // which the catalogue declares with help and no command. Each is placed here by hand, for the reasons below.
     group runner typeOf Group {

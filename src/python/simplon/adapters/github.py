@@ -451,6 +451,25 @@ def rename_branch(repo: Repository, branch: str, new_name: str) -> None:
         raise Unanswered(f"could not ask GitHub to rename {branch}: {unreachable}") from None
 
 
+def fork_approval(repo: Repository, wanted: str = "") -> str:
+    """Whose pull requests from outside wait for a maintainer before a workflow runs (si#1465), GitHub's `approval_policy`;
+    `wanted` sets it first. It belongs to the administration of a repository, which no `permissions:` key of a workflow
+    gives, so a run's own token is refused. Every refusal is Unanswered with GitHub's words."""
+    url = f"{repo.url}/actions/permissions/fork-pr-contributor-approval"
+    try:
+        if wanted:
+            repo.requester.requestJsonAndCheck("PUT", url, input={"approval_policy": wanted})
+        _, answer = repo.requester.requestJsonAndCheck("GET", url)
+    except GithubException as refused:
+        raise Unanswered(f"GitHub refused the setting on pull requests from outside: {said(refused)}") from None
+    except requests.exceptions.RequestException as unreachable:
+        raise Unanswered(f"could not ask for the setting on pull requests from outside: {unreachable}") from None
+    policy = answer.get("approval_policy") if isinstance(answer, dict) else None
+    if not isinstance(policy, str) or not policy:
+        raise Unanswered("GitHub's answer on pull requests from outside names no approval_policy")
+    return policy
+
+
 def check_run(repo: Repository, name: str, head_sha: str, conclusion: str, title: str, summary: str,
               text: str) -> str:
     """`POST /repos/{owner}/{repo}/check-runs` (si#1112): one completed check run named `name` on `head_sha`, with
