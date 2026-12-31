@@ -1060,7 +1060,7 @@ def test_a_part_longer_than_the_object_does_not_wedge_the_download_forever(
 
 def test_without_resume_nothing_survives_a_failed_download(base, tmp_path, versioned):
     """The promise si#142 made and si#176 may not quietly withdraw. `resume` is opt-in precisely so the
-    three call sites this kernel has - a docker bundle, an oras archive, `get-pip.py`, all small - keep
+    three call sites this kernel has - a docker bundle, an oras archive, a pip wheel, all small - keep
     the behaviour they were given: a failure leaves the destination directory as it found it.
     """
     # act

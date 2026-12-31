@@ -6,6 +6,7 @@ operating system, and it only shows up on the one nobody develops on.
 import re
 from pathlib import Path
 
+from simplon.adapters import pyvenv
 from simplon.cli import bootstrap
 
 VARS = ("LAUNCH_PRODUCT", "LAUNCH_ROOT", "LAUNCH_ORCH_DIR", "LAUNCH_MODULE")
@@ -90,10 +91,10 @@ def test_the_sh_shim_can_provision_a_python_that_cannot_make_venvs(tmp_path):
     bootstrap.write("democtl", tmp_path)
     sh = (tmp_path / "democtl.sh").read_text()
 
-    assert "python3 -m ensurepip --version" in sh, "no ensurepip probe"
+    assert '"$HOST_PYTHON" -m ensurepip --version' in sh, "no ensurepip probe"
     assert "python%d.%d-venv" in sh, "the apt install is not interpreter-matched"
     assert "sudo -n true" in sh, "a non-root apt host has no non-interactive path"
-    assert "get-pip.py" in sh, "no fallback for a host with neither root nor apt"
+    assert pyvenv.PIP_WHEEL in sh, "no fallback for a host with neither root nor apt"
     # The diagnostic is the point of the fallback branch: a CI log has to answer why the apt
     # path was skipped without anyone getting onto the host.
     assert "uid=%s apt=%s sudo=%s" in sh, "the fallback does not say why apt was skipped"

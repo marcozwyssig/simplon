@@ -621,7 +621,7 @@ if ! _venv_is_whole; then
         # diagnostic names WHY the apt path was skipped, so a CI log answers that
         # question on its own, without anyone getting onto the host.
         if ! "$HOST_PYTHON" -m ensurepip --version >/dev/null 2>&1; then
-            printf '%s: ensurepip still missing (uid=%s apt=%s sudo=%s); bootstrapping pip via get-pip.py\n' \
+            printf '%s: ensurepip still missing (uid=%s apt=%s sudo=%s); loading a pinned pip\n' \
                 "$LAUNCH_PRODUCT" \
                 "$(id -u)" \
                 "$(command -v apt-get >/dev/null 2>&1 && echo yes || echo no)" \
@@ -634,12 +634,13 @@ if ! _venv_is_whole; then
         # Create the venv shell without pip, then fetch pip straight into it.
         # Unprivileged, and works on any host with network access.
         "$HOST_PYTHON" -m venv --without-pip "$VENV"
-        # ONE get-pip.py, at a fixed address and with its sha256 (si#1399): a file with another sum is
-        # refused by name and never run. Loaded by this host's python, so it needs no curl.
-        "${PIP_ENV[@]}" "$HOST_PYTHON" -I -c "{{ get_pip }}" "$LAUNCH_PRODUCT" "$VENV/get-pip.py" \
-            && "${PIP_ENV[@]}" "$HOST_PYTHON" -I -c "{{ pip_index }}" "$LAUNCH_PRODUCT" "$PY" "$VENV/get-pip.py" -q \
-            || [ $? != {{ bad_address }} ] || exit 1  # it said what is wrong, and it is nothing about pip
-        rm -f "$VENV/get-pip.py"
+        # ONE pip, at a fixed address and with its sha256 (si#1399, si#1459): a file with another sum is
+        # refused by name and never run. Loaded by this host's python, so it needs no curl. It installs
+        # itself and asks no index.
+        "${PIP_ENV[@]}" "$HOST_PYTHON" -I -c "{{ get_pip }}" "$LAUNCH_PRODUCT" "$VENV/{{ pip_wheel }}" \
+            && "${PIP_ENV[@]}" "$PY" -I "$VENV/{{ pip_wheel }}/pip" install -q --no-index --no-deps "$VENV/{{ pip_wheel }}" \
+            || true  # whether there is a pip now is looked at below
+        rm -f "$VENV/{{ pip_wheel }}"
     else
         "$HOST_PYTHON" -m venv "$VENV"
     fi

@@ -89,7 +89,9 @@ flag on a later refresh: `--force` overwrites the launchers, so an edit made by
 hand does not survive one.
 
 It writes ten files, and with `--image-pin <image>` (the installer's docker way)
-`deploy/image/image.pin`, which names the kernel's image:
+`deploy/image/image.pin`, which names the kernel's image. Where the checksum of
+simplon itself is known, `requirements.lock` stands beside `requirements.txt`, and
+the launcher installs by checksum from its first run on:
 
     myctl.sh                                               the entry point (bash)
     myctl.cmd                                              the same entry point for cmd.exe
