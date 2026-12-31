@@ -94,7 +94,7 @@ from pathlib import Path
 
 from simplon.adapters import github
 from simplon.kernel import log, verdict as gate_verdict
-from simplon.manifest import context, testlevels
+from simplon.manifest import context, testlevels, yamlwords
 from simplon.manifest.load import Manifest
 from simplon.tasks import gitops, runreport, testrun
 
@@ -176,7 +176,7 @@ def without_a_record(manifest: Manifest, cfg: testrun.Suites) -> list[str]:
                 else "no task runs it")
         said.append(f"suite `{run.name}`: {runs}, so no record says how it ended, and {' and '.join(lists)} is red with "
                     f"NO VERDICT for it, however its tests end. Run it by a task that is "
-                    f'{{ command: "{testrun.GATE_COORDINATE}", with: {{ name: {run.name} }} }}')
+                    f'{{ {yamlwords.RUNS}: "{testrun.GATE_COORDINATE}", with: {{ name: {run.name} }} }}')
     return said
 
 
