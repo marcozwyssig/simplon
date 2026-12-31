@@ -13,10 +13,13 @@ WHAT THE NUMBERS ARE. Only `GH` rests on a measurement: it is the 60 s `adapters
 The others are generous bounds chosen without one, so that a slow but working transfer is not cut off;
 a measured run that needs more is the reason to change them.
 
-AN UPLOAD'S LIMIT IS ITS SIZE'S (si#1446): `upload`, for `oras push`, `oras cp`, `docker push` and `ovsx publish`. They had none, because
+AN UPLOAD'S LIMIT IS ITS SIZE'S (si#1446): `upload`, for `oras push`, `oras cp`, `docker push`, `ovsx publish` and the push of an image for
+several platforms by `docker buildx bake`, which builds first and apart (si#1448). They had none, because
 somebody is watching a transfer; in a release nobody is, and measured, a registry whose answer trickles held `oras push` and
-`ovsx publish` for as long as it liked. ONE HAS NONE STILL: `docker buildx bake` of an image for several platforms (si#1448), which
-builds and pushes in one command, so its size is not known before.
+`ovsx publish` for as long as it liked.
+NONE ON SILENCE, though a stuck upload of a large file would end sooner by it. Measured (si#1448) through a proxy that lets 1 MB/s
+through, with the output not a terminal: `docker push`, `oras push` and buildx, also with `--progress rawjson`, say when a
+layer starts and when it is there, and nothing in between. So a healthy push of one large layer is as silent as a stuck one.
 """
 from __future__ import annotations
 

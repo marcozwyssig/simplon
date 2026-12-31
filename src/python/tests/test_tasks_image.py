@@ -3305,9 +3305,13 @@ def test_a_multi_platform_release_bakes_the_push_and_reads_back_the_index(monkey
     assert rc == 0
     assert logins == ["ghcr.io/owner"]
     assert fake.argv_starting("docker", "push") == []
-    assert fake.argv_starting("docker", "buildx", "bake") == [[
-        "docker", "buildx", "bake", "--builder", "simplon", "--file",
-        str(_multi / "build" / "docker" / "bake-multi.json"), "multi"]]
+    bake = ["docker", "buildx", "bake", "--builder", "simplon", "--file", str(_multi / "build" / "docker" / "bake-multi.json")]
+    assert fake.argv_starting("docker", "buildx", "bake") == [
+        [*bake, "--provenance=false", "--set", "multi__linux_amd64.output=type=image,push=false",
+         "--set", "multi__linux_arm64.output=type=image,push=false",
+         "--metadata-file", str(_multi / "build" / "docker" / "bake-multi.push.metadata.json"),
+         "multi__linux_amd64", "multi__linux_arm64"],
+        [*bake, "multi"]]
     assert fake.argv_starting("oras") == [["oras", "manifest", "fetch", "ghcr.io/owner/demo-multi:1.0"]]
 
 
@@ -5138,6 +5142,36 @@ def test_a_docker_push_and_a_copy_of_an_archive_have_the_limit_of_their_size(mon
 
     # assert
     assert given == [image.limits.upload(500_000_000)] * 2
+
+
+def test_the_push_for_several_platforms_has_the_limit_of_its_size_and_the_build_before_it_has_none(monkeypatch, logins,
+                                                                                                    _no_provenance, _recorded):
+    """si#1448: buildx says nothing between the first byte of a layer and its last, so silence is no sign of a push that hangs."""
+    # arrange
+    fake = _fake(monkeypatch, outputs={("oras", "manifest", "fetch"): _INDEX_BOTH, ("docker", "image", "inspect"): "500000000\n"})
+    given: list = []
+
+    def stream(argv, **kwargs):
+        given.append((argv[-1], kwargs.get("timeout")))
+        return fake.stream(argv, **kwargs)
+    monkeypatch.setattr(image, "stream", stream)
+
+    # act / assert
+    assert image.release(name="multi", tag="1.0") == 0
+    assert given == [("multi__linux_arm64", None), ("multi", image.limits.upload(2 * 500_000_000))]
+
+
+@pytest.mark.parametrize("reported", [{"linux/amd64": "sha256:4e89", "linux/arm64": "sha256:cold"}, {"linux/amd64": "sha256:4e89"}])
+def test_a_builder_that_lost_the_tested_images_pushes_nothing(monkeypatch, logins, _no_provenance, _recorded, capsys, reported):
+    """The cache was pruned after the build, so the builder made linux/arm64 again, and nothing ever ran that one."""
+    # arrange
+    fake = _fake(monkeypatch, loaded=reported, outputs={("oras", "manifest", "fetch"): _INDEX_BOTH})
+
+    # act / assert
+    assert image.release(name="multi", tag="1.0") == 1
+    assert [call[-1] for call in fake.argv_starting("docker", "buildx", "bake")] == ["multi__linux_arm64"]
+    said = capsys.readouterr().err
+    assert "linux/arm64: the builder holds" in said and "linux/amd64:" not in said and "nothing was pushed" in said
 
 
 # --- si#1460: a version's tag stays on the image it was first pushed with --------------------------------

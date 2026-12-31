@@ -3211,8 +3211,8 @@ def index_manifests(text: str) -> dict[str, str] | None:
 
 
 def digest_mismatches(declared: Iterable[str], published: Mapping[str, str],
-                      built: Mapping[str, str]) -> list[str]:
-    """One line per declared platform whose published manifest is not the one the build loaded. Pure.
+                      built: Mapping[str, str], where: str = "the registry") -> list[str]:
+    """One line per declared platform whose published manifest is not the one the build loaded. Pure. `where` holds it.
 
     A published `linux/arm64/v8` answers for a declared `linux/arm64`, as in `missing_platforms`.
     """
@@ -3221,7 +3221,7 @@ def digest_mismatches(declared: Iterable[str], published: Mapping[str, str],
         there = next((digest for found, digest in published.items()
                       if found == platform or found.startswith(platform + "/")), "")
         if there != built.get(platform, ""):
-            lines.append(f"{platform}: the registry holds {there or 'nothing'}, the build loaded "
+            lines.append(f"{platform}: {where} holds {there or 'nothing'}, the build loaded "
                          f"{built.get(platform) or 'nothing recorded'}")
     return lines
 
@@ -3234,6 +3234,13 @@ def _push_platforms(cfg: Image, name: str, root: Path, ref: str, derived: Mappin
     The single-platform probe asks only whether a tag resolves, and for a manifest list that is the wrong
     question: an index that lost a platform still resolves. So this fetches the index itself - with oras,
     for the reasons the module head gives - and reads which platforms it carries.
+
+    BUILT FIRST, PUSHED APART (si#1448), so that the push has the limit of its size like every upload and a build never runs
+    into it. The first bake has the builder make each platform's image without sending it: out of the cache, or again where
+    that is gone. It reports the digests, and other ones than the build recorded are images nobody tested: nothing is pushed.
+    NO LIMIT ON SILENCE: measured with buildx 0.39.1, neither the plain output nor `rawjson` has a line between the start of
+    "pushing layers" and its end, so a large layer on a slow line looks like a push that hangs. Without provenance the
+    digest of a one-platform target is its image's, as in the build's own targets; with it, that of an index around it.
     """
     ready, unrunnable = prepare_builder(cfg.platforms)
     if not ready:
@@ -3244,10 +3251,28 @@ def _push_platforms(cfg: Image, name: str, root: Path, ref: str, derived: Mappin
     path = write_bake(bake_definition(cfg, name, ref, derived, root, staging=staging), name)
     if path is None:
         return 1
+    bake = ["docker", "buildx", "bake", "--builder", BUILDER, "--file", str(path)]
+    targets = [platform_target(name, each) for each in cfg.platforms]
+    metadata = path.parent / f"bake-{name}.push.metadata.json"
+    metadata.unlink(missing_ok=True)
+    size = sum(_size(platform_reference(ref, each)) for each in cfg.platforms)
     log.info(f"pushing {ref} for {', '.join(cfg.platforms)}")
     try:
         with build_secrets([cfg, *(dep for _, dep in dependencies(cfg))]):
-            rc = stream(["docker", "buildx", "bake", "--builder", BUILDER, "--file", str(path), name], cwd=str(root))
+            rc = stream([*bake, "--provenance=false",
+                         *(part for each in targets for part in ("--set", f"{each}.output=type=image,push=false")),
+                         "--metadata-file", str(metadata), *targets], cwd=str(root))
+            if rc == 0:
+                try:
+                    made = built_digests(metadata.read_text(encoding="utf-8"), name, cfg.platforms)
+                except OSError:
+                    made = {}
+                if other := digest_mismatches(cfg.platforms, made, read_built(name, ref), "the builder"):
+                    log.error(f"the builder no longer has {ref} as it was built and tested, so nothing was pushed:\n  "
+                              + "\n  ".join(other) + "\n  run `build image` (without `platform:`) and the smoke checks again, "
+                                                     "then release again")
+                    return 1
+                rc = stream([*bake, name], cwd=str(root), timeout=limits.upload(size))
     except BuildSecretMissing as missing_secret:
         log.error(f"{missing_secret}. The push takes the build out of the builder's cache, and builds again what is "
                   f"gone from it")

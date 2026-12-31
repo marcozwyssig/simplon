@@ -1580,10 +1580,11 @@ does not say which it has, or an image not declared for it, is red. Docker is to
 `DOCKER_DEFAULT_PLATFORM` on the machine changes nothing. `release:image` refuses until every declared platform has been
 built: run `build image` without `platform:` before it. It then pushes **one manifest list**, fetches the
 index from the registry and looks for every declared platform in it - a tag that resolves but lost a
-platform is red - and holds each platform's manifest digest against the one the build recorded. The push
-re-runs the bake; with the builder's cache warm that is an export of exactly the images the smoke ran,
-and if the cache was pruned in between it is a second build, which this check turns red instead of
-publishing images nothing ran. An entry without `platforms:` builds and pushes with exactly the argv it
+platform is red - and holds each platform's manifest digest against the one the build recorded. Before the push
+(si#1448) the builder makes each platform's image once more, without sending it: with its cache warm that takes a moment and gives
+exactly the images the smoke ran. Where the cache was pruned in between it is a second build, and nothing is pushed, because
+nothing ran those images. The push itself then only sends, and has a limit like every upload: two minutes and the bytes of all
+platforms at 64 KB/s. An entry without `platforms:` builds and pushes with exactly the argv it
 always had.
 
 **A build that reads a private registry** (si#1360) names the secret on the image, and the Dockerfile mounts it
