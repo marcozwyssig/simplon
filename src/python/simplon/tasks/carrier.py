@@ -1545,7 +1545,7 @@ def _differs(found: proxmoxapi.Firewall, declared: "tuple[tuple[int, str], ...]"
 
 def _blocked(address: str, ports: "list[int]") -> list[int]:
     """The ports at which this machine gets no answer. A refused connection is an answer: the firewall let it through, and
-    nothing listens there yet. Asked until all answer, or `SSH_START_S` is over."""
+    nothing listens there. Silence says nothing about a port where nothing listens yet (si#1472). Asked until all answer, or `SSH_START_S` is over."""
     deadline = time.monotonic() + SSH_START_S
     while True:
         silent = []
@@ -1690,25 +1690,27 @@ def up(environment: str = "") -> int:
             return 1
         return 0
 
-    def let_in() -> int:
-        """Whether the declared firewall lets this machine in. Asked of the container, not worked out: an address changes
-        on its way through a router."""
+    def let_in(port: int) -> int:
+        """Whether the declared firewall lets this machine in at `port`. Asked of the container, not worked out: an address
+        changes on its way through a router. Something has to listen there: behind Proxmox's firewall a closed port may
+        stay silent, exactly like one that is shut (measured, si#1472)."""
         try:
             now = firewall_now()
         except proxmoxapi.ProxmoxError as error:
             log.error(f"carrier '{carrier.name}': {error}")
             return 1
-        if now != before:
+        if now != before and port == carrierspec.SSH_PORT:
             time.sleep(FIREWALL_APPLIES_S)
-        ports = [carrierspec.SSH_PORT] + [PORTAINER_PORT] * (carrier.portainer is not None)
-        blocked = _blocked(address, ports)
-        if not blocked:
+        if not _blocked(address, [port]):
             return 0
-        said = (f"carrier '{carrier.name}' does not answer this machine at port {', '.join(map(str, blocked))} ({address}). "
+        said = (f"carrier '{carrier.name}' does not answer this machine at port {port} ({address}). "
                 f"Is the address this machine has there under `from:` in `firewall:`?")
         if before is not None and before.in_force:
             log.error(f"{said} The firewall was on before this run and stays on. Correct `firewall:` and run this again: the "
                       f"rules are changed through Proxmox, so that works from here")
+        elif port != carrierspec.SSH_PORT:      # what the firewall protects is installed by now, so it is not taken away
+            log.error(f"{said} The firewall stays on, because Portainer is installed. Correct `firewall:` and run this again: "
+                      f"the rules are changed through Proxmox, so that works from here")
         elif _pulumi(carrier, machine, token, program, root / STATE_DIR, carrier.name, provider=provider, ca=ca,
                      enforced=False) == 0:
             log.error(f"{said} The firewall was off before this run and is off again. Correct `firewall:` and run this again")
@@ -1787,7 +1789,7 @@ def up(environment: str = "") -> int:
         if machine.firewall is None:
             return 0
         foretell()
-        return let_in()
+        return let_in(carrierspec.SSH_PORT)
 
     def recognised() -> int:
         try:
@@ -1812,6 +1814,8 @@ def up(environment: str = "") -> int:
         phases += [steps.Phase("address", reached, "The address Proxmox reports for it"),
                    steps.Phase("host key", recognised, "The container is the one Proxmox made"),
                    steps.Phase("docker", installed, f"Ansible installs docker, {', '.join(halves)}")]
+        if walled and carrier.portainer is not None:
+            phases.append(steps.Phase("portainer port", lambda: let_in(PORTAINER_PORT), "The firewall lets this machine in at Portainer"))
     phases += stacks
     if walled:
         phases.append(steps.Phase("firewall", as_declared, "The firewall is as declared, and on"))
