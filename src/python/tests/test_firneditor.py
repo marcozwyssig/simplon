@@ -528,6 +528,17 @@ def test_a_listed_folder_that_does_not_exist_is_named(tmp_path):
         firneditor.projects(tmp_path, _manifest("src"))
 
 
+@pytest.mark.parametrize(("folders", "names"), [
+    (["projects/one/hermes", "projects/two/hermes", "projects/three"], ["one/hermes", "two/hermes", "three"]),
+    (["projects/one/hermes", "projects/two/hermes", "editor"], ["one/hermes", "two/hermes", "editor"]),
+    (["src", "src/a"], ["src", "src/a"]), ([".", "src/a"], [None, "src/a"]), (["/else/where", "src/a"], ["/else/where", "src/a"]),
+    (["../lib/a", "src/a"], ["../lib/a", "src/a"]), (["src"], [None])])
+def test_folders_with_the_same_last_part_are_told_apart(folders, names):
+    """si#1487: Explorer shows the last part alone where a folder has no name."""
+    named = firneditor._named(folders)
+    assert [each["path"] for each in named] == folders and [each.get("name") for each in named] == names
+
+
 def test_workspace_json_carries_mode_and_relative_binary(tmp_path):
     _project(tmp_path, "src")
     _git_init(tmp_path)
@@ -536,7 +547,7 @@ def test_workspace_json_carries_mode_and_relative_binary(tmp_path):
     assert out.state is State.INSTALLED, out.detail
     ws = json.loads((tmp_path / "p.code-workspace").read_text())
     assert ws["folders"] == [{"path": "src"}]
-    assert ws["settings"] == {"firn.mode": "stdio", "firn.binary": BINARY_REL}
+    assert ws["settings"] == {"firn.mode": "stdio", "firn.binary": BINARY_REL, "search.exclude": {"build": True}}
     assert _gate(tmp_path).state is State.PRESENT
 
 
@@ -607,9 +618,10 @@ def test_the_workspace_names_the_aggregates_binary_and_argument_file(tmp_path):
     out = _aggregate(tmp_path)
     assert out.state is State.INSTALLED, out.detail
     ws = json.loads((tmp_path / "p.code-workspace").read_text())
-    assert ws["folders"] == [{"path": "src/a"}, {"path": "src/b"}, {"path": "editor"}]  # residual 6: visible
+    assert ws["folders"] == [{"path": "src/a", "name": "a"}, {"path": "src/b", "name": "b"},
+                             {"path": "editor", "name": "editor"}]  # residual 6: visible
     assert ws["settings"] == {"firn.mode": "stdio", "firn.binary": "editor/build/firn/firn",
-                              "firn.argumentFile": "editor/build/firn/lsp.args"}
+                              "firn.argumentFile": "editor/build/firn/lsp.args", "search.exclude": {"build": True}}
     assert "over 1 project(s) with Java functions" in out.detail
     assert _aggregate(tmp_path).state is State.PRESENT
 

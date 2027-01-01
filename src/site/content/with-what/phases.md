@@ -1077,7 +1077,8 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
     stored, fails the gate: it never falls to `docker`.
   - **firn workspace:** `<product>.code-workspace` at the product root, one folder per project in
     `firn-workspace.toml` (else the folder each model command runs in), `firn.binary` pointing at the
-    runtime. Written per host, so it must be git-ignored; when it is not, the gate fails and names the
+    runtime. Each folder is named by its path below what the projects share, and the search leaves its
+    `build/` out. Written per host, so it must be git-ignored; when it is not, the gate fails and names the
     line to add (or, for a tracked file, the `git rm --cached` to run). Not written when the runtime gate
     left no binary, and the run says so, nor on `docker` when a project lies outside the product root,
     which the container cannot see.

@@ -434,10 +434,24 @@ def aggregate_gate(root: Path, product: str, data: Mapping[str, object], source:
     return hostinstall.Outcome(written.state, detail + (f"; note: {note}" if note else ""))
 
 
+#: What the editor's search leaves out, in every folder: a build's copies of a model read like the model (si#1487). Explorer shows
+#: them still. Relative to the folder, so a source directory called `build` further down stays in the search.
+SEARCH_EXCLUDE = {"build": True}
+
+
+def _named(folders: list[str]) -> list[dict[str, str]]:
+    """The workspace's entry of each folder: with its path below what all projects share as its name, since VS Code shows the last
+    part alone and projects may share that (si#1487). The aggregate is no project, so its place says nothing about theirs."""
+    projects = [Path(f).as_posix() for f in folders if f != firnaggregate.AGGREGATE]
+    shared = Path(os.path.commonpath([Path(f).parent for f in projects])) if len({Path(f).is_absolute() for f in projects}) == 1 else Path()
+    return [{"path": f, "name": str(Path(f).relative_to(shared).as_posix() if Path(f).is_relative_to(shared) else f)}
+            if len(folders) > 1 and Path(f) != Path() else {"path": f} for f in folders]
+
+
 def _written(root: Path, product: str, folders: list[str], settings: Mapping[str, str]) -> hostinstall.Outcome:
     """`<product>.code-workspace` with `folders` and `settings`, written when it differs. It is generated per
     host, so it must be git-ignored; it stays written and the outcome is FAILED when it is not."""
-    text = json.dumps({"folders": [{"path": f} for f in folders], "settings": dict(settings)}, indent=2) + "\n"
+    text = json.dumps({"folders": _named(folders), "settings": {**settings, "search.exclude": SEARCH_EXCLUDE}}, indent=2) + "\n"
     name = f"{product}.code-workspace"
     path = root / name
     state = hostinstall.State.PRESENT

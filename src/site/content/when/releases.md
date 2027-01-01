@@ -23,6 +23,13 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.104.0
+
+This is M5.6.
+
+**The editor's workspace tells its folders apart** (si#1487). In the workspace that `support install` writes, each folder is named by its path, so two projects whose folders
+have the same name no longer look alike, and the search leaves out each folder's `build/`. Explorer still shows it. The next `support install` writes it.
+
 ## 0.103.0
 
 This is M5.5. After the bump, run `support launchers` and `support github workflows` and commit both: several of the changes below are in those files.
