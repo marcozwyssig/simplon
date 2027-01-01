@@ -926,7 +926,12 @@ CI), so a rollout on `push: tags` or `release: published` would not be started b
 This job dispatches each rollout on the tag instead, after `release` and every job declared beside
 it, so nothing is deployed while a publish is still running or after one failed. A rehearsal skips
 it. Its token may start workflows (`actions: write`) and nothing else; no checkout, no container.
-The rollout deploys what its environments' `deploys:` say, not this version."""
+The rollout deploys what its environments' `deploys:` say, not this version. A stage whose environment
+says nothing is started by hand (si#1469), and not from here."""
+
+#: si#1469: said above the `on:` of a rollout with a stage by hand.
+BY_HAND_NOTE = """si#1469: started by hand for {stages}: Actions, this workflow, Run workflow, with the environment and
+the version. Only that stage runs then. The checkout is the branch or tag it is started on: take the version's tag."""
 
 #: si#786: said above the `on:` of a rollout the release dispatches.
 ROLLOUT_TRIGGER_NOTE = """si#786: `workflow_dispatch` is the kernel's: the `{job}` job of the derived release
@@ -1007,21 +1012,58 @@ def refuse_untriggered_rollouts(rollouts: Sequence[workflowgen.Workflow], why: s
                 f"`workflow_dispatch`), or let the kernel derive release.yml from a ReleaseTask")
 
 
+def _triggers(written: object) -> dict[object, object]:
+    """A product's `on:` in any of GitHub's spellings, as a mapping in its order; empty where it wrote none."""
+    if written is None:
+        return {}
+    if isinstance(written, str):
+        return {written: None}
+    if isinstance(written, Mapping):
+        return dict(written)
+    if isinstance(written, Sequence):
+        return {str(event): None for event in written}
+    return {str(written): None}
+
+
+def started_by_hand(rollout: workflowgen.Workflow, data: Mapping[str, object]) -> workflowgen.Workflow:
+    """si#1469: the rollout with the dispatch a person starts its stages by hand with - the environment, chosen from a
+    list, and the version; `rollout` itself where every stage's environment declares a `deploys:`.
+
+    Beside automatic stages the environment has a default that names them all, which is what the release's dispatch,
+    without any input, starts. The kernel writes both inputs and reads both, so a product's own by one of their names is
+    refused, a DIAGNOSIS: one of the two meanings would be lost without a word."""
+    by_hand = workflowgen.stages_by_hand(rollout, data)
+    if not by_hand:
+        return rollout
+    on = _triggers(rollout.on)
+    dispatch = on.get("workflow_dispatch")
+    dispatch = dict(dispatch) if isinstance(dispatch, Mapping) else {}
+    written = dispatch.get("inputs")
+    written = dict(written) if isinstance(written, Mapping) else {}
+    automatic = len(by_hand) < len(rollout.flow)
+    ours: dict[str, dict[str, object]] = {
+        workflowgen.ROLLOUT_ENVIRONMENT_INPUT: {
+            "description": "Where to deploy", "type": "choice", "required": True,
+            "options": [*((workflowgen.ROLLOUT_AUTOMATIC,) if automatic else ()), *by_hand],
+            **({"default": workflowgen.ROLLOUT_AUTOMATIC} if automatic else {})},
+        workflowgen.ROLLOUT_VERSION_INPUT: {
+            "description": f"The published version for {', '.join(by_hand)}, such as v1.4.0"
+                           + (" (the other stages deploy what the manifest says)" if automatic else ""),
+            "type": "string", "required": not automatic}}
+    if taken := next((name for name in ours if name in written), ""):
+        raise ValueError(
+            f"workflow '{rollout.key}': declares a dispatch input '{taken}', and the kernel writes the inputs "
+            f"{' and '.join(repr(name) for name in ours)} for the stages started by hand ({', '.join(by_hand)}) - rename yours")
+    on["workflow_dispatch"] = {**dispatch, "inputs": {**written, **ours}}
+    note = BY_HAND_NOTE.format(stages=", ".join(by_hand))
+    return replace(rollout, on=on, note="\n\n".join(p for p in (rollout.note, note) if p))
+
+
 def started_by_the_release(rollout: workflowgen.Workflow, release: str) -> workflowgen.Workflow:
     """si#786: the rollout with `workflow_dispatch` among its triggers, which the `rollout` job of the derived
     release (the file `release`) fires. A product-written `on:` is kept as written, in its order, and the dispatch added after it where it is
     missing; a `workflow_dispatch` the product wrote, inputs and all, is its own and is not touched."""
-    written = rollout.on
-    if written is None:
-        on: dict[object, object] = {}
-    elif isinstance(written, str):
-        on = {written: None}
-    elif isinstance(written, Mapping):
-        on = dict(written)
-    elif isinstance(written, Sequence):
-        on = {str(event): None for event in written}
-    else:
-        on = {str(written): None}
+    on = _triggers(rollout.on)
     on.setdefault("workflow_dispatch", None)
     note = ROLLOUT_TRIGGER_NOTE.format(job=ROLLOUT_JOB, release=release)
     return replace(rollout, on=on, note="\n\n".join(p for p in (rollout.note, note) if p))
@@ -1553,14 +1595,14 @@ def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschem
     """si#786 (Marco, 2026-12-07, option A): the `rollout` job, or none without a rollout.
 
     It needs `release` and every job declared beside it, so a rollout starts only after everything the release
-    publishes is out, and not after a publish failed. Skipped on a rehearsal, which publishes nothing. On
-    GitHub-hosted Ubuntu whatever the release's machine, as `pages`: it takes no checkout and starts no container,
+    publishes is out, and not after a publish failed. Skipped on a rehearsal, which publishes nothing. On the
+    release's machine (si#1469), which has `gh` for the release's own questions: on a hosted one a private product's
+    rollout would wait for the account's minutes. It takes no checkout and starts no container,
     and its token's one scope, `actions: write`, is what `gh workflow run` needs."""
     if not rollouts:
         return ()
     return (workflowschema.Job(
-        key=ROLLOUT_JOB, runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS["github-ubuntu"],
-                                                      labels=tuple(runners.TABLE["github-ubuntu"].labels)),
+        key=ROLLOUT_JOB, runner=replace(release.runner, python=""),
         needs=(release,), needs_declared=tuple(job.name for job in entry.jobs) if entry is not None else (),
         condition=_NOT_DRY_RUN, timeout_minutes=ROLLOUT_TIMEOUT_MINUTES, no_checkout=True, starts_no_container=True,
         permission=_permissions({"actions": "write"}), env=(_VERSION_ENV,),
@@ -2801,7 +2843,7 @@ def refresh_job(data: Mapping[str, object], publishers: Sequence[IncludePublishe
     starts pages.yml where a publish moves the tag the include fetches, and says so where none does, because a
     dispatch would then fetch what the site has already.
 
-    As `_rollout_dispatch`: on GitHub-hosted Ubuntu, with no checkout, no container and `actions: write` alone.
+    On GitHub-hosted Ubuntu; as `_rollout_dispatch` with no checkout, no container and `actions: write` alone.
 
     REJECTED: `workflow_run` on the release, which also rebuilds after rehearsals and patches of older lines and
     cannot tell them apart."""

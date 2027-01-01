@@ -1881,6 +1881,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_stages", "declares no `to:`"): DIAGNOSIS,
     ("workflowgen", "_stages", "a second time; a stage is one environment, once"): DIAGNOSIS,
     ("workflowgen", "_stages", "`approval:` is true or false"): DIAGNOSIS,
+    # si#1469: a `depends_on:` that names no command could run none.
+    ("workflowgen", "_stages", "is a list of this product's commands that must succeed"): DIAGNOSIS,
     ("workflowgen", "_stages", "which a stage does not take"): DIAGNOSIS,
     # si#267. All three are values with no reading: `derive: 7` names no group, `derive: [3]` names no
     # group either, and a step that is both a derived block and a step of its own has two bodies - the
@@ -2247,10 +2249,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # Which needs a POSIX shell: in pwsh the guard is braced-variable syntax and would pass an empty value green,
     # so an unseen name on a step in any other shell is refused, naming the shell (si#1024 review).
     ("workflowgen", "_parameters", "where the kernel cannot write the line"): DIAGNOSIS,
-    # A rollout stage naming no environment of the matrix, or one whose environment says no version: no
-    # `deploy up --version` line could be written (the refusal si#928 found and left for its own ticket).
+    # A rollout stage naming no environment of the matrix: no `deploy up --version` line could be written (the
+    # refusal si#928 found and left for its own ticket).
     ("workflowgen", "_rollout", "names no declared environment"): DIAGNOSIS,
-    ("workflowgen", "_rollout", "does not say what it receives"): DIAGNOSIS,
+    # si#1469: a value GitHub refuses to hold could never be set; and a stage that depends on a command where nobody
+    # can say whether anything runs could not tell its first rollout from a later one, so it would skip or fail wrongly.
+    ("workflowgen", "_stage_needs", "GitHub refuses a secret or a variable whose name begins with"): DIAGNOSIS,
+    ("workflowgen", "_asks_what_runs", "simplon cannot ask backend"): DIAGNOSIS,
+    ("workflowgen", "_asks_what_runs", "no command of this product says whether anything runs"): DIAGNOSIS,
+    # si#1469: two inputs of one name in one dispatch; one of the two meanings would be lost.
+    ("releasepipeline", "started_by_hand", "declares a dispatch input"): DIAGNOSIS,
     # si#267: `derive:` naming a group the manifest does not declare, or groups with no leaf a machine may run (a
     # job with no steps is a green tick over nothing).
     ("workflowgen", "derive", "which this manifest does not declare. It has"): DIAGNOSIS,

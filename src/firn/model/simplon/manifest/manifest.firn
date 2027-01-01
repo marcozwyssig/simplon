@@ -891,14 +891,32 @@ DeclaredWorkflow typeOf firn.core.Class extends simplon.pipeline.Value {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
-  property flow typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
+  property flow typeOf firn.core.Composition {
+    range = simplon.manifest.RolloutStage
     subjectCardinality = 0..N
+    objectCardinality = 0..1
   }
   property jobs typeOf firn.core.Composition {
     range = simplon.manifest.DeclaredJob
     subjectCardinality = 0..N
     objectCardinality = 0..1
+  }
+}
+
+// One stage of a `flow:` (si#296, si#1469): the environment it deploys to, whether GitHub's `environment:` guards it, and
+// the product's commands that must succeed first. An environment that declares no `deploys` is started by hand.
+RolloutStage typeOf firn.core.Class extends simplon.pipeline.ListEntry {
+  property to typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property approval typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property depends_on typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
 }
 

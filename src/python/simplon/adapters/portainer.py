@@ -1887,6 +1887,19 @@ def variable_roles(env: "Environment", carriers: "Mapping[str, Carrier]", *,
     return roles
 
 
+def may_be_unset(env: "Environment", carriers: "Mapping[str, Carrier]") -> set[str]:
+    """The names of `variable_roles` this Portainer is reached without (si#1469): the login its registry entry is made
+    from, which only a private image without an entry asks for (`_ensure_registry`), and whether the certificate goes
+    unchecked, which an estate need not say (`_said_by_the_estate`)."""
+    from simplon.adapters import credentials
+
+    carrier = carriers.get(env.carrier) if env.carrier else None
+    if carrier is None or carrier.portainer is None:
+        return set()
+    prefix = carrier.portainer.url_from
+    return {*credentials.variables(registry_prefix(prefix)), prefix + INSECURE_SUFFIX}
+
+
 def _target_for(env: "Environment") -> "tuple[PortainerTarget, Repository | None]":
     """The carrier and the repository this environment names, resolved against the manifest; no repository for one that
     names a `compose:` the kernel sends itself (si#1149).
