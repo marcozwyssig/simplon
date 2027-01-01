@@ -57,7 +57,7 @@ import yaml
 
 from simplon.cli import bootstrap
 from simplon import cli as cli_mod
-from simplon.adapters import docker
+from simplon.adapters import docker, pins
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import profiles, toolchain
@@ -534,25 +534,20 @@ def test_the_block_the_chapter_shows_the_scaffolder_writing_is_the_one_it_writes
 # --- the refusals, which are quoted strings ------------------------------------------------------------
 
 
-def test_the_missing_profile_parameter_the_chapter_shows_is_the_one_the_profile_raises():
-    """`./cppdemo.sh support toolchain cpp` ends in a traceback rather than a diagnosis, and the chapter
-    quotes its last line. Raised here rather than remembered, so the day si#105 is fixed - or the day the
-    refusal becomes a `log.die` - this goes red with the page still promising a KeyError."""
+def test_the_missing_version_the_chapter_shows_is_no_failure_any_more_and_the_chapter_says_so():
+    """The chapter keeps the traceback it met. Since si#345 C++ without a version is the kernel's own image; firn, whose
+    version is the product's alone, still has nothing to fill its template with."""
     # arrange
     body = _flat(_text())
 
     # act
     with pytest.raises(KeyError) as raised:
-        profiles.profile(LANGUAGE)
+        profiles.profile("firn")
 
     # assert
-    missing = raised.value.args[0]
-    assert f"KeyError: {missing!r}" in body, (
-        f"the chapter does not quote the profile's own failure: KeyError: {missing!r}")
-
-    # assert: and it really is the version, which is what makes the command unusable rather than merely
-    # noisy - the image template cannot be resolved without it
-    assert missing == "version"
+    assert f"KeyError: {raised.value.args[0]!r}" in body
+    assert profiles.profile(LANGUAGE).image == pins.IMAGES[LANGUAGE]
+    assert f"Since si#345 `support toolchain {LANGUAGE}` needs no version" in body
 
 
 def test_the_scaffolded_manifest_now_assembles_and_the_chapter_says_so(tmp_path, monkeypatch):
