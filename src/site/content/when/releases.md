@@ -25,7 +25,41 @@ it is the one section held only to existing.
 
 ## 0.103.0
 
-This is M5.5.
+This is M5.5. After the bump, run `support launchers` and `support github workflows` and commit both: several of the changes below are in those files.
+
+**A rollout can wait for a person** (si#1469). An environment in `flow:` without `deploys:` is now started by hand: Actions, your rollout workflow, Run workflow, with the
+environment and the version. Only that stage runs. Before, such a stage was refused.
+
+**A stage can require a backup first** (si#1469). `{ to: prod, depends_on: [deploy snapshot] }` runs your commands before the deployment, and a red one stops it. At the very
+first rollout they are skipped, and the run says so. Your product needs the command `deploy:version` for this.
+
+**The rollout gets its secrets and variables** (si#1469). simplon derives the names from your manifest and names every one that is missing before it deploys. Set them in
+your repository's settings. The release starts the rollout from its own machine now; a self-hosted one needs `gh`, as the release already does. Tested with a stand-in of
+Portainer and not yet in a run on GitHub.
+
+**A new product installs simplon and its packages by checksum from its first run on** (si#1459): `simplon init` writes `requirements.lock`. If it cannot learn simplon's own
+checksum, it says so, and `support launchers` writes the lock later. After you change `requirements.txt`, run `support launchers` and commit both files. Where Python brings no
+pip, the launcher loads one pinned pip and checks it; an existing product gets this with its next `support launchers`. On Windows itself this is not tested.
+
+**The launcher works when its own venv is activated** (si#1430): it makes a new one with the Python outside it, and removes nothing when there is none.
+
+**`release:image` no longer moves the tag of a version** (si#1460), which is `vX.Y.Z`. The same image again is fine; another one under that version is refused, in a dry run
+too. `latest` and every other tag move as before. A release job that builds and pushes in one job is therefore red when it runs again after its image is out: release the
+next version.
+
+**The push of an image for several platforms has a time limit that grows with its size** (si#1448), and it is refused when the build is no longer the one that was tested.
+
+**One unreadable image no longer turns every CI job red** (si#1447): a job asks ghcr.io only for the images its own commands run. A job with a suite or a command of your own
+still asks for all of them.
+
+**`test:failures` is no longer red for a suite that only another workflow runs** (si#1462). It says "NOT IN THIS JOB". If you set `after_all: false` only for that reason, you
+can take it out again. `support github workflows` names a suite that would always be reported as NO VERDICT, because its command is not `test:suite` (si#1467). That is a
+notice; the exit code stays the same.
+
+**A step that also runs after a red one starts the launcher only if this run's checkout succeeded** (si#1464).
+
+**A release is meant to stay green when only the job `advisory-across-cells` fails** (si#1471), and its files in the Actions cache are then removed as well. For a job that
+GitHub never starts this rests on GitHub's documentation and is not measured.
 
 **The test report of a workflow run has the results of large suites too** (si#1479). A job handed its results on file by file, and GitHub's upload action gives up on a
 list of over 100000 files, which a suite of some 18000 pytest tests leaves. The job stayed green and the report lacked its tests. Now each job hands on one archive. A job that ran and whose

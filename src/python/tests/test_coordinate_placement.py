@@ -537,7 +537,8 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
     `release:maven`, and the catalogue `support:model-show` (si#1333) and `support:model-migrate` (si#1219).
     Since si#1399 simplon places `support:pins` on itself, and since si#1418 `build:model` and `test:model-verify` a second
     time each, for its architecture, and `build:model-decorate`. Since si#1422 the four `docs:` tasks it places are
-    `build:` and `support:` ones, so the rule holds them too."""
+    `build:` and `support:` ones, so the rule holds them too. Since si#1465 simplon places `support:fork-approval` on
+    itself."""
     # arrange
     calls = []
     original = treeform.check_coordinate_placement
@@ -552,4 +553,4 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
         ownmanifest.loaded()
 
     # assert
-    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 36]
+    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 37]
