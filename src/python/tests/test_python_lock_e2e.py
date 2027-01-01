@@ -149,6 +149,27 @@ def test_without_the_file_it_goes_on_by_version_and_says_so_once(index, product)
     assert "./democtl.sh support launchers writes it" in runs[0].stderr and runs[1].stderr == ""
 
 
+@pytest.mark.parametrize("words, runs", [
+    (("--no-tui", "support", "launchers"), True),
+    (("--no-tui", "support", "launchers", "--check"), False),
+    (("--no-tui", "help"), False),
+    (("test", "support", "launchers"), False),
+], ids=["no-tui", "no-tui-check", "another-command", "another-command-that-ends-so"])
+def test_the_way_out_is_open_with_the_option_scripts_put_before_it(index, few, product, words, runs):
+    """si#1491: a script passes `--no-tui` always, and was told to run the command it had just run."""
+    # arrange
+    _write_lock(product)
+    _run(product, "help")
+    _ask(product, "simplon==9.0\naa==2.0\n")
+
+    # act
+    done = _run(product, *words)
+
+    # assert
+    assert (done.returncode == 0) is runs, done.stderr
+    assert ("Run ./democtl.sh support launchers" in done.stderr) is not runs
+
+
 def test_a_pin_that_moved_alone_installs_nothing_and_support_launchers_is_the_way_out(index, few, product):
     # arrange
     _write_lock(product)

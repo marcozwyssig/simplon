@@ -48,6 +48,9 @@ left in the workspace, or red where there was nothing. `support github workflows
 the other commands have done since 0.99.0, and the logs in `build/firn/projects/` are without its text. For a project that builds on one, the output comes at the end of the run.
 `DELIVERY_FIRN_DEPENDENCIES=show` shows all of it on your own machine.
 
+**`--no-tui support launchers` is no longer refused** (si#1491) after a new version in `requirements.txt`: with the option before it, the launcher did not recognise the one command that
+may run then.
+
 **The launcher no longer prints `Broken pipe`** (si#1490). With more than one python3 on the PATH it sometimes did in CI, without any effect on the run. `support launchers` writes the
 corrected one.
 

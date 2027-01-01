@@ -55,9 +55,10 @@ VENV="$LAUNCH_ORCH_DIR/.venv"
 REQ="$LAUNCH_ORCH_DIR/requirements.txt"
 # The same packages with version and sha256 (si#1403), which the kernel writes and the install goes by when it is there.
 LOCK="$LAUNCH_ORCH_DIR/{{ lock }}"
-# The one command that may run while that file does not fit: it writes it.
+# The one command that may run while that file does not fit: it writes it. `--no-tui` is the one option the kernel takes
+# before a command, and every script passes it (si#1491).
 WRITES_LOCK=""
-[ "$*" != "support launchers" ] || WRITES_LOCK=1
+case "$*" in "support launchers"|"--no-tui support launchers") WRITES_LOCK=1 ;; esac
 PY="$VENV/bin/python"
 PIP="$VENV/bin/pip"
 # A DECLARED NAME REACHES THE KERNEL'S PROCESS ONLY (si#757), on the venv route as in the container: pip is

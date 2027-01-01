@@ -45,6 +45,7 @@ rem and the one command that may run while that file does not fit, because it wr
 set "LOCK=%LAUNCH_ORCH_DIR%\{{ lock }}"
 set "WRITES_LOCK="
 if "%~1 %~2"=="support launchers" if "%~3"=="" set "WRITES_LOCK=1"
+if "%~1 %~2 %~3"=="--no-tui support launchers" if "%~4"=="" set "WRITES_LOCK=1"
 set "VPY=%VENV%\Scripts\python.exe"
 set "VPIP=%VENV%\Scripts\pip.exe"
 
