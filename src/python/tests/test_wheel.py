@@ -189,7 +189,7 @@ def test_the_wheel_carries_nothing_that_needs_cleon_firn(wheel):
 
 @pytest.mark.parametrize("text", [
     b"X typeOf cleon.architecturemethods.arc42.metamodel.spec.Doc {}", b'path = "/opt/cleon-firn/src/firn"',
-    b"image: ghcr.io/marcozwyssig/cleon-firn:v0.6.0"])
+    b"image: ghcr.io/marcozwyssig/cleon-firn:v0.12.0"])
 def test_what_needs_cleon_firn_is_recognised(text):
     assert CLEON_FIRN.search(text)
 

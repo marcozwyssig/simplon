@@ -257,7 +257,7 @@ Writes the catalogue (kinds, groups, commands), the artifact schema, one class p
 The model is src/firn/architecture. Its image is private: without access to it, this command, `test architecture`, `test generated` and `test all`, which runs both, end red for that reason. Everything else works, `test simplon`, `test typecheck-python` and `test model-output` among it, and a maintainer runs the rest."""
       command = build_model
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/cleon-firn:v0.6.0"
+        text = "ghcr.io/marcozwyssig/cleon-firn:v0.12.0"
       }
       with cwd typeOf Value {
         text = "src"
@@ -279,7 +279,7 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
         skip = "writes the model, which a person commits; `test architecture` is red where it is missing"
       }
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/cleon-firn:v0.6.0"
+        text = "ghcr.io/marcozwyssig/cleon-firn:v0.12.0"
       }
       with cwd typeOf Value {
         text = "src"
@@ -426,7 +426,7 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
 The model is src/firn/architecture. Its image is private: without access to it this command ends red for that reason, and a maintainer runs it."""
       command = test_model_verify
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/cleon-firn:v0.6.0"
+        text = "ghcr.io/marcozwyssig/cleon-firn:v0.12.0"
       }
       with cwd typeOf Value {
         text = "src"
