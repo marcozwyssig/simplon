@@ -1352,8 +1352,12 @@ is public, they do not belong there, and nobody can act on them in this checkout
 product's own. Where the project has such a library, output of firn that is no diagnostic is counted too. On your own
 machine `DELIVERY_FIRN_DEPENDENCIES=show` shows all of it; in CI it does nothing. A rule the library itself defines and
 the product's model breaks is shown whole, with the library's message: it names a place in the product, and says what to
-change there. `build:model-projects`, `test:model-projects` and `build:model-binary` show what firn and Gradle print as
-they print it.
+change there.
+
+`build:model-projects`, `test:model-projects` and `build:model-binary` do the same (si#1450). Where a project builds on such
+a library, or `library:` names a jar, their output comes at the end of the run and not while it runs, and the logs in
+`build/firn/projects/` are written without the library's text. Of a Gradle build you see Gradle's own lines and what the
+Java compiler says about your files.
 
 `build:model-decorate` runs the product's own firn, `build/firn/firn`. With `binary: ""` it runs the image's, for an image
 that was built with every function the model's selectors call.

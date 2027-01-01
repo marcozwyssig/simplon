@@ -20,14 +20,16 @@ applicable" for a project without a build script, so a run where that holds for 
 from __future__ import annotations
 
 import posixpath
+import sys
 from pathlib import Path
 
 import typer
 
 from simplon.adapters import docker, hostpath
 from simplon.kernel import log
+from simplon.kernel.run import Result
 from simplon.manifest import context
-from simplon.tasks import firnaggregate, firneditor, firngen, toolchain
+from simplon.tasks import firnaggregate, firneditor, firngen, firnscreen, toolchain
 
 BUILD_COMMAND = "build:model-projects"
 TEST_COMMAND = "test:model-projects"
@@ -99,7 +101,24 @@ def _run(where: str, image: str, steps: list[str] | None, takes: tuple[str, ...]
                                cwd=None, extra=[], entrypoint="firn" if _is_builder(image) else "")
     if got is None:
         return 1
-    result = docker.run_container(*got, capture=False, timeout=timeout)
+    outside = not firnscreen.shows() and any(firnscreen.builds_on_outside(root, folder) for folder in folders)
+    if not outside:
+        result = docker.run_container(*got, capture=False, timeout=timeout)
+    else:
+        same = hostpath.translate(root)
+        log.info(f"{where}: a project builds on a library outside this product, so firn's output is shown at the end")
+
+        def screened(said: Result) -> Result:
+            return firnscreen.projects(where, said, same, root)
+
+        try:
+            result = screened(docker.run_container(*got, capture=True, timeout=timeout, shown=lambda said: screened(said).err))
+        finally:
+            for folder in folders:
+                for step in steps:
+                    firnscreen.project_log(root / folder / _LOGS / f"{step}.log", folder, step, same, root)
+        print(result.out, end="")
+        print(result.err, end="", file=sys.stderr)
     if firngen.past_limit(where, "firn projects run", result, timeout):
         return 1
     firngen.name_rc(result.rc, who=where, meanings=_CODES)

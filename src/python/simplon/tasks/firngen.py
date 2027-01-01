@@ -578,7 +578,18 @@ def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
                                caches=None, network=network or "none", cwd=cwd, extra=[])
     if got is None:
         return 1
-    result = docker.run_container(*got, capture=False, timeout=timeout)
+    root = context.current().root
+    if firnscreen.shows() or not (jar or firnscreen.builds_on_outside(root, cwd or "")):
+        result = docker.run_container(*got, capture=False, timeout=timeout)
+    else:
+        log.info(f"{where}: the project builds on a library outside this product, so Gradle's output is shown at the end")
+
+        def screened(said: Result) -> Result:
+            return firnscreen.gradle(where, said, cwd or "", same, root)
+
+        result = screened(docker.run_container(*got, capture=True, timeout=timeout, shown=lambda said: screened(said).err))
+        print(result.out, end="")
+        print(result.err, end="", file=sys.stderr)
     if past_limit(where, "gradle firnBinary", result, timeout):
         return 1
     if result.rc != 0:
