@@ -392,3 +392,18 @@ def test_the_release_starts_the_rollout_from_the_products_own_runner():
     # assert
     assert own[releasepipeline.ROLLOUT_JOB]["runs-on"] == "box"
     assert hosted[releasepipeline.ROLLOUT_JOB]["runs-on"] == "ubuntu-latest"
+
+
+def test_the_job_that_starts_the_rollout_starts_no_launcher_on_a_machine_that_keeps_its_disk():
+    """The job takes no checkout, so the launcher it would find is whatever the last job on that machine left there,
+    or none. It calls GitHub once and needs neither the disk steps nor the docker probe."""
+    # arrange
+    manifest = _manifest(more="runner: { kind: self-hosted-debian, labels: box }\n")
+
+    # act
+    jobs = _files(manifest)["release"]["jobs"]
+
+    # assert
+    (step,) = jobs[releasepipeline.ROLLOUT_JOB]["steps"]
+    assert "gh workflow run" in step["run"]
+    assert any("disk-preflight" in str(step.get("run")) for step in jobs["release"]["steps"])

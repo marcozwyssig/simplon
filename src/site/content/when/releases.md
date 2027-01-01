@@ -34,6 +34,9 @@ when it pulls the image. Until now every job with such a command logged in.
 **The editor's workspace tells its folders apart** (si#1487). In the workspace that `support install` writes, each folder is named by its path, so two projects whose folders
 have the same name no longer look alike, and the search leaves out each folder's `build/`. Explorer still shows it. The next `support install` writes it.
 
+**The job that starts a rollout after a release only does that** (si#1489). On a runner of your own it also ran the disk steps, without a checkout: with whatever the last job had
+left in the workspace, or red where there was nothing. `support github workflows` writes the corrected job.
+
 simplon's own launcher runs the image of 0.103.0 (#1488).
 
 ## 0.103.0

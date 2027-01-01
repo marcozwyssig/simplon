@@ -2916,6 +2916,10 @@ looking correct.
 account configures required reviewers, wait timers and the secrets that stage may see. Who may approve is
 an account setting, and it is the only half that can be changed without a commit.
 
+Two stages that read the same name with different values, such as `APP_HOST` for `test` and for `prod`, both need
+`approval: true`: a repository holds one value per name, and only GitHub's `environment:` gives a stage its own. Without
+required reviewers in the account, such a stage starts by itself.
+
 {{< callout type="warning" >}}
 **No version is ever written into a script by GitHub.** One from `deploys:` is a literal in your manifest, so the kernel
 writes `deploy up --version 1.4.0`. One a person types for a stage by hand reaches the command through the environment

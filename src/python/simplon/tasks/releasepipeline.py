@@ -3588,6 +3588,9 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
         python="" if job.no_checkout else job.runner.python, runner=runner, note=said, checkout=not job.no_checkout,
         extras=extras, reap=not job.starts_no_container, checkout_ref=job.checkout_ref,
+        # A job without a checkout has no launcher of its own, so none of the steps that start it (the disk pair, the
+        # docker probe) is added: on a machine that keeps its workspace they would start what the last job left there.
+        prepared=job.no_checkout and job.starts_no_container,
         takes_cells=job.takes_cells, part=(len(on_tag) > 1 and job.key in on_tag)
         or (bool(planned) and job.key in (workflowgen.RELEASE_JOB, *planned))), product)
 
