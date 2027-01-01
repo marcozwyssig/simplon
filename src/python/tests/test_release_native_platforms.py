@@ -585,4 +585,5 @@ def test_a_test_on_every_machine_is_expected_of_both_jobs():
 def test_the_aggregate_need_not_name_the_report():
     text = REPORTED.replace("test report, ", "")
     assert _plan(text) == _plan(REPORTED)
-    assert "test report" not in _commands(_jobs(REPORTED)["release"])     # it moved to the job that has all results
+    made = [step for step in _jobs(REPORTED)["release"]["steps"] if "test report" in str(step.get("run"))]
+    assert ["DELIVERY_TEST_RELEASE" in step["env"] for step in made] == [True]     # the run's moved to the job that has all results

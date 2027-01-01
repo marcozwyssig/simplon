@@ -1046,7 +1046,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `ci:` | the loader | the `build:`, `test:` and `release:` commands |
 | `claude:` | `support:claude-plugins`, `support:install` | optional, and only what a product ADDS to simplon's plugin default (si#525): `plugins:` and the `marketplaces:` they need, `exclude:` for a default plugin it does not want, and `requires:`, executables its own plugins run. One missing from PATH makes the command fail (rc 1). A default or toolchain plugin whose own executable is missing (`gh` for github, `node` for token-optimizer, a language server for an LSP plugin) is not installed, and the run names the plugin and the executable and stays green; one already installed is left and named as unable to run (si#582). A marketplace declared under a default's name replaces that default, so `ref:` pins it too; one this machine registered from another repo or ref fails and names `claude plugin marketplace remove` as the way out (si#581). `auto_install: false` stops the launcher from installing missing plugins before any command after a deps refresh (si#525); then only an explicit `support install` or `support claude plugins` installs (si#583). An absent section means the default |
 | `deploy:` | the deploy commands | `source:`, naming the `artifacts:` entry a deployment's versions are looked up in |
-| `doctoolchain_version:` | `build:documents` | the pinned docToolchain image tag |
+| `doctoolchain_version:` | `build:documents` | the pinned docToolchain image tag. The PDFs go onto the GitHub Release by themselves ([how to say no](../releasing/#the-documents-and-the-test-report-of-a-release)) |
 | `env_var:` | `support:environments` | the variable a product's env-first CLI publishes the active environment into |
 | `generated:` | `test:generated` | one entry per committed generated file: its `path:` and the `by:` command that produces it |
 | `gh:` | `support:install` | optional, and only with `gh` in `toolchains:` (si#630): `extensions:`, the gh extensions this product's workflow needs, each `owner/repo` or `owner/repo@<version>`. `support install` installs each after gh itself, `--pin`ned when a version is given, the latest release once when none is; a second run installs nothing. One listed at another version than its pin is removed and installed at the pin, because `gh extension install --pin` over an install changes nothing and exits 0. A script extension's list entry shows a commit prefix, so a tag pin never matches and the extension re-installs on every run; pin the full commit sha to avoid that (binary extensions such as gh-stack are unaffected). Each says present, installed, re-pinned or failed, every one is attempted, and a failed one fails the command. When the gh gate left no gh that runs (skipped, failed), or gh is not logged in (`gh auth login` is the way out), the run says the extensions were skipped and that alone does not fail the command. An absent section installs none and says nothing |
@@ -1952,6 +1952,9 @@ ci:
   public only after `release:github-publish`.
 - **The files must be the tested ones.** The `evidence:` results are compared with each file's path and
   sha256 before any upload.
+- **The PDFs of `build:documents` and the test report need no entry here** (si#1476). `release:github-publish` attaches them right before it
+  publishes. `with: { documents: false }` and `with: { report: true }` or `{ report: false }` on that command change it:
+  [what a release carries](../releasing/#the-documents-and-the-test-report-of-a-release).
 
 #### A binary compiled from your source, for the host's platform
 

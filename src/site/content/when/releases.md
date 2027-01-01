@@ -43,6 +43,12 @@ more. A new simplon can move the compiler behind a name; write `image:` beside i
 
 **`test:typecheck-python` takes `requirements: <file>`** (si#323) and then runs mypy in a venv of that file, in the same image. Without it nothing changes.
 
+**A GitHub Release carries your documents and your test report** (si#1476). `release:github-publish` attaches each PDF that `build:documents` renders, with the version in its name.
+In a private repository it also attaches the Allure report of the release's own run, as one HTML file. In any other repository it does so only if you ask, because the report holds what
+your tests printed. On the command that publishes, write `with: { documents: false }` for no PDFs, `with: { report: true }` for the report in any repository, or `with: { report: false }`
+for never. The release job renders the documents right after the cut; if they need files of another command, put `build documents` after it in your release aggregate. Tested with a
+stand-in of GitHub.
+
 **simplon's Homebrew tap has a new name** (si#1483): `brew install marcozwyssig/public/simplon`. If you have it from the old one, move once: `brew uninstall simplon`, `brew untap
 marcozwyssig/tap`, and the line above. A product with a tap of its own has nothing to do.
 

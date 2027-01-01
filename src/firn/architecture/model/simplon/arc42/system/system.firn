@@ -1078,6 +1078,9 @@ tasks_code typeOf ComponentCode {
   module m_tasks_githubrelease typeOf Module {
     path = "tasks.githubrelease"
   }
+  module m_tasks_releasefiles typeOf Module {
+    path = "tasks.releasefiles"
+  }
   module m_tasks_homebrewformula typeOf Module {
     path = "tasks.homebrewformula"
   }

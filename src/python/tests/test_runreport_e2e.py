@@ -106,3 +106,43 @@ def test_a_red_test_of_one_module_is_not_hidden_by_the_same_green_test_of_anothe
     items = _embedded(_archive(tmp_path / "build/reports"), "widgets/suites.json")["items"]
     (unit,) = [item["statistic"] for item in items if item["name"] == "unit"]
     assert (unit["total"], unit["failed"], unit["passed"]) == (6, 3, 3)
+
+
+def test_the_report_on_a_release_is_the_one_allure_rendered_and_it_opens(monkeypatch, tmp_path):
+    """si#1476: from the results of a release job to the asset, with the real renderer; GitHub is the stand-in."""
+    import githubstandin
+    from simplon.tasks import githubrelease, gitops, testrun
+
+    # arrange: what the derived job has before its publish
+    (tmp_path / "demo.yaml").write_text(MANIFEST, encoding="utf-8")
+    monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
+    for name, value in ((runreport.RELEASE_ENV, "true"), (runreport.HERE_ENV, '["test-unit"]'), ("GITHUB_ACTIONS", "true"),
+                        ("GITHUB_TOKEN", "fake-token-839"), ("GITHUB_REPOSITORY", githubstandin.REPO)):
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv(runreport.RUN_ENV, raising=False)
+    monkeypatch.delenv(runreport.PLAN_ENV, raising=False)
+    level = tmp_path / "build/reports/levels/test-unit"
+    level.mkdir(parents=True)
+    (level / "TEST-a.xml").write_text('<testsuite name="A"><testcase classname="A" name="x"/></testsuite>', encoding="utf-8")
+    (level / runreport.RECORD).write_text(json.dumps(
+        {"slug": "test-unit", "heading": "unit", "state": "passed", "line": "passed", "cases": 1, "started": 1}), encoding="utf-8")
+    monkeypatch.setattr(gitops, "remote_tag_commit", lambda name: "a" * 40)
+    monkeypatch.setattr(gitops, "remote_tags", lambda: ["v1.0.0"])
+    shared = githubstandin.state(repo={"full_name": githubstandin.REPO, "visibility": "private"})
+    shared["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+    base, stop = githubstandin.serve(shared)
+    monkeypatch.setenv("GITHUB_API_URL", base)
+
+    # act
+    try:
+        assert testrun.report_cmd() == 0 and githubrelease.publish("v1.0.0") == 0
+    finally:
+        stop()
+
+    # assert
+    (asset,) = shared["assets"]
+    got = tmp_path / "downloaded.html"
+    got.write_bytes(shared["asset_bytes"][asset["id"]])
+    groups = {item["name"]: item["statistic"] for item in _embedded(got, "widgets/suites.json")["items"]}
+    assert asset["name"] == "allure-report-v1.0.0.html" and groups["unit"]["passed"] == 1
+    assert list((tmp_path / "build/reports").glob("*.html")) == [], "the run's own report is another step's"

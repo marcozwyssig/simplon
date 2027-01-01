@@ -500,6 +500,48 @@ and says so.
 
 Notice what is not on that list: editing a version number. There is nowhere to edit one.
 
+## The documents and the test report of a release
+
+A GitHub Release that `release:github-publish` publishes carries more than what you attach (si#1476). You find it on the release's page, under
+**Assets**:
+
+| File | What it is | When it is there |
+| --- | --- | --- |
+| `<document>-v1.4.0.pdf` | each PDF `build:documents` rendered, as a file of its own. A PDF in a folder below `pdf/` has the folder in its name: `de-handbook-v1.4.0.pdf` | always, once the product has `build:documents` |
+| `allure-report-v1.4.0.html` | the Allure report of the release's own run, one file that opens in a browser | in a private repository. In any other one only when you ask |
+
+**The report holds what your tests printed.** The redaction knows registered secrets only, and a release shows the file for good. So a public
+repository has to ask for it. When GitHub does not say that the repository is private, it counts as public, and the log says so.
+
+You say yes or no on the command that publishes:
+
+```yaml
+release:
+  tasks:
+    publish:
+      command: "release:github-publish"
+      with: { documents: false, report: true }   # no PDFs; the report in a public repository too. `report: false` is never
+```
+
+In the derived `release.yml`, with nothing written by you:
+
+- **The documents are rendered in the job that publishes, right after the tag is cut in the checkout**, unless your release aggregate has
+  `build documents` itself. In the `release` job nothing is public by then, so a render that fails stops the release early. Documents that
+  need files another command writes go into the aggregate, after that command. With `ci: { skip: <why> }` on `build documents` they are not
+  rendered there.
+- **The report is made right before the publish**, because a published release may take no file later. It covers the tests of that job and of
+  every job before it. A test that runs later, in `artifacts` or a nightly, is named in it as not run before the release was published; the run's own
+  artifact `allure-report` has those of the release's later jobs.
+- **The report stops nothing.** It has a time limit of 20 minutes, or `ci: timeout_minutes:` of your `test:report` if that is longer. Without it the
+  release goes out, and a warning on the run's page says that it is missing. A PDF that GitHub does not take does stop the publish: the release stays a draft.
+- **A re-run attaches each file once.** What an earlier attempt left on the draft under the same name is replaced.
+- **A dry run attaches nothing** and names each file it would attach. Where `release:github-publish` stands outside the aggregate its job has no token on a
+  dry run, so there only the documents are rendered.
+
+By hand, the documents are attached when they were rendered in the same start of the launcher, and there is no report. A PDF that an `artifacts:` entry
+with an `asset_name:` already names is not attached twice. The HTML of docToolchain is not attached, and nothing goes to GitHub Pages. A release that
+`release:asset` makes carries what `assets:` names and nothing of this.
+
 ## The commit a release is cut from
 
 **Policy (Marco, 2026-12-13, [si#1170](https://github.com/marcozwyssig/simplon/issues/1170)), the kernel's
@@ -763,7 +805,8 @@ nothing:
   with `release/vX.Y`). The push is the claim, and a rehearsal makes none, so origin is asked: a tag
   taken at another commit, or a line branch elsewhere, is red; a tag origin carries at this commit
   already is a push that would change nothing;
-- `release:github-publish`: the draft it would publish, and whether it would mark it "Latest".
+- `release:github-publish`: the draft it would publish, whether it would mark it "Latest", and
+  [the documents and the report](#the-documents-and-the-test-report-of-a-release) it would attach first.
 
 **`release:maven` takes `dry_run` too** (si#1239). Its rehearsal runs every check the upload makes - the
 staged files, and every one of them but the checksums against the bound `test:maven` record - and asks GitHub
