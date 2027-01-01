@@ -399,3 +399,61 @@ def test_the_declaration_goes_green_once_the_file_is_back(product, capsys):
     # Assert
     assert rc == 0
     assert "is an Exception, not generated: two shell scripts" in _said(capsys)
+
+
+# --- si#1467: a suite whose run leaves no record ------------------------------------------------------------------------
+
+_SUITES = """
+words: 2
+commands:
+  own: {{ impl: "simplon.test_impls:nullary", help: "The product's own body.", unattended: true }}
+suites:
+  runs:
+    - {{ name: unit, suite: tests/unit, level: unit, type: functional, junit: unit.xml, results: clear }}
+    - {run}
+ci:
+  test:
+    tasks:
+      unit: {{ command: "test:suite" }}
+{tasks}
+"""
+_UI = '{ name: ui, impl: "simplon.test_impls:nullary", results_from: build/ui, level: acceptance, type: functional }'
+_FAILURES = '      failures: { command: "test:failures" }\n'
+_LINE = '{ command: "test:suite", with: { name: ui } }'
+
+
+def _said_of_suites(product, capsys, tasks: str, run: str = _UI, check: bool = False) -> tuple[int, list[str]]:
+    product.manifest_path.write_text(_SUITES.format(run=run, tasks=tasks), encoding="utf-8")
+    context.set_current(context.ProductContext(name="sample", root=product.root, manifest_path=product.manifest_path))
+    if check:
+        assert workflows_task.generate() == 0
+        capsys.readouterr()
+    rc = workflows_task.generate(check=check)
+    return rc, [line for line in "".join(capsys.readouterr()).splitlines() if "suite `ui`" in line]
+
+
+@pytest.mark.parametrize("check", [False, True], ids=["write", "check"])
+def test_a_suite_that_a_body_of_the_products_own_runs_is_named_with_the_line_that_is_missing(product, capsys, check):
+    # act: the reported case, `test accept` beside it
+    rc, said = _said_of_suites(product, capsys, '      ui: { command: own }\n      accept: { command: "test:accept" }\n'
+                               + _FAILURES, check=check)
+
+    # assert: a notice, the verdict of the command is as it was
+    assert rc == 0 and len(said) == 1
+    assert "`test ui` runs it" in said[0] and "NO VERDICT" in said[0] and "`test failures`" in said[0] and _LINE in said[0]
+
+
+def test_a_suite_no_task_runs_at_all_is_named_too(product, capsys):
+    _, said = _said_of_suites(product, capsys, _FAILURES)
+    assert len(said) == 1 and "no task runs it" in said[0] and _LINE in said[0]
+
+
+@pytest.mark.parametrize("tasks, run", [
+    ('      ui: { command: "test:suite" }\n' + _FAILURES, _UI),
+    ('      browser: { command: "test:suite", with: { name: ui } }\n' + _FAILURES, _UI),
+    ('      accept: { command: "test:accept" }\n' + _FAILURES, _UI),
+    ("      ui: { command: own }\n", _UI),
+    ("      ui: { command: own }\n" + _FAILURES, _UI.replace(" results_from: build/ui,", "")),
+], ids=["through test:suite", "under another name", "through test:accept alone", "no failure list", "leaves nothing to read"])
+def test_a_suite_whose_verdict_is_not_missed_is_not_named(product, capsys, tasks, run):
+    assert _said_of_suites(product, capsys, tasks, run)[1] == []

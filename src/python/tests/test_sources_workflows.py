@@ -121,7 +121,7 @@ def test_derived_job_gates_leaves_on_sources(tmp_path, monkeypatch):
     assert steps[0]["uses"] == workflowgen.CHECKOUT_ACTION
     assert steps[1] == {"id": "prepare_sources", "env": _ENV, "run": "exec ./demo.sh support sources"}
     prepared = [step["id"] for step in steps if str(step.get("id", "")).startswith("prepare_")]
-    assert prepared[0] == "prepare_sources"
+    assert prepared[:2] == [workflowgen.CHECKOUT_ID, "prepare_sources"]
     leaves = [step for step in steps if step.get("run", "").split()[-2:-1] in (["build"], ["test"])]
     assert [step["run"] for step in leaves] == ["exec ./demo.sh build one", "exec ./demo.sh test two",
                                                 "exec ./demo.sh test three"]

@@ -2200,8 +2200,9 @@ ci:
     in the log and the job summary, per `target:`. First, every case that failed on some cells and passed on
     others, also as a warning. Second, every case one record holds and another does not. Third, every cell whose
     record is missing (with its job's result), unreadable or `ran: false`. Such a cell is never read as passed, and
-    with fewer than two records that ran nothing is compared. Nothing needs the job, and it always ends green, its
-    own failure included (which it says): it reports, as the members it reads do, and decides nothing. The case is
+    with fewer than two records that ran nothing is compared. Nothing needs the job, and its script always ends green, its
+    own failure included (which it says): it reports, as the members it reads do, and decides nothing. The job says
+    `continue-on-error: true` too, for a job that GitHub never starts. The case is
     the record's `classname::name`; grouping cases into a product's fixtures is the product's reading. No manifest
     key: the same test target on two cells is the same suite.
   - **Not measured, or not said** (si#1261 review):
@@ -2219,10 +2220,9 @@ ci:
     - `build:compile` without a binary, or a product command running Gradle. The first is a build coordinate that
       tests, and the second is a product writing what the kernel derives. Reopens if a reachable product needs a
       test runner other than Gradle on a host (a free command line, as `build:compile`'s reopening says).
-    - `test:failures` reading the run through a `suites:` gate with `results_from:`. It is red on NO VERDICT for
-      every declared gate (si#1052), so in a host job every gate that job never runs would be red. It also lists
-      failures only, never the cases that passed. Reopens with `test:failures`' own trigger: a product measuring a
-      run in which NO VERDICT is red for a gate that run was never meant to execute.
+    - `test:failures` reading the run through a `suites:` gate with `results_from:`. It lists
+      failures only, never the cases that passed. Its other reason is gone: a derived job is told which suites it
+      runs, so the others are no red there (si#1462). Reopens if the comparison should need the failures alone.
     - The comparison in CI (si#1261). Each host aggregate runs on its cadence in a CI file of its own, so no CI run
       holds two cells, and joining two files' runs would pair different commits. Reopens when an advisory member sits
       in a `ci: platforms:` matrix, whose cells share one run.
@@ -3445,6 +3445,12 @@ last job, `test-report` ([one report per run](../../with-what/test-levels/#in-ci
 `after_all` leaf that produces what another leaf consumes is refused: last, it would run after its
 consumer.
 
+**A step that starts the launcher runs on this run's own checkout, or not at all** (si#1464). A condition that holds
+after a red step (`always()`, `!cancelled()`, `failure()`) also asks for the checkout: the checkout has the id
+`prepare_checkout`, and the step reads `if: ${{ always() && steps.prepare_checkout.outcome == 'success' }}`. That holds for
+every generated step and for the condition of a `command:` step you write. A job with `checkout: false` is held to the one
+`actions/checkout` step it writes itself; a job with none, or with several, stays as it is written.
+
 **ci.yml keeps nothing for the release** (si#789). A release does not promote what an earlier run of ci.yml
 built: it builds again, on the tag, in its own run. The derived release.yml gets an `artifacts` job after
 `release`, which selects the CI leaves (a build or test command ci.yml would run, unattended, with no
@@ -4303,7 +4309,8 @@ result.
     registry that keeps a version refuses them or stays with the old ones, and an image's tag is overwritten. Release the
     next version.
 - **When no job failed or was cancelled**, the last job, `handoff-cleanup`, removes the run's files. Otherwise they stay, so
-  that the failed jobs can be run again. Its own red never turns the run red.
+  that the failed jobs can be run again. A job that only reports (`continue-on-error: true`, takes no artifact, no job needs it) is
+  not asked: `advisory-across-cells`, and a `test-report` that no `test:report` of yours placed. Its own red never turns the run red.
 - **It needs zstd**, because an entry is found again only with the same compression. GitHub's machines have it. On a
   Linux machine of your own without it the job runs it through docker, from a pinned image. **That docker has to be on the
   runner's own PATH**: a client that `DELIVERY_DOCKER_BOOTSTRAP` fetches comes too late. On a Windows machine of your own,

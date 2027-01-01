@@ -57,7 +57,7 @@ def test_a_product_that_wrote_nothing_gets_both_steps_on_a_machine_that_outlives
     steps = _steps(_load())
     runs = [step.get("run", "") for step in steps]
     assert "exec ./sample.sh support runner disk-preflight" in runs
-    assert steps[-1] == {"if": "always()", "continue-on-error": True,
+    assert steps[-1] == {"if": "${{ always() && steps.prepare_checkout.outcome == 'success' }}", "continue-on-error": True,
                          "run": "exec ./sample.sh support runner disk-cleanup"}
 
 

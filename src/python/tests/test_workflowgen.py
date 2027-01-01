@@ -1298,7 +1298,7 @@ def test_the_trigger_is_not_mistaken_for_a_carried_key(manifest):
 
 @pytest.mark.parametrize("key, value", [
     ("name", "Run every test"),
-    ("if", "always()"),
+    ("if", "github.ref == 'refs/heads/main'"),
     ("env", {"CI": "1"}),
     ("continue-on-error", True),
     ("timeout-minutes", 45),
@@ -1658,7 +1658,7 @@ def test_a_product_may_declare_the_nightly_agile_cockpit_actually_has(manifest):
     assert doc["defaults"] == {"run": {"shell": "bash"}}
     assert doc["concurrency"] == {"group": "nightly", "cancel-in-progress": False}
     by_name = {s.get("name"): s for s in doc["jobs"]["system"]["steps"]}
-    assert by_name["Publish the report"]["if"] == "always()"
+    assert by_name["Publish the report"]["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     assert by_name["Publish the report"]["run"] == "exec ./sample.sh test all"
 
     # and the rest of the shape it really has
@@ -2268,7 +2268,7 @@ def test_the_cleanup_step_runs_whatever_the_job_decided_and_cannot_turn_it_red(d
     # the product's code, so it must not be able to fail a run that passed
     last = steps[-1]
     assert last["run"] == "exec ./sample.sh support runner disk-cleanup"
-    assert last["if"] == "always()"
+    assert last["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     assert last["continue-on-error"] is True
 
 
@@ -3202,7 +3202,7 @@ def test_every_derived_release_job_ends_with_the_kernels_archive(tmp_path, monke
     report, upload = _release_steps(_release_text(_REPORTING_PRODUCT))[-2:]
 
     # assert
-    assert report == {"if": "always()", "run": "exec ./app.sh test report"}
+    assert report == {"if": "${{ always() && steps.prepare_checkout.outcome == 'success' }}", "run": "exec ./app.sh test report"}
     assert upload == {"uses": workflowgen.UPLOAD_ACTION, "id": "upload_report", "if": "always()", "continue-on-error": True,
                       "with": {"name": "allure-report", "path": "build/reports/*.html",
                                "if-no-files-found": "error", "retention-days": 90}}

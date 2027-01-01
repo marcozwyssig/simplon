@@ -113,8 +113,9 @@ ACROSS_CELLS_NOTE = """si#1261: the advisory `test:host-gradle` members of the h
 their cells: every test case that fails on some cells and passes on others, every case one record holds and another
 does not, and every cell whose record is missing or did not run, said as such and never as passed. It runs after the
 host jobs whatever they did (`always()`), on ubuntu-latest with no checkout: python reads the records the host jobs
-handed on, and nothing else. Nothing needs this job and it never fails: like the members it reads, it reports and
-decides nothing. Only release.yml holds every cell in one run; each host aggregate's own CI file holds one, so CI
+handed on, and nothing else. Nothing needs this job and its script never fails: like the members it reads, it reports and
+decides nothing. So a red of the job itself, where GitHub never starts it, does not count for the run
+(`continue-on-error`, si#1471). Only release.yml holds every cell in one run; each host aggregate's own CI file holds one, so CI
 compares nothing (reopened when an advisory member sits in a `ci: platforms:` matrix)."""
 ADVISORY_UPLOAD_NOTE = """si#1261: what `{words}` recorded, handed on whatever it did (`always()`) to the
 `{job}` job, which compares it with the other cells' records. No record is no file here and said there, never an
@@ -1979,6 +1980,12 @@ def _one_report(manifest: Manifest, data: Mapping[str, object],
     leaf = cipipeline.reporter(manifest)
     own = {job.key: cipipeline._levels_of(manifest, data, {step.command_words for step in job.step if isinstance(step.task, Task)})
            for job in jobs}
+    # si#1462: the failure list of a job is told which suites that job runs, as ci.yml's is.
+    jobs = [replace(job, step=tuple(replace(step, env=(*step.env, workflowschema.RunnerEnv(
+        env_name=runreport.HERE_ENV, env_value=cipipeline.suites_here(manifest, data, {
+            each.command_words for each in job.step if isinstance(each.task, Task)}))))
+        if isinstance(step.task, Task) and step.task.command == cipipeline.FAILURES_COMMAND else step
+        for step in job.step)) for job in jobs]
     testing = [job for job in jobs if own[job.key]]
     if leaf is None or not testing:
         return tuple(jobs)
@@ -3410,7 +3417,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras["concurrency"] = {"group": job.concurrency, "cancel-in-progress": False}
     if job.timeout_minutes is not None:
         extras["timeout-minutes"] = job.timeout_minutes
-    if job.key == cipipeline.REPORT_JOB and cipipeline._reports_unasked(job):
+    if job.key == ACROSS_CELLS_JOB or job.key == cipipeline.REPORT_JOB and cipipeline._reports_unasked(job):
         extras["continue-on-error"] = True
     # The kind's own settings after the job's (si#267), as the entry's runner env stood before si#862.
     job_env = {**{env.env_name: env.env_value for env in job.env}, **handed_on, **runner.env}

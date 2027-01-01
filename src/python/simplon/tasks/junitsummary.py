@@ -38,8 +38,15 @@ reports did not reach this step, a gate never ran in this job, a run nobody star
 ONLY red signal there is, and a 0 there makes "no report" and "no failures" one value at the exit-code seam.
 netctl measured the text half of that defect itself (netctl#1935: run 43458633341 said GREEN with the
 `system` report missing). An option whose text still says NO VERDICT but exits 0 would be read by everything
-downstream of the exit code exactly as that GREEN was. Reopens when a product measures a run in which NO VERDICT
-is red for a gate that run was never meant to execute.
+downstream of the exit code exactly as that GREEN was.
+
+A SUITE THIS JOB WAS NEVER TO RUN IS NOT IN THIS JOB, AND NOT RED (si#1462). A product measured it: `test:failures` is
+`after_all` and a member of its lab gate, so it also ended ci.yml, which runs none of the lab's suites, and was red
+there for all of them. A derived workflow knows which suites each job runs and hands them to this step
+(`runreport.HERE_ENV`, what `test:report` is told too). One outside them that left nothing here is named and is no red;
+one inside them without a report is NO VERDICT as before, one that left anything here is read like any other, and one
+that no task of the product runs is among them in every job. Without the variable - by hand, a hand-written workflow -
+nothing says what was to run, and every missing report is red.
 
 XFAILS ARE LISTED WITH THEIR REASON (si#1052, netctl#1508), one `XFAIL <suite>: <id> - <reason>` line each
 beside the failures: an excused test did not run its assertion, and the reason says why, which a count
@@ -77,16 +84,19 @@ log says that too. A filtered run writes none: it is partial by definition.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import xml.etree.ElementTree as ElementTree
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from simplon.adapters import github
 from simplon.kernel import log, verdict as gate_verdict
-from simplon.manifest import context
-from simplon.tasks import gitops, testrun
+from simplon.manifest import context, testlevels, yamlwords
+from simplon.manifest.load import Manifest
+from simplon.tasks import gitops, runreport, testrun
 
 #: THE SKIP REASON A PRODUCT GIVES A TEST IT NO LONGER STARTS, and the kernel's contract with it: a test
 #: skipped with a reason containing this string is NOT STARTED, and its suite is INCOMPLETE rather than
@@ -99,6 +109,8 @@ NOT_STARTED = "simplon: not started"
 REASON_MAX = 160
 
 PASSED, FAILED, INCOMPLETE, NO_VERDICT, NOT_READ = "PASSED", "FAILED", "INCOMPLETE", "NO VERDICT", "NOT READ"
+#: si#1462: a suite this job was not to run, and that left nothing here.
+NOT_HERE = "NOT IN THIS JOB"
 
 #: The file the list is written to in the reports dir; a filtered run's carries `-filtered`.
 OUT = "failures.txt"
@@ -139,6 +151,33 @@ class Suite:
     @property
     def total(self) -> int:
         return len(self.failed) + self.passed + self.skipped + len(self.xfailed) + self.not_started
+
+
+#: The one command that leaves a suite's own record beside its results, and the one that does it for every suite.
+ACCEPT, FAILURES = "test:accept", "test:failures"
+
+
+def without_a_record(manifest: Manifest, cfg: testrun.Suites) -> list[str]:
+    """One sentence per suite this command would call NO VERDICT however its run ended, because its task is not
+    `test:suite` (si#1467). None for a product without this command, and for a suite it does not read.
+
+    A NOTICE AND NO REFUSAL. An entry no `test:suite` runs is meant in most manifests that have one (measured
+    2026-12-31 over every reachable manifest): it names a command of the product's for its level and its results, and
+    without this command nothing asks for a record. One started only by `test:accept` or with `--name` is meant too."""
+    leaves = testlevels.leaves(manifest.tasks)
+    lists = [f"`{leaf.words}`" for leaf in leaves if leaf.spec.command == FAILURES]
+    accepted = any(leaf.spec.command == ACCEPT for leaf in leaves)
+    said = []
+    for run in cfg.runs if lists else ():
+        by = [leaf for leaf in leaves if leaf.stands_for(testlevels.Run(run.name, run.command, testlevels.Kind(run.level, run.type)))]
+        if not (run.suite or run.results_from) or any(leaf.executes == run.name for leaf in by) or (accepted and not by):
+            continue
+        runs = (f"{' and '.join(f'`{leaf.words}`' for leaf in by)} runs it without `{testrun.GATE_COORDINATE}`" if by
+                else "no task runs it")
+        said.append(f"suite `{run.name}`: {runs}, so no record says how it ended, and {' and '.join(lists)} is red with "
+                    f"NO VERDICT for it, however its tests end. Run it by a task that is "
+                    f'{{ {yamlwords.RUNS}: "{testrun.GATE_COORDINATE}", with: {{ name: {run.name} }} }}')
+    return said
 
 
 def _is_junit(root: ElementTree.Element) -> bool:
@@ -249,13 +288,28 @@ def _witnessed(suite: Suite, reports: Path, shown: str, *, filtered: bool) -> Su
     return suite
 
 
-def read(cfg: testrun.Suites, root: Path, *, filtered: bool, mark: str = NOT_STARTED) -> list[Suite]:
+def _left_nothing(gate: testrun.SuiteRun, root: Path, reports: Path, *, filtered: bool) -> bool:
+    """Whether `gate` left no trace here: neither its own record nor a file of results."""
+    if os.path.lexists(gate_verdict.gate_record_path(str(reports), gate.name, filtered=filtered)):
+        return False
+    if gate.suite:
+        return not (reports / (f"{os.path.splitext(gate.junit)[0]}-filtered.xml" if filtered else gate.junit)).exists()
+    directory = root / gate.results_from
+    return not (directory.is_dir() and any(entry.is_file() for entry in directory.iterdir()))
+
+
+def read(cfg: testrun.Suites, root: Path, *, filtered: bool, mark: str = NOT_STARTED,
+         here: "Sequence[str] | None" = None) -> list[Suite]:
     """Every gate of `cfg`, in its declared order, read from the reports it left under `root` and held against
-    each gate's own record (`_witnessed`); `mark` is the skip reason that says a test was not started."""
+    each gate's own record (`_witnessed`); `mark` is the skip reason that says a test was not started. `here` names the
+    suites a derived workflow's job runs (si#1462), None where nothing says it."""
     suites = []
     reports = root / cfg.reports
     for gate in cfg.runs:
-        if gate.suite:
+        if (here is not None and gate.name not in here and (gate.suite or gate.results_from)
+                and _left_nothing(gate, root, reports, filtered=filtered)):
+            suites.append(Suite(gate.name, NOT_HERE, "this job does not run it"))
+        elif gate.suite:
             name = f"{os.path.splitext(gate.junit)[0]}-filtered.xml" if filtered else gate.junit
             shown = f"{cfg.reports}/{name}"
             suites.append(_witnessed(_pytest_suite(gate.name, reports / name, shown, mark), reports, shown,
@@ -295,7 +349,7 @@ def render(suites: list[Suite]) -> str:
     one `XFAIL <suite>: <id> - <reason>` line per excused one, then the overall line."""
     lines = []
     for suite in suites:
-        detail = suite.why if suite.verdict in (NO_VERDICT, NOT_READ) else (
+        detail = suite.why if suite.verdict in (NO_VERDICT, NOT_READ, NOT_HERE) else (
             _tally(suite) + (f" - {suite.why}" if suite.why else ""))
         lines.append(f"== {suite.name}: {suite.verdict} - {detail}")
         lines += [f"FAILED {suite.name}: {nodeid}" for nodeid in suite.failed]
@@ -312,8 +366,13 @@ def no_verdict(suites: list[Suite]) -> bool:
 
 
 def overall(suites: list[Suite]) -> str:
-    """Every finding of the run, worst first; PASSED only when every gate was read and none had one. A gate
-    not read is named last and is not red; a run of nothing but such gates says so rather than PASSED."""
+    """Every finding of the run, worst first; PASSED only when every gate of this job was read and none had one. A gate
+    not read is named last and is not red; a run of nothing but such gates says so rather than PASSED. So is a gate this
+    job does not run, and a job that runs none says that."""
+    elsewhere = [suite.name for suite in suites if suite.verdict == NOT_HERE]
+    if elsewhere:
+        suites = [suite for suite in suites if suite.verdict != NOT_HERE]
+        return "; ".join([*([overall(suites)] if suites else []), f"{NOT_HERE} ({', '.join(elsewhere)})"])
     if all(suite.verdict == NOT_READ for suite in suites):
         return f"{NOT_READ} (no gate in 'suites:' left a junit report this command reads)"
     parts = []
@@ -367,7 +426,8 @@ def publish(suites: list[Suite], sha: str) -> int:
     for suite in suites:
         conclusion = CONCLUSIONS.get(suite.verdict)
         if conclusion is None:
-            log.warn(f"test:failures: no check run for `{suite.name}`: {suite.verdict} - {suite.why}")
+            (log.info if suite.verdict == NOT_HERE else log.warn)(
+                f"test:failures: no check run for `{suite.name}`: {suite.verdict} - {suite.why}")
             continue
         title, said, text = _check_output(suite)
         try:
@@ -395,7 +455,8 @@ def summary(filtered: bool = False, not_started: str = NOT_STARTED) -> int:
         return 2
     cfg = testrun.config()
     root = context.current().root
-    suites = read(cfg, root, filtered=filtered, mark=not_started)
+    told = os.environ.get(runreport.HERE_ENV)
+    suites = read(cfg, root, filtered=filtered, mark=not_started, here=json.loads(told) if told else None)
     text = render(suites)
     print(text, end="")
     reports = root / cfg.reports
