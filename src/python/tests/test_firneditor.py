@@ -528,6 +528,17 @@ def test_a_listed_folder_that_does_not_exist_is_named(tmp_path):
         firneditor.projects(tmp_path, _manifest("src"))
 
 
+@pytest.mark.parametrize(("folders", "names"), [
+    (["projects/one/hermes", "projects/two/hermes", "projects/three"], ["one/hermes", "two/hermes", "three"]),
+    (["projects/one/hermes", "projects/two/hermes", "editor"], ["one/hermes", "two/hermes", "editor"]),
+    (["src", "src/a"], ["src", "src/a"]), ([".", "src/a"], [None, "src/a"]), (["/else/where", "src/a"], ["/else/where", "src/a"]),
+    (["../lib/a", "src/a"], ["../lib/a", "src/a"]), (["src"], [None])])
+def test_folders_with_the_same_last_part_are_told_apart(folders, names):
+    """si#1487: Explorer shows the last part alone where a folder has no name."""
+    named = firneditor._named(folders)
+    assert [each["path"] for each in named] == folders and [each.get("name") for each in named] == names
+
+
 def test_workspace_json_carries_mode_and_relative_binary(tmp_path):
     _project(tmp_path, "src")
     _git_init(tmp_path)
@@ -536,7 +547,7 @@ def test_workspace_json_carries_mode_and_relative_binary(tmp_path):
     assert out.state is State.INSTALLED, out.detail
     ws = json.loads((tmp_path / "p.code-workspace").read_text())
     assert ws["folders"] == [{"path": "src"}]
-    assert ws["settings"] == {"firn.mode": "stdio", "firn.binary": BINARY_REL}
+    assert ws["settings"] == {"firn.mode": "stdio", "firn.binary": BINARY_REL, "search.exclude": {"build": True}}
     assert _gate(tmp_path).state is State.PRESENT
 
 
@@ -607,9 +618,10 @@ def test_the_workspace_names_the_aggregates_binary_and_argument_file(tmp_path):
     out = _aggregate(tmp_path)
     assert out.state is State.INSTALLED, out.detail
     ws = json.loads((tmp_path / "p.code-workspace").read_text())
-    assert ws["folders"] == [{"path": "src/a"}, {"path": "src/b"}, {"path": "editor"}]  # residual 6: visible
+    assert ws["folders"] == [{"path": "src/a", "name": "a"}, {"path": "src/b", "name": "b"},
+                             {"path": "editor", "name": "editor"}]  # residual 6: visible
     assert ws["settings"] == {"firn.mode": "stdio", "firn.binary": "editor/build/firn/firn",
-                              "firn.argumentFile": "editor/build/firn/lsp.args"}
+                              "firn.argumentFile": "editor/build/firn/lsp.args", "search.exclude": {"build": True}}
     assert "over 1 project(s) with Java functions" in out.detail
     assert _aggregate(tmp_path).state is State.PRESENT
 
@@ -697,12 +709,34 @@ def test_the_aggregates_files_missing_is_failed_naming_the_generator(tmp_path):
     assert out.state is State.FAILED and "editor/.gitignore missing: no command places support:firn-editor" in out.detail
 
 
-def test_a_host_firn_has_no_builder_for_is_no_route(tmp_path, monkeypatch):
+@pytest.mark.parametrize("system, machine, route, said", [
+    ("Windows", "AMD64", "", "this is Windows"),
+    ("Darwin", "x86_64", "", "Apple silicon (arm64) alone"),
+    ("Linux", "x86_64", "inside", "DELIVERY_ROUTE=venv"),
+], ids=["windows", "intel-mac", "container-on-a-mac"])
+def test_a_host_the_binary_cannot_be_built_on_is_no_route(tmp_path, monkeypatch, system, machine, route, said):
     _aggregate_tree(tmp_path)
     with monkeypatch.context() as scoped:
-        scoped.setattr(firneditor.platform, "system", lambda: "Darwin")
+        scoped.setattr("platform.system", lambda: system)
+        scoped.setattr("platform.machine", lambda: machine)
+        if route:
+            scoped.setenv("DELIVERY_ROUTE", route)
+            scoped.setenv("DELIVERY_HOST_SYSTEM", "Darwin")
         out = _aggregate(tmp_path)
-    assert out.state is State.NO_ROUTE and "firn#1133" in out.detail
+    assert out.state is State.NO_ROUTE and said in out.detail, out.detail
+
+
+@pytest.mark.parametrize("head, state", [(b"\x7fELF", State.FAILED), (b"\xcf\xfa\xed\xfe", State.INSTALLED)],
+                         ids=["linux-binary", "macos-binary"])
+def test_on_a_mac_the_editor_takes_a_macos_binary_alone(tmp_path, monkeypatch, head, state):
+    _aggregate_tree(tmp_path)
+    (tmp_path / firnaggregate.BINARY).write_bytes(head + b"rest")
+    with monkeypatch.context() as scoped:
+        scoped.setattr("platform.system", lambda: "Darwin")
+        scoped.setattr("platform.machine", lambda: "arm64")
+        out = _aggregate(tmp_path)
+    assert out.state is state, out.detail
+    assert state is State.INSTALLED or "is a Linux binary and does not start here; build it with" in out.detail
 
 
 def test_where_drift_is_checked_is_a_note_and_a_broken_generated_section_fails(tmp_path):

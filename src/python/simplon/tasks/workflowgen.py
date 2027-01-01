@@ -72,7 +72,7 @@ from typing import NamedTuple, cast
 
 import yaml
 
-from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, testlevels, treeform, yamlwords
+from simplon.manifest import artifactsection, context, deployment, launcherenv, results, runners, signatures, sources, testlevels, treeform, yamlwords
 from simplon.kernel import log
 from simplon.model import work, workflowschema
 from simplon.adapters import disk, docker, estates, modelstart, pins
@@ -467,6 +467,10 @@ Like the two steps above it runs no program from the workspace. What the last jo
 EMPTY_FEEDS = """si#1384: a job that can publish takes files or its commit from this one, and on a machine that outlives
 the job the workspace still holds what"""
 
+#: si#1493: the note's first words in a job that deploys and can publish nothing.
+EMPTY_DEPLOYS = """si#1493: this job holds the values of the environment it deploys to, and on a machine that outlives the job
+the workspace still holds what"""
+
 #: si#1384: above the reclaim of a job that starts no container, which has it only to be emptied.
 RECLAIM_ALONE_NOTE = """si#991: files another user left in the workspace are given back to the runner's user first, or the
 step after this one could not remove them."""
@@ -555,12 +559,13 @@ def _reclaim_step() -> Step:
                 note=RECLAIM_NOTE)
 
 
-def _empty_step(feeds: bool = False, reaped: bool = True) -> Step:
-    """The step after the reclaim in a job that can publish (si#1311), or that `feeds` one (si#1384): empties the
-    workspace, `.git` included. `reaped`: the reap step stands above the reclaim."""
+def _empty_step(other: str = "", reaped: bool = True) -> Step:
+    """The step after the reclaim in a job that can publish (si#1311), and for an `other` reason, the note's first words,
+    in one that feeds such a job (si#1384) or deploys (si#1493): empties the workspace, `.git` included. `reaped`: the
+    reap step stands above the reclaim."""
     note = EMPTY_NOTE
-    if feeds:
-        note = EMPTY_FEEDS + note[note.index("\nthe last job left"):]
+    if other:
+        note = other + note[note.index("\nthe last job left"):]
     if not reaped:
         note = note.replace("Like the two steps above it", "Like the step above it")
     return Step(verbatim={"name": EMPTY_NAME, "if": REAP_CONDITION, "timeout-minutes": RECLAIM_TIMEOUT_MINUTES,
@@ -703,6 +708,8 @@ class Job:
     #: si#1436: what the job does where another run was taken over (`takeover.SKIPPED`, `takeover.ONLY`), "" where it does
     #: not ask. Its `needs:` and `if:` are written once every job it needs is known (`takeover.behind`).
     on_takeover: str = ""
+    #: si#1493: a stage of a rollout, which holds the values of the environment it deploys to.
+    deploys: bool = False
 
 
 @dataclass(frozen=True)
@@ -1552,6 +1559,10 @@ ROLLOUT_AUTOMATIC = "every stage with deploys"
 ROLLOUT_VERSION_ENV = "ROLLOUT_VERSION"
 
 ROLLOUT_VERSION_NAME = "The version is a release version"
+#: si#1495: what `deploys: latest` is in a run: on a release's tag that release, else what the registry says is newest.
+ROLLOUT_LATEST = "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'latest' }}"
+ROLLOUT_LATEST_NOTE = """si#1495: on the tag of a release `latest` is that release, not what the registry holds as the newest at
+this moment. An image that is not there makes the stage red. On a branch it is the newest published version."""
 ROLLOUT_VERSION_NOTE = """si#1469: what was typed reaches the shell through `env:` alone (si#488), and nothing below reads it
 before it is known to be a version."""
 
@@ -1669,6 +1680,7 @@ def _rollout(workflow: "Workflow", registry: "Mapping[str, object] | None", mani
         jobs.append(Job(
             name=name,
             runs_on=workflow.rollout_runs_on,
+            deploys=True,
             note=_rollout_note(stage, matrix[stage.to]),
             steps=(*((_version_step(),) if stage.to in by_hand else ()),
                    *_values_step({to: needs[to].required for to in checked}, {to: needs[to].spare for to in checked}),
@@ -1827,9 +1839,11 @@ def _stage_steps(workflow: "Workflow", stage: Stage, deploys: str, needs: _Stage
         out += [Step(command=command, modifiers={
             "if": f"${{{{ steps.{ROLLOUT_RUNS_ID}.outputs.runs == 'true' }}}}", "env": env(command)})
             for command in stage.depends_on]
-    typed = {} if deploys else {ROLLOUT_VERSION_ENV: f"${{{{ inputs.{ROLLOUT_VERSION_INPUT} }}}}"}
-    out.append(Step(command="deploy up", params={"version": deploys or EnvValue(ROLLOUT_VERSION_ENV)},
-                    modifiers={"env": {**env("deploy up"), **typed}}))
+    asked = (f"${{{{ inputs.{ROLLOUT_VERSION_INPUT} }}}}" if not deploys else
+             ROLLOUT_LATEST if deploys == deployment.LATEST else "")
+    out.append(Step(command="deploy up", params={"version": EnvValue(ROLLOUT_VERSION_ENV) if asked else deploys},
+                    note=ROLLOUT_LATEST_NOTE if asked == ROLLOUT_LATEST else "",
+                    modifiers={"env": {**env("deploy up"), **({ROLLOUT_VERSION_ENV: asked} if asked else {})}}))
     return tuple(out)
 
 
@@ -3437,14 +3451,15 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         reclaim = _reclaim_step()
         lines += _comment(reclaim.note, "      ", manifest)
         lines += _dumped_step(reclaim.verbatim or {}, "      ")
-    empties = (publishing or feeds) and (job.reap or job.checkout)
+    deploys = job.deploys or bool(extras.get("environment"))
+    empties = (publishing or feeds or deploys) and (job.reap or job.checkout)
     if empties and not job.reap:
         # si#1384: no container to look for, but a checkout: the reclaim stands here for the step after it.
         lines += _comment(RECLAIM_ALONE_NOTE, "      ", manifest)
         lines += _dumped_step(_reclaim_step().verbatim or {}, "      ")
     if empties:
         # si#1311: after the reclaim, which gives back the files another user left, so they can be removed.
-        empty = _empty_step(feeds=not publishing, reaped=job.reap)
+        empty = _empty_step("" if publishing else EMPTY_FEEDS if feeds else EMPTY_DEPLOYS, reaped=job.reap)
         lines += _comment(empty.note, "      ", manifest)
         lines += _dumped_step(empty.verbatim or {}, "      ")
     # si#1139: after the two above, which run only the kernel's own script, and before anything of the pull

@@ -31,6 +31,8 @@ src/site/content/with-what/commands.md
 src/site/content/with-what/acceptance.md
 src/site/static/install.sh
 src/site/static/install.ps1
+# The arc42 document as a page, by `build architecture-document` (si#1418); its AsciiDoc is committed in src/site/arc42/.
+src/site/static/with-what/architecture/arc42/
 
 # Hugo's own working files inside the site directory. `resources/` is its asset cache and `public/` the
 # destination it uses when nothing passes --destination (a bare `hugo` run in src/site/, which is what

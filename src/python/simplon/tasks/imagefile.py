@@ -46,6 +46,7 @@ import shutil
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from simplon.adapters import checksum, docker, githubpackages, hostpath, pins
 from simplon.kernel import limits, log
@@ -105,8 +106,19 @@ def file_entry(document: Mapping[str, object], name: str, coordinate: str,
     """The `kind: file` entry `name` (bound through the param `param` of `coordinate`) with its `path`
     validated, and the product root; a ValueError names a missing entry, a wrong kind or a bad path. Handed
     the DOCUMENT, so the refusal census walks it (si#928)."""
+    return _path_entry(document, name, coordinate, param, FILE_ENTRY, "file", "build/firn-linux-amd64")
+
+
+def directory_entry(document: Mapping[str, object], name: str, coordinate: str,
+                    param: str) -> tuple[artifactschema.DirectoryEntry, Path]:
+    """`file_entry` for a port that takes a `kind: directory` (si#1457)."""
+    return _path_entry(document, name, coordinate, param, artifactschema.DirectoryEntry, "directory", "build/libraries")
+
+
+def _path_entry(document: Mapping[str, object], name: str, coordinate: str, param: str, wanted: type[artifactsection.Entry],
+                what: str, example: str) -> tuple[Any, Path]:
     if not name:
-        raise ValueError(f"which file? bind one with `produces: {{ {param}: ... }}` from the `{SECTION}:` "
+        raise ValueError(f"which {what}? bind one with `produces: {{ {param}: ... }}` from the `{SECTION}:` "
                          f"section, or pass --{param}")
     ctx = context.current()
     section = document.get(SECTION)
@@ -115,10 +127,10 @@ def file_entry(document: Mapping[str, object], name: str, coordinate: str,
     if name not in section:
         raise ValueError(f"{source}: no artifact '{name}' in the `{SECTION}:` section; declared are: "
                          f"{', '.join(sorted(str(k) for k in section)) or '(none)'}")
-    entry = artifactsection.entry(section, name, FILE_ENTRY, source, coordinate, param=param)
-    # `or ""` is for the type checker: every coordinate that reads a file entry NEEDS `path`.
-    path = validate_relative_dir(entry.path or "", f"{source}: '{SECTION}.{name}': 'path'",
-                                 "give the file's path under the product root, e.g. 'build/firn-linux-amd64'",
+    entry = artifactsection.entry(section, name, wanted, source, coordinate, param=param)
+    # every coordinate that reads such an entry NEEDS `path`
+    path = validate_relative_dir(getattr(entry, "path") or "", f"{source}: '{SECTION}.{name}': 'path'",
+                                 f"give the {what}'s path under the product root, e.g. '{example}'",
                                  inside="the product root")
     return entry.model_copy(update={"path": path}), ctx.root
 

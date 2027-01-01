@@ -1119,6 +1119,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # for. `ci: after_take_over:` is `true` or left out: `false` would read as taking the catalogue's mark off.
     ("load", "_ci_take_over", "`ci: take_over:` is"): DIAGNOSIS,
     ("load", "_ci_after_take_over", "The key is `true` or left out"): DIAGNOSIS,
+    ("load", "_ci_registry", "The key is `true` or left out"): DIAGNOSIS,
     # si#1436: the two keys where nothing reads them, and a marked command whose maker does not run after a takeover.
     ("cipipeline", "_refuse_a_takeover_nobody_derives", "shapes the derived ci.yml"): DIAGNOSIS,
     ("cipipeline", "_refuse_marks_nobody_reads", "and nothing reads it"): DIAGNOSIS,
@@ -2401,8 +2402,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("githubrelease", "_planned", "so no asset was uploaded or deleted"): DIAGNOSIS,
     ("denylist", "_artifact", "declares none of that name"): DIAGNOSIS,
     ("denylist", "_artifact", "without a `path:`"): DIAGNOSIS,
-    ("imagefile", "file_entry", "which file?"): DIAGNOSIS,
-    ("imagefile", "file_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("imagefile", "_path_entry", "which {what}?"): DIAGNOSIS,
+    ("imagefile", "_path_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("imagefile", "_platform_of", "declares no `platform:`"): DIAGNOSIS,
     ("imagefile", "_platform_of", "declares no `platforms:`"): DIAGNOSIS,
     ("imagefile", "_platform_of", "is not built for it"): DIAGNOSIS,

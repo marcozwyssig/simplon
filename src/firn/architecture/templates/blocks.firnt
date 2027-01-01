@@ -42,8 +42,24 @@ template BlockData {
     |#: (component, component it uses), as the model draws it. The test holds the pairs to the imports.
     |DEPENDS: tuple[tuple[str, str], ...] = (
     for c : `simplon.arc42.ComponentCode` {
-      for d : c.component.depends {
-        |    ("${c.component.simpleName()}", "${d.cmp.simpleName()}"),
+      for d : c.component.depends.cmp except c.component.depends.cmp:`cleon.architecturemethods.arc42.metamodel.spec._03_system_scope_and_context.technical.ExternalSystem` {
+        |    ("${c.component.simpleName()}", "${d.simpleName()}"),
+      }
+    }
+    |)
+    |
+    |#: (interface, its module, its class, the component that offers it), and (interface, a component that uses it).
+    |INTERFACES: tuple[tuple[str, str, str, str], ...] = (
+    for i : `simplon.arc42.Interface` {
+      |    ("${i.name}", "<<for m : i.module>>${m.path}<<end>>", "${i.class_name}", "<<for o : i.-contract>>${o.-ports_Out.simpleName()}<<end>>"),
+    }
+    |)
+    |INTERFACE_USES: tuple[tuple[str, str], ...] = (
+    for i : `simplon.arc42.Interface` {
+      for o : i.-contract {
+        for u : o.-port_Provider {
+          |    ("${i.name}", "${u.-ports_In.simpleName()}"),
+        }
       }
     }
     |)
@@ -111,6 +127,8 @@ template BlockPage {
     |import is a named exception below, with the ticket that resolves it. `src/python/tests/test_architecture.py`
     |holds the code to this page.
     |
+    |The whole document, in the chapters of arc42, is [simplon's software architecture](arc42/index.html).
+    |
     |The test reads Python imports only. A body named by text - a product's `impl: "module:function"`, or the
     |generated command class a catalogue coordinate names - is resolved at run time, and no layer applies to it.
     |
@@ -130,6 +148,19 @@ template BlockPage {
       }
       if c.component.simpleName() != "tasks" {
         |<<for m : c.module sep ", ">>`${m.path}`<<end>>
+      }
+    }
+    |
+    |## Interfaces
+    |
+    |What a component offers others as a seam. Every other import between two components is a dependency, and the whole document draws
+    |both.
+    |
+    || Interface | Offered by | Used by | Class | What it is |
+    ||---|---|---|---|---|
+    for i : `simplon.arc42.Interface` {
+      for o : i.-contract {
+        || ${i.name} | `${o.-ports_Out.simpleName()}` | <<for u : o.-port_Provider sep ", ">>`${u.-ports_In.simpleName()}`<<end>> | `<<for m : i.module>>${m.path}<<end>>.${i.class_name}` | ${i.descriptions} |
       }
     }
     |

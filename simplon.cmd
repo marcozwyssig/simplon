@@ -45,6 +45,7 @@ rem and the one command that may run while that file does not fit, because it wr
 set "LOCK=%LAUNCH_ORCH_DIR%\requirements.lock"
 set "WRITES_LOCK="
 if "%~1 %~2"=="support launchers" if "%~3"=="" set "WRITES_LOCK=1"
+if "%~1 %~2 %~3"=="--no-tui support launchers" if "%~4"=="" set "WRITES_LOCK=1"
 set "VPY=%VENV%\Scripts\python.exe"
 set "VPIP=%VENV%\Scripts\pip.exe"
 
@@ -184,7 +185,7 @@ rem DELIVERY_CONTAINER_TTY=1 at an interactive prompt to get the TUI.
 
 rem THE HOST PATH OF THE MOUNT, which is the whole of si#201: the kernel is about to start sibling
 rem containers through that socket, and the daemon resolves their `-v` sources against the HOST.
-set "DOCKER_ENV=-e "DELIVERY_HOST_ROOT=%LAUNCH_ROOT%" -e DELIVERY_MOUNT_ROOT=/src"
+set "DOCKER_ENV=-e "DELIVERY_HOST_ROOT=%LAUNCH_ROOT%" -e DELIVERY_HOST_SYSTEM=Windows -e DELIVERY_MOUNT_ROOT=/src"
 set "DOCKER_ENV=%DOCKER_ENV% -e DELIVERY_ROUTE=inside"
 set "DOCKER_ENV=%DOCKER_ENV% -e "LAUNCH_PRODUCT=%LAUNCH_PRODUCT%" -e LAUNCH_ROOT=/src"
 set "DOCKER_ENV=%DOCKER_ENV% -e "LAUNCH_ORCH_DIR=%ORCH_IN_SRC%" -e "LAUNCH_MODULE=%LAUNCH_MODULE%""
@@ -272,6 +273,7 @@ rem The names this file sets on the container line itself, so a host value of th
 rem same names the `.sh` launcher's skip arm lists, held equal by test_launch_container_env (si#479).
 if /i "%~1"=="DELIVERY_ROUTE" goto :eof
 if /i "%~1"=="DELIVERY_HOST_ROOT" goto :eof
+if /i "%~1"=="DELIVERY_HOST_SYSTEM" goto :eof
 if /i "%~1"=="DELIVERY_MOUNT_ROOT" goto :eof
 if /i "%~1"=="DELIVERY_ENV_PASS" goto :eof
 if /i "%~1"=="DELIVERY_FORWARDED" goto :eof

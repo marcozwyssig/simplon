@@ -15,7 +15,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import platform
 import re
 import shlex
 import shutil
@@ -29,7 +28,7 @@ from simplon.adapters import firnrelease, hostinstall, tools
 from simplon.kernel import limits, log
 from simplon.kernel.run import run
 from simplon.manifest import context
-from simplon.tasks import firnaggregate, gitops
+from simplon.tasks import firnaggregate, firnhost, gitops
 
 RUNTIMES = ("local", "docker")
 EDITORS = ("code", "none")
@@ -386,10 +385,9 @@ def aggregate_gate(root: Path, product: str, data: Mapping[str, object], source:
     aggregate's product binary and argument file. The settings are written as soon as the aggregate's files
     are there (O3), and the gate stays FAILED until the binary is built: a missing binary is not green."""
     root = Path(root)
-    if platform.system() != "Linux":
-        return hostinstall.Outcome(hostinstall.State.NO_ROUTE,
-                                   f"the editor's product binary is a Linux binary built in firn-builder, and firn "
-                                   f"has no native builder for {platform.system()} yet (firn#1133, firn#1136)")
+    no_route = firnhost.refusal()
+    if no_route:
+        return hostinstall.Outcome(hostinstall.State.NO_ROUTE, no_route)
     why = firnaggregate.refusal(root, found, folders, workspace is not None)
     if why:
         return hostinstall.Outcome(hostinstall.State.FAILED, why)
@@ -419,11 +417,13 @@ def aggregate_gate(root: Path, product: str, data: Mapping[str, object], source:
                                                 "firn.argumentFile": firnaggregate.ARGUMENTS})
     if hostinstall.rc(written):
         return written
-    if not (root / firnaggregate.BINARY).is_file():
+    other = firnhost.foreign(root / firnaggregate.BINARY, hostinstall.host_system(os.environ))
+    if other or not (root / firnaggregate.BINARY).is_file():
+        why = f"which is a {other} binary and does not start here" if other else "which is not built yet"
         how = (f"build it with {' or '.join(f'`./{product}.sh {where}`' for where, _ in builders)}"
                if builders else firnaggregate.NO_BUILDER)
         return hostinstall.Outcome(hostinstall.State.FAILED,
-                                   f"{written.detail} names {firnaggregate.BINARY}, which is not built yet; {how}. "
+                                   f"{written.detail} names {firnaggregate.BINARY}, {why}; {how}. "
                                    f"The editor starts its server when the build writes it")
     if not (root / firnaggregate.ARGUMENTS).is_file():
         return hostinstall.Outcome(hostinstall.State.FAILED,
@@ -434,10 +434,24 @@ def aggregate_gate(root: Path, product: str, data: Mapping[str, object], source:
     return hostinstall.Outcome(written.state, detail + (f"; note: {note}" if note else ""))
 
 
+#: What the editor's search leaves out, in every folder: a build's copies of a model read like the model (si#1487). Explorer shows
+#: them still. Relative to the folder, so a source directory called `build` further down stays in the search.
+SEARCH_EXCLUDE = {"build": True}
+
+
+def _named(folders: list[str]) -> list[dict[str, str]]:
+    """The workspace's entry of each folder: with its path below what all projects share as its name, since VS Code shows the last
+    part alone and projects may share that (si#1487). The aggregate is no project, so its place says nothing about theirs."""
+    projects = [Path(f).as_posix() for f in folders if f != firnaggregate.AGGREGATE]
+    shared = Path(os.path.commonpath([Path(f).parent for f in projects])) if len({Path(f).is_absolute() for f in projects}) == 1 else Path()
+    return [{"path": f, "name": str(Path(f).relative_to(shared).as_posix() if Path(f).is_relative_to(shared) else f)}
+            if len(folders) > 1 and Path(f) != Path() else {"path": f} for f in folders]
+
+
 def _written(root: Path, product: str, folders: list[str], settings: Mapping[str, str]) -> hostinstall.Outcome:
     """`<product>.code-workspace` with `folders` and `settings`, written when it differs. It is generated per
     host, so it must be git-ignored; it stays written and the outcome is FAILED when it is not."""
-    text = json.dumps({"folders": [{"path": f} for f in folders], "settings": dict(settings)}, indent=2) + "\n"
+    text = json.dumps({"folders": _named(folders), "settings": {**settings, "search.exclude": SEARCH_EXCLUDE}}, indent=2) + "\n"
     name = f"{product}.code-workspace"
     path = root / name
     state = hostinstall.State.PRESENT

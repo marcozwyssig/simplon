@@ -3,7 +3,10 @@
 A firn project may build on a library that is not the product's: one inside the pinned image, say. Nobody can act on a
 diagnostic about it here, because the file is not in the checkout, and its text is the library's, not this product's.
 
-So every firn run of `firngen` goes through `screen` before anything reads or prints it. A warning whose file lies
+So every firn run of `firngen` goes through `screen` before anything reads or prints it, `firn projects run` through
+`projects` and its logs through `project_log`, and the Gradle build of a product's own firn through `gradle` (si#1450). A
+run that reads only the kernel's metamodel and the product's own files needs none of it: `build:m2-library`,
+`test:manifest-model`, `support:model-migrate` and the read of a delivery model (`adapters.modelstart`). A warning whose file lies
 outside is counted. An error keeps its code and the places of it that are the product's own. A place inside the root
 is shown as firn writes it.
 
@@ -27,10 +30,11 @@ import tomllib
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import replace
+from itertools import groupby
 from pathlib import Path
 
 from simplon.adapters import hostinstall
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.kernel.run import Result
 
 SHOW_ENV = "DELIVERY_FIRN_DEPENDENCIES"
@@ -50,6 +54,20 @@ _ONE_LINE = re.compile(r"^([EW]\d+): (.+?):(\d+)(?::(\d+))?: ")
 _COUNT = re.compile(r"^\d+ output files?: ")
 #: What firn says of an argument it does not know: it quotes the kernel's own command line, and no model.
 _USAGE = re.compile(r"^Unmatched arguments? (?:at|from) index \d+: ")
+#: What `firn projects run` says itself (measured on v0.32.0): a verdict per project and the count. A verdict with another
+#: code than these quotes what it could not load.
+_VERDICT = re.compile(r"^(?:ok|skipped|FAILED) +\S+  (?!E(?!5[23]\d:)\d)|^\d+ projects?: ")
+#: The end of a red project's log, which follows its verdict, and the log that the verdict names.
+_TAIL = re.compile(r"^    \| ?")
+_LOG = re.compile(r"; log: (.+)/build/firn/projects/([a-z]+)\.log$")
+#: What Gradle and native-image say of a build themselves (measured on firn-builder v0.28.1).
+_GRADLE = re.compile(
+    r"^(?:> Task |\* (?:Where|What went wrong|Try|Exception is):?|FAILURE: |BUILD (?:SUCCESSFUL|FAILED) |Starting a Gradle |"
+    r"Execution failed for task |A problem occurred |\[Incubating\] |\d+ actionable tasks?: |\s*\d+ (?:errors?|warnings?)$|"
+    r"> (?:Compilation failed|Check your code|Run with |Get more help|Cannot |Could not |Process )|"
+    r"GraalVM Native Image: |\[\d/\d\] |Finished generating |[=-]{20,}$)")
+#: Where the Java compiler, or Gradle's `* Where:`, points.
+_JAVA = re.compile(r"^\s*(?:(\S.*?\.java):\d+: |(?:Build|Settings|Script|Initialization script) file '(.+?)')")
 #: The keys of firn's JSON reports that hold no text of a model.
 _PLAIN_KEYS = ("run", "files", "report", "changed", "added", "removed", "moved", "regions", "usageError")
 
@@ -85,9 +103,10 @@ def builds_on_outside(root: Path, cwd: str) -> bool:
 class _Screen:
     """One run's output, and what of it was held back."""
 
-    def __init__(self, cwd: str, workdir: str, base: Path, outside: bool) -> None:
-        self.cwd, self.workdir, self.base, self.outside = cwd, workdir, base, outside
+    def __init__(self, cwd: str, workdir: str, base: Path, outside: bool, gradles: bool = False) -> None:
+        self.cwd, self.workdir, self.base, self.outside, self.gradles = cwd, workdir, base, outside, gradles
         self.held: Counter[str] = Counter()
+        self.in_our_java = False
 
     def _out(self, file: object) -> bool:
         return _outside(str(file), self.cwd, self.workdir) if file else self.outside
@@ -141,6 +160,14 @@ class _Screen:
     def _loose(self, line: str, dockers: bool) -> list[str]:
         """A line that belongs to no diagnostic."""
         said = line.strip()
+        if self.gradles and self.outside and said:
+            if java := _JAVA.match(line):
+                self.in_our_java = not self._out(java[1] or java[2])
+            elif _GRADLE.match(line):
+                self.in_our_java = False
+                return [line]
+            if self.in_our_java:
+                return [line]
         one = _ONE_LINE.match(line)
         if one:
             if not self._out(one[2]):
@@ -230,23 +257,89 @@ def _file(entry: Mapping) -> object:
     return at.get("file") if isinstance(at, Mapping) else None
 
 
-def screen(where: str, result: Result, cwd: str, workdir: str, root: Path, library: str,
+def shows(env: Mapping[str, str] | None = None) -> bool:
+    """Whether a person asked on their own machine to see all of it."""
+    env = os.environ if env is None else env
+    return env.get(SHOW_ENV, "") == SHOW and not hostinstall.ci_variable(env)
+
+
+def _say(where: str, held: Counter[str], env: Mapping[str, str] | None = None) -> None:
+    """One line with what was held back, or none."""
+    if not held.total():
+        return
+    env = os.environ if env is None else env
+    words = {"error": "error", "warning": "warning", "place": "further place", "line": "line that is no diagnostic"}
+    counts = [f"{n} {word if n == 1 else word.replace('line that is', 'lines that are') if key == 'line' else word + 's'}"
+              for key, word in words.items() if (n := held[key])]
+    log.info(f"{where}: {', '.join(counts)} in dependencies outside this product, not shown"
+             + f"; on your own machine {SHOW_ENV}={SHOW} shows it")
+    if env.get(SHOW_ENV, "") == SHOW:
+        log.warn(f"{where}: {SHOW_ENV}={SHOW} is for a person's own machine and does nothing in CI "
+                 f"({hostinstall.ci_variable(env)}=true)")
+
+
+def screen(where: str, result: Result, cwd: str, workdir: str, root: Path, library: bool,
            env: Mapping[str, str] | None = None) -> Result:
     """`result` without what firn said about files outside `root`, which is mounted at `workdir`; what was held back is
-    counted on one line. `library`: the jar the run was given, whose text is not the product's either."""
-    env = os.environ if env is None else env
-    asked, ci = env.get(SHOW_ENV, "") == SHOW, hostinstall.ci_variable(env)
-    if asked and not ci:
+    counted on one line. `library`: the run was given a library as a jar, whose text is not the product's either."""
+    if shows(env):
         return result
-    held = _Screen(cwd, workdir, root / cwd, bool(library) or builds_on_outside(root, cwd))
+    held = _Screen(cwd, workdir, root / cwd, library or builds_on_outside(root, cwd))
     dockers = result.rc in _DOCKERS
     out, err = held.report(result.out), held.text(result.err, dockers=dockers)
-    if held.held.total():
-        words = {"error": "error", "warning": "warning", "place": "further place", "line": "line that is no diagnostic"}
-        counts = [f"{n} {word if n == 1 else word.replace('line that is', 'lines that are') if key == 'line' else word + 's'}"
-                  for key, word in words.items() if (n := held.held[key])]
-        log.info(f"{where}: {', '.join(counts)} in dependencies outside this product, not shown"
-                 + f"; on your own machine {SHOW_ENV}={SHOW} shows it")
-        if asked:
-            log.warn(f"{where}: {SHOW_ENV}={SHOW} is for a person's own machine and does nothing in CI ({ci}=true)")
+    _say(where, held.held, env)
     return replace(result, out=out, err=err)
+
+
+def gradle(where: str, result: Result, cwd: str, workdir: str, root: Path) -> Result:
+    """`screen` for the Gradle build of a project that builds on a library outside: Gradle's own lines and what the Java
+    compiler says about the product's files stay."""
+    held = _Screen(cwd, workdir, root / cwd, True, gradles=True)
+    dockers = result.rc in _DOCKERS
+    out, err = (held.text(said, dockers=dockers) for said in (result.out, result.err))
+    _say(where, held.held)
+    return replace(result, out=out, err=err)
+
+
+def _of_project(folder: str, step: str, workdir: str, root: Path) -> _Screen:
+    return _Screen(folder, workdir, root / folder, builds_on_outside(root, folder), gradles=step == "binary")
+
+
+def projects(where: str, result: Result, workdir: str, root: Path) -> Result:
+    """`screen` for `firn projects run`. The end of a log that follows a red project's verdict is screened as that
+    project's: its paths are relative to the project. It may begin inside a diagnostic, whose file is then not known."""
+    held: Counter[str] = Counter()
+    dockers = result.rc in _DOCKERS
+
+    def clean(said: str) -> str:
+        kept: list[str] = []
+        of = _Screen("", workdir, root, True)
+        for tail, group in groupby(said.splitlines(keepends=True), lambda line: bool(_TAIL.match(line))):
+            lines = list(group)
+            if tail:
+                text = of.text("".join(_TAIL.sub("", line, count=1) for line in lines))
+                kept += [f"    | {line}" for line in text.splitlines(keepends=True)]
+                held.update(of.held)
+                of = _Screen("", workdir, root, True)
+                continue
+            own = _Screen("", workdir, root, True)
+            for verdict, part in groupby(lines, lambda line: bool(_VERDICT.match(line))):
+                text = "".join(part)
+                kept.append(text if verdict else own.text(text, dockers=dockers))
+            held.update(own.held)
+            if named := _LOG.search(lines[-1].rstrip()):
+                of = _of_project(named[1], named[2], workdir, root)
+        return "".join(kept)
+
+    out, err = clean(result.out), clean(result.err)
+    _say(where, held)
+    return replace(result, out=out, err=err)
+
+
+def project_log(path: Path, folder: str, step: str, workdir: str, root: Path) -> None:
+    """`projects` for the log of one `step` that firn wrote below `folder`, in its place: CI may keep it."""
+    of = _of_project(folder, step, workdir, root)
+    if of.outside and path.is_file():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if (clean := of.text(text)) != text:
+            path.write_text(secrets.redact(clean), encoding="utf-8")

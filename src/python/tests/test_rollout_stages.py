@@ -93,6 +93,33 @@ def test_an_environment_that_declares_no_version_is_started_by_hand_with_one():
     assert "needs" not in prod
 
 
+@pytest.mark.parametrize("flow", [FLOW, FLOW.replace("to: test", "to: test, approval: true")], ids=["plain", "approval"])
+def test_every_stage_starts_from_an_empty_workspace(flow):
+    """si#1493: on a machine that outlives the job, nothing the last job left is there when a stage deploys."""
+    # act
+    jobs = _rollout(_manifest(flow))["jobs"]
+
+    # assert: the stage the release starts and the one by hand, before the checkout
+    assert list(jobs) == ["deploy-test", "deploy-prod"]
+    for name, job in jobs.items():
+        steps = [step.get("name") or step.get("uses") for step in job["steps"]]
+        at = steps.index(workflowgen.RECLAIM_NAME)
+        assert steps[at + 1:at + 3] == [workflowgen.EMPTY_NAME, workflowgen.CHECKOUT_ACTION], name
+
+
+def test_latest_is_the_release_whose_tag_the_run_is_on_and_a_pinned_version_stays():
+    """si#1495: measured on 0.103.0, the rollout of v0.19.1 deployed v0.19.0, the newest the registry had by then."""
+    # act
+    latest = _line(_rollout(_manifest())["jobs"]["deploy-test"], "deploy up")
+    pinned = _line(_rollout(_manifest(environments=ENVIRONMENTS.replace("deploys: latest", "deploys: 1.4.0")))[
+        "jobs"]["deploy-test"], "deploy up")
+
+    # assert: GitHub evaluates it, a tag of a release first
+    assert latest["run"] == 'exec ./app.sh deploy up --version "$ROLLOUT_VERSION"'
+    assert latest["env"]["ROLLOUT_VERSION"] == "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'latest' }}"
+    assert pinned["run"] == "exec ./app.sh deploy up --version 1.4.0" and "ROLLOUT_VERSION" not in pinned["env"]
+
+
 def test_the_typed_version_reaches_the_command_through_env_alone():
     # act
     text = _manifest()
@@ -392,3 +419,18 @@ def test_the_release_starts_the_rollout_from_the_products_own_runner():
     # assert
     assert own[releasepipeline.ROLLOUT_JOB]["runs-on"] == "box"
     assert hosted[releasepipeline.ROLLOUT_JOB]["runs-on"] == "ubuntu-latest"
+
+
+def test_the_job_that_starts_the_rollout_starts_no_launcher_on_a_machine_that_keeps_its_disk():
+    """The job takes no checkout, so the launcher it would find is whatever the last job on that machine left there,
+    or none. It calls GitHub once and needs neither the disk steps nor the docker probe."""
+    # arrange
+    manifest = _manifest(more="runner: { kind: self-hosted-debian, labels: box }\n")
+
+    # act
+    jobs = _files(manifest)["release"]["jobs"]
+
+    # assert
+    (step,) = jobs[releasepipeline.ROLLOUT_JOB]["steps"]
+    assert "gh workflow run" in step["run"]
+    assert any("disk-preflight" in str(step.get("run")) for step in jobs["release"]["steps"])

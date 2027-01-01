@@ -146,12 +146,11 @@ def test_a_product_on_yaml_gets_no_step_and_no_scope(tmp_path):
 @pytest.mark.parametrize("product, kept", [
     (PRODUCT, set()),
     (SELF_HOSTED, {"ci/ci", "ci-test-lab-all/test-lab-all", "ci-test-nightly/test-nightly"}),
-    (PINNED, {"ci/ci", "ci/test-unit-python", "ci/test-wheel-python", "ci-test-lab-all/test-lab-all",
-              "ci-test-nightly/test-nightly"}),
+    (PINNED, {"ci/ci", "ci-test-lab-all/test-lab-all", "ci-test-nightly/test-nightly"}),
 ], ids=["hosted", "self-hosted", "pinned"])
 def test_a_job_keeps_a_login_only_where_it_kept_one_or_may_have_no_docker_yet(product, kept, tmp_path):
-    """si#1135's rule: the pull form keeps none. The login form stays for a job of the CI files that logs in for the
-    manifest's pins (si#1130), and on a kind whose docker the kernel's bootstrap brings, which cannot pull yet."""
+    """si#1135's rule: the pull form keeps none. The login form stays for a job of the CI files whose command
+    names a pin there (si#1130, si#1486), and on a kind whose docker the kernel's bootstrap brings, which cannot pull yet."""
     # act
     held = {name for name, job, _ in _jobs(_texts(product, START, tmp_path))
             if any(step["name"] == cipipeline.REGISTRY_LOGIN_NAME for _, step in _asks(job))}

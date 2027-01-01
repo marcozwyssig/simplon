@@ -716,9 +716,19 @@ test_model typeOf simplon.pipeline.Command {
     key = "library"
     help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
   }
+  // si#1457: a library delivered as several jars; a port takes one kind, so a directory has a port of its own.
+  params p_libraries typeOf simplon.pipeline.CommandParam {
+    key = "libraries"
+    help = "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)"
+  }
   input library typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.File
     param = "library"
+    needs = simplon.vocabulary.Artifact.path
+  }
+  input libraries typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Directory
+    param = "libraries"
     needs = simplon.vocabulary.Artifact.path
   }
 }
@@ -753,9 +763,19 @@ test_model_format typeOf simplon.pipeline.Command {
     key = "library"
     help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
   }
+  // si#1457: a library delivered as several jars; a port takes one kind, so a directory has a port of its own.
+  params p_libraries typeOf simplon.pipeline.CommandParam {
+    key = "libraries"
+    help = "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)"
+  }
   input library typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.File
     param = "library"
+    needs = simplon.vocabulary.Artifact.path
+  }
+  input libraries typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Directory
+    param = "libraries"
     needs = simplon.vocabulary.Artifact.path
   }
 }
@@ -799,6 +819,11 @@ test_model_verify typeOf simplon.pipeline.Command {
     key = "library"
     help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
   }
+  // si#1457: a library delivered as several jars; a port takes one kind, so a directory has a port of its own.
+  params p_libraries typeOf simplon.pipeline.CommandParam {
+    key = "libraries"
+    help = "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)"
+  }
   // si#1375: firn exits 0 for a project that lost its targets, and nobody reads the count of a green step.
   params p_expect_output typeOf simplon.pipeline.CommandParam {
     key = "expect_output"
@@ -807,6 +832,11 @@ test_model_verify typeOf simplon.pipeline.Command {
   input library typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.File
     param = "library"
+    needs = simplon.vocabulary.Artifact.path
+  }
+  input libraries typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Directory
+    param = "libraries"
     needs = simplon.vocabulary.Artifact.path
   }
 }
@@ -1032,9 +1062,19 @@ support_firn_fmt typeOf simplon.pipeline.Command {
     key = "library"
     help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
   }
+  // si#1457: a library delivered as several jars; a port takes one kind, so a directory has a port of its own.
+  params p_libraries typeOf simplon.pipeline.CommandParam {
+    key = "libraries"
+    help = "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)"
+  }
   input library typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.File
     param = "library"
+    needs = simplon.vocabulary.Artifact.path
+  }
+  input libraries typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Directory
+    param = "libraries"
     needs = simplon.vocabulary.Artifact.path
   }
 }
@@ -1082,9 +1122,19 @@ support_firn_regions_move typeOf simplon.pipeline.Command {
     key = "library"
     help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
   }
+  // si#1457: a library delivered as several jars; a port takes one kind, so a directory has a port of its own.
+  params p_libraries typeOf simplon.pipeline.CommandParam {
+    key = "libraries"
+    help = "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)"
+  }
   input library typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.File
     param = "library"
+    needs = simplon.vocabulary.Artifact.path
+  }
+  input libraries typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Directory
+    param = "libraries"
     needs = simplon.vocabulary.Artifact.path
   }
 }
@@ -2348,9 +2398,19 @@ build_model typeOf simplon.pipeline.Command {
     key = "library"
     help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
   }
+  // si#1457: a library delivered as several jars; a port takes one kind, so a directory has a port of its own.
+  params p_libraries typeOf simplon.pipeline.CommandParam {
+    key = "libraries"
+    help = "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)"
+  }
   input library typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.File
     param = "library"
+    needs = simplon.vocabulary.Artifact.path
+  }
+  input libraries typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Directory
+    param = "libraries"
     needs = simplon.vocabulary.Artifact.path
   }
 }
@@ -2447,7 +2507,7 @@ build_editor_binary typeOf simplon.pipeline.Command {
   key = "build:editor-binary"
   body = "simplon.tasks.firnaggregate:build"
   help = "Build the firn editor's product binary"
-  details = "editor/build/firn/firn, over every project with Java functions, built in firn-builder with `--only editor`."
+  details = "editor/build/firn/firn, over every project with Java functions, built in firn-builder with `--only editor`, on a Mac with Apple silicon on the host."
   unattended = true
   params p_image typeOf simplon.pipeline.CommandParam {
     key = "image"
@@ -2550,9 +2610,19 @@ build_model_decorate typeOf simplon.pipeline.Command {
     key = "library"
     help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
   }
+  // si#1457: a library delivered as several jars; a port takes one kind, so a directory has a port of its own.
+  params p_libraries typeOf simplon.pipeline.CommandParam {
+    key = "libraries"
+    help = "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)"
+  }
   input library typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.File
     param = "library"
+    needs = simplon.vocabulary.Artifact.path
+  }
+  input libraries typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Directory
+    param = "libraries"
     needs = simplon.vocabulary.Artifact.path
   }
 }

@@ -22,3 +22,8 @@ templates = ["BlockData"]
 [target.site]
 path = "site/content/with-what/architecture"
 templates = ["BlockPage"]
+
+# The arc42 document (si#1418) in AsciiDoc, by cleon-firn's own templates; `build architecture-document` makes the page of it.
+[target.document]
+path = "site/arc42"
+templates = ["cleon.common.doc.metamodel.template.doc.asciidoc.Document.adoc", "cleon.common.doc.metamodel.template.doc.asciidoc.Chapter.adoc"]

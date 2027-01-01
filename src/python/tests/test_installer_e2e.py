@@ -335,7 +335,8 @@ def test_a_file_in_the_way_stops_it_and_stays(on):
 def test_a_run_that_is_stopped_leaves_nothing(on, signal, rc):
     # act: as the terminal does it, to the whole process group of the script, while pip has folders of its own
     done = on("debian-python", f"{NEW} && $LINE > /install.sh && exec bash -c '"
-              "set -m; sh /install.sh & p=$!; until ls -d /tmp/pip-[a-z]* /tmp/*/pip-[a-z]* 2>/dev/null | grep -q .; do sleep 0.05; done; "
+              "set -m; sh /install.sh & p=$!; until ls -d /tmp/pip-[a-z]* /tmp/*/pip-[a-z]* 2>/dev/null | grep -q .; do "
+              "kill -0 $p 2>/dev/null || { wait $p; echo ended before pip had a folder: $?; exit; }; sleep 0.05; done; "
               f"kill -{signal} -$p; wait $p; echo rc=$?; ls -A; ls -A /tmp'")
 
     assert done.stdout == f"rc={rc}\n.git\n", done.stderr

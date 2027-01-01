@@ -2,11 +2,8 @@
 from __future__ import annotations
 
 import dataclasses
-import importlib
-import inspect
 import json
 import textwrap
-from collections.abc import Mapping
 
 import pytest
 import yaml
@@ -2990,7 +2987,7 @@ def _ci_leaf(ci: str):
     ("{ env: { K: 3.10 } }", r"`ci: env: K: 3.1`, which YAML read as a number"),
     ("{ env: { K: [a] } }", r"An env value is a scalar"),
     ('{ env: { K: "${{ secrets.K }}" } }', r"`ci: env: K` with a `\$\{\{` expression"),
-    ("{ envs: { K: v } }", r"`ci:` key envs\..* routes, env, after_take_over -"),
+    ("{ envs: { K: v } }", r"`ci:` key envs\..* routes, env, after_take_over, registry -"),
 ])
 def test_a_routes_or_env_value_with_no_reading_is_refused(ci, match):
     with pytest.raises(ValueError, match=match):
@@ -3215,8 +3212,8 @@ _GHCR_PINNED = """
             tasks:
               one: { command: ship, level: system, type: functional, unattended: true }
               model: { command: "test:model", unattended: true, with: { image: "%s" } }
-              suite: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.13"] } }
-              routed: { command: ship, level: system, type: functional, unattended: true, ci: { routes: [venv, container] } }
+              suite: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.13"], registry: true } }
+              routed: { command: ship, level: system, type: functional, unattended: true, ci: { routes: [venv, container], registry: true } }
         """
 
 
@@ -3226,7 +3223,7 @@ def _login_steps(doc: dict, job: str) -> list[dict]:
 
 def test_a_pinned_ghcr_image_logs_every_derived_job_in_before_its_first_pull(tmp_path, monkeypatch):
     """si#1130: firn's images went private and simplon's suite was red with a bare `unauthorized` in the python cell,
-    a job whose leaf names no image. So every job that runs the product logs in, first after the checkout."""
+    a job whose leaf names no image. Since si#1486 such a leaf says `ci: registry: true`, and its job logs in first after the checkout."""
     files = _generated(tmp_path, monkeypatch, _GHCR_PINNED % "ghcr.io/o/firn:v1")
 
     push, text = files[_CI_PATH]
@@ -3261,7 +3258,7 @@ def test_a_route_cells_anonymous_pull_comes_after_the_login(tmp_path, monkeypatc
 def test_no_ghcr_pin_no_login_and_no_packages_scope(tmp_path, monkeypatch, image):
     """A product that pins nothing on ghcr.io gets neither the step nor the scope; a host that merely starts with
     `ghcr.io` is somebody else's and is never handed the run's token."""
-    files = _generated(tmp_path, monkeypatch, _GHCR_PINNED % image)
+    files = _generated(tmp_path, monkeypatch, _GHCR_PINNED.replace("registry: true", "") % image)
 
     push, text = files[_CI_PATH]
     assert push["permissions"] == {"contents": "read"}
@@ -3406,8 +3403,7 @@ def test_a_platform_runner_kind_asks_only_for_the_images_its_leaves_name(tmp_pat
 
 def test_a_platforms_cell_asks_only_for_the_images_its_leaf_names(tmp_path, monkeypatch):
     """si#1257: a `ci: platforms:` cell, a Linux one included, is a platform cell too (si#1247): it logs in for the
-    pin its leaf names in `with: image:` and for none it does not, while the main job still asks for every pin the
-    manifest has and it does not build (si#1130: a test suite pulls images no leaf names)."""
+    pin its leaf names in `with: image:` and for none it does not, and so does the main job (si#1486)."""
     files = _generated(tmp_path, monkeypatch, """
         ci:
           test:
@@ -3421,7 +3417,7 @@ def test_a_platforms_cell_asks_only_for_the_images_its_leaf_names(tmp_path, monk
 
     push, _ = files[_CI_PATH]
     (login,) = _login_steps(push, "ci")
-    assert login["env"]["IMAGES"] == "ghcr.io/o/firn:v1 ghcr.io/o/img:25"
+    assert login["env"]["IMAGES"] == "ghcr.io/o/firn:v1"
     (cell,) = _login_steps(push, "test-named-platforms")
     assert cell["env"]["IMAGES"] == "ghcr.io/o/img:25"
     assert _login_steps(push, "test-bare-platforms") == []
@@ -3446,11 +3442,10 @@ _TWO_IMAGES = """
 @pytest.mark.parametrize("beside, asked", [
     ('made: { command: "toolchain:run", unattended: true, with: { image: "docker.io/library/alpine:3.20", argv: ["true"] } }',
      "ghcr.io/o/tools:1"),
-    ("own: { command: ship, unattended: true }", "ghcr.io/o/firn:v1 ghcr.io/o/tools:1"),
-    ("built: { command: \"build:image\", produces: { image: img }, with: { tag: \"1\" }, unattended: true }",
-     "ghcr.io/o/firn:v1 ghcr.io/o/tools:1"),
-], ids=["every image is in the manifest", "a body of the product's own", "a Dockerfile names images too"])
-def test_a_job_asks_for_the_images_its_own_commands_run_and_for_all_where_the_manifest_cannot_tell(
+    ("own: { command: ship, unattended: true }", "ghcr.io/o/tools:1"),
+    ("own: { command: ship, unattended: true, ci: { registry: true } }", "ghcr.io/o/firn:v1 ghcr.io/o/tools:1"),
+], ids=["every image is in the manifest", "a body of the product's own", "one that says it pulls more"])
+def test_a_job_asks_for_the_images_its_own_commands_run_and_for_all_where_one_says_it_pulls_more(
         tmp_path, monkeypatch, beside, asked):
     """si#1447: one image that could not be read made every job red, also those none of whose commands runs it."""
     # act
@@ -3465,19 +3460,35 @@ def test_a_job_asks_for_the_images_its_own_commands_run_and_for_all_where_the_ma
     assert _login_steps(push, "test-alpine-python") == []
 
 
-def test_the_commands_whose_images_the_manifest_names_are_the_catalogues():
-    """Each runs one container, of its own `image` parameter, or none. A command with such a parameter that is not listed is
-    asked about here once, before its jobs ask for every image or for too few."""
-    known = catalogue.load()
+@pytest.mark.parametrize("image", ["ghcr.io/o/firn:v1", "docker.io/library/alpine:3.20"])
+def test_a_command_of_the_products_own_has_a_login_only_where_it_says_so(tmp_path, monkeypatch, image):
+    """si#1486: its job held a login it had no use for, because another job's command names an image there."""
+    # act
+    files = _generated(tmp_path, monkeypatch, """
+        ci:
+          test:
+            tasks:
+              model: { command: "test:model", unattended: true, with: { image: "%s" }, ci: { cadence: nightly } }
+              lab: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.13"] } }
+              pulls: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.13"], registry: true } }
+        """ % image)
+    push = files[_CI_PATH][0]
 
-    def taken(impl: str) -> Mapping[str, inspect.Parameter]:
-        module, _, name = impl.partition(":")
-        return inspect.signature(getattr(importlib.import_module(module), name).run).parameters
+    # assert: the one that says so has it also where no command of the manifest names an image there
+    assert _login_steps(push, "test-lab-python") == []
+    (login,) = _login_steps(push, "test-pulls-python")
+    assert login["env"]["IMAGES"] == (image if image.startswith("ghcr.io/") else "")
 
-    takes = {key for key in known.commands if "image" in taken(known.resolve(key)["impl"])}
-    takes.remove("test:suite")   # a suite may start containers of its own, and the manifest does not name those
-    assert cipipeline.IN_ITS_IMAGE == takes
-    assert cipipeline.IN_NO_IMAGE <= set(known.commands) and not cipipeline.IN_NO_IMAGE & takes
+
+@pytest.mark.parametrize("value", ["false", "'true'", "ghcr.io"])
+def test_the_registry_key_is_true_or_left_out(value):
+    with pytest.raises(ValueError, match=r"'test one' declares `ci: registry: .*The key is `true` or left out"):
+        _load("""
+        ci:
+          test:
+            tasks:
+              one: { command: ship, level: system, type: functional, unattended: true, ci: { registry: %s } }
+        """ % value)
 
 
 def test_a_built_reference_is_the_with_tag_else_the_entrys_own_else_none():

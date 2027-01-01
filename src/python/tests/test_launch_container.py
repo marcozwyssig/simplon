@@ -341,6 +341,7 @@ def test_each_kernel_container_is_named_and_labelled_for_the_product(tmp_path):
     "DELIVERY_ROUTE",                            # the choice
     "DELIVERY_HOST_ROOT",                        # si#201's answer, host side
     "DELIVERY_MOUNT_ROOT=/src",                  # ... and container side
+    "DELIVERY_HOST_SYSTEM=",                     # si#1485: the machine, which a container on a Mac cannot tell
     "DELIVERY_ROUTE=inside",                     # what a nested aggregate step must not re-decide
     "PYTHONUSERBASE=/src/build/container/python",
     "/var/run/docker.sock",                      # the daemon, mounted in from the host

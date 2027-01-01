@@ -77,6 +77,9 @@ _SUITE = "steps:\n  - command: build suite\n"
     # a credential that is not the run's token: an App token, or whatever a publishing task holds
     (_SUITE + "  - uses: actions/create-github-app-token@v3\n", "", True),
     ("steps:\n  - command: release send\n", "", True),
+    # si#1493: a job with an environment holds that environment's values
+    ("permissions: { contents: read }\nenvironment: prod\n" + _SUITE, "", True),
+    ("permissions: { contents: read }\nenvironment: { name: prod }\n" + _SUITE, "", True),
 ])
 def test_a_job_that_can_publish_starts_from_an_empty_workspace_and_no_other_does(manifest, body, workflow, expected):
     # act / assert

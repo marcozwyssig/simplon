@@ -17,6 +17,7 @@ Every command still has a time limit: a run that hangs is neither green nor red.
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 from dataclasses import dataclass
 from enum import Enum
@@ -85,6 +86,14 @@ def container_route(env: Mapping[str, str]) -> bool:
     it as the host (measured by firn on 0.44.0: gh PRESENT, gh-stack `installed` on every run).
     """
     return env.get("DELIVERY_ROUTE") == "inside"
+
+
+def host_system(env: Mapping[str, str]) -> str:
+    """The system of the machine somebody works on, as `platform.system()` names it (si#1485).
+
+    Inside the kernel container that is not the container's: a Mac runs it in a Linux machine, and the launcher says in
+    `DELIVERY_HOST_SYSTEM` where it was started. A launcher older than that says nothing, and the answer is Linux."""
+    return (env.get("DELIVERY_HOST_SYSTEM", "") if container_route(env) else "") or platform.system()
 
 
 def machine_skip_reason(env: Mapping[str, str], container: bool, what: str = "host tools") -> str:

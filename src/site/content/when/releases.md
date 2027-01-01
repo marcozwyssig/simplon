@@ -23,6 +23,52 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.104.0
+
+This is M5.6. After the bump, run `support launchers` and `support github workflows` and commit both.
+
+**A job logs in to ghcr.io only if it needs to** (si#1486): if one of its commands names an image there in `with: image:`. **If a command pulls a private image that the manifest
+does not name on it, write `ci: { registry: true }` on that command.** That can be a body of your own, a test suite, or a Dockerfile or compose file. Without the line its job goes red
+when it pulls the image. Until now every job with such a command logged in.
+
+**The editor's workspace tells its folders apart** (si#1487). In the workspace that `support install` writes, each folder is named by its path, so two projects whose folders
+have the same name no longer look alike, and the search leaves out each folder's `build/`. Explorer still shows it. The next `support install` writes it.
+
+**The job that starts a rollout after a release only does that** (si#1489). On a runner of your own it also ran the disk steps, without a checkout: with whatever the last job had
+left in the workspace, or red where there was nothing. `support github workflows` writes the corrected job.
+
+**A rollout delivers the version that was just released** (si#1495). Until now the release could start it while the images were still being published: a stage with `deploys: latest` then
+delivered the version before and was green. Now the rollout waits for every job that publishes an image, and on the tag of a release `latest` is that release. **If you do not tag your images with
+the version, such a stage is red from now on:** tag them, or take `deploys:` out and start the stage by hand. `support github workflows` writes both.
+
+**A job that deploys starts from an empty workspace** (si#1493), as a job that publishes has done since 0.77.0: each stage of a rollout, and any job with an `environment:`. On a runner
+of your own nothing the last job left is there any more. `support github workflows` writes the step.
+
+**The firn editor works on a Mac for a product with Java functions** (si#1485). `build:editor-binary` builds its binary on a Mac with Apple silicon itself, and
+`support install` no longer refuses there ([what it needs](../../with-what/phases/)). A Linux binary left from an earlier build is named and not handed to the editor. Nothing changes on Linux.
+
+**simplon's architecture names its interfaces** (si#451): the command, the manifest and the deploy backend, each with the component that offers it and those that use it
+([architecture](../../with-what/architecture/arc42/index.html)). A test holds them to the code. Nothing changes for a product.
+
+**A firn library may come as several jars** (si#1457). `build:model`, `build:model-decorate`, `test:model`, `test:model-verify`, `test:model-format`, `support:firn-fmt` and
+`support:firn-regions-move` take `libraries`, a `kind: directory` artifact, and hand firn every library in it ([how](../../how/manifest/#the-metamodel-for-a-firn-project-that-builds-on-it)).
+`library` with one jar works as before.
+
+**No firn command quotes a library outside the product** (si#1450). `build:model-projects`, `test:model-projects` and `build:model-binary` now count what firn says about such a library, as
+the other commands have done since 0.99.0, and the logs in `build/firn/projects/` are without its text. For a project that builds on one, the output comes at the end of the run.
+`DELIVERY_FIRN_DEPENDENCIES=show` shows all of it on your own machine.
+
+**`--no-tui support launchers` is no longer refused** (si#1491) after a new version in `requirements.txt`: with the option before it, the launcher did not recognise the one command that
+may run then.
+
+**The launcher no longer prints `Broken pipe`** (si#1490). With more than one python3 on the PATH it sometimes did in CI, without any effect on the run. `support launchers` writes the
+corrected one.
+
+**simplon's architecture is on the website as an arc42 document** (si#1418): [its goals, its context, its building blocks and its decisions](../../with-what/architecture/arc42/index.html),
+written from the model in this repository. Nothing in a product changes.
+
+simplon's own launcher runs the image of 0.103.0 (#1488).
+
 ## 0.103.0
 
 This is M5.5. After the bump, run `support launchers` and `support github workflows` and commit both: several of the changes below are in those files.

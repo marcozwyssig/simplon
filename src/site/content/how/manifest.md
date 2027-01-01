@@ -1345,6 +1345,26 @@ library, not only simplon's. A jar that is not there, or is no firn library, is 
 itself skips such a jar in silence and then reports each name it cannot resolve. These commands do not compare the jar with
 the installed kernel; `test:manifest-model` does.
 
+A library delivered as several jars lies in a directory (si#1457). Gradle fills it with a `Sync` of the runtime classpath, which
+brings each jar at the version its BOM names. The same seven commands take that directory as `libraries`, and firn gets
+every firn library in it:
+
+```yaml
+artifacts:
+  libraries: { kind: directory, path: build/libraries }
+ci:
+  build:
+    tasks:
+      model:
+        command: "build:model"
+        with: { image: "ghcr.io/marcozwyssig/firn:v0.34.0" }
+        consumes: { libraries: libraries }
+```
+
+A jar that cannot be read is red and named, and so is a directory without a firn library. A jar in it that is no firn
+library, such as a dependency of one, is named and left out. Which version a jar has is not compared: that is the BOM's
+part. `build:model-binary` does not take the directory, since the product's own Gradle build resolves the jars there.
+
 **What firn says about a file outside the product is counted, not shown** (si#1418). A project can build on a library inside
 the pinned image, and firn's diagnostics about it quote its lines. If that library is private and the product's CI log
 is public, they do not belong there, and nobody can act on them in this checkout. So these commands say
@@ -1352,8 +1372,12 @@ is public, they do not belong there, and nobody can act on them in this checkout
 product's own. Where the project has such a library, output of firn that is no diagnostic is counted too. On your own
 machine `DELIVERY_FIRN_DEPENDENCIES=show` shows all of it; in CI it does nothing. A rule the library itself defines and
 the product's model breaks is shown whole, with the library's message: it names a place in the product, and says what to
-change there. `build:model-projects`, `test:model-projects` and `build:model-binary` show what firn and Gradle print as
-they print it.
+change there.
+
+`build:model-projects`, `test:model-projects` and `build:model-binary` do the same (si#1450). Where a project builds on such
+a library, or `library:` names a jar, their output comes at the end of the run and not while it runs, and the logs in
+`build/firn/projects/` are written without the library's text. Of a Gradle build you see Gradle's own lines and what the
+Java compiler says about your files.
 
 `build:model-decorate` runs the product's own firn, `build/firn/firn`. With `binary: ""` it runs the image's, for an image
 that was built with every function the model's selectors call.
@@ -2827,10 +2851,14 @@ is nothing to dispatch from, so a rollout with stages that start on their own wr
 job runs on the machine your release runs on (si#1469).
 
 **Two declarations, because they answer two questions.** The environment says **what** it receives, with
-`deploys:` — `latest` for the newest published version, or a pinned tag. The flow says in **which order**
+`deploys:` — `latest` for the version just released, or a pinned tag. The flow says in **which order**
 environments are reached and which stage a person releases. A staging instance wants the newest
 publication and a production one wants a chosen tag, and that is true however the rollout is triggered;
 putting the version in the flow as well would give one truth two homes.
+
+**`latest` is the release on whose tag the run is** (si#1495), which is how the release starts it. An image is found as `v1.4.0` and as
+`1.4.0`; if the registry has neither, the stage is red. On a branch `latest` is the newest published version. The release starts the
+rollout only after every job that publishes an image is green.
 
 **An environment without `deploys:` is started by hand** (si#1469). The release never starts its stage. A person does,
 under Actions, the rollout workflow, *Run workflow*, with the environment and the version, or on the command line:
@@ -2915,6 +2943,10 @@ looking correct.
 `approval: true` gates nothing here: it gives the job GitHub's own `environment:`, which is where an
 account configures required reviewers, wait timers and the secrets that stage may see. Who may approve is
 an account setting, and it is the only half that can be changed without a commit.
+
+Two stages that read the same name with different values, such as `APP_HOST` for `test` and for `prod`, both need
+`approval: true`: a repository holds one value per name, and only GitHub's `environment:` gives a stage its own. Without
+required reviewers in the account, such a stage starts by itself.
 
 {{< callout type="warning" >}}
 **No version is ever written into a script by GitHub.** One from `deploys:` is a literal in your manifest, so the kernel
@@ -3591,9 +3623,8 @@ product with a host aggregate would have to remember it, or go red on the host a
 catalogue mark per command for "needs docker" (a product `impl:` or an aggregate is opaque to it). **Reopen**
 when a reachable product needs a preparation on a platform machine that cannot be an aggregate member.
 Such a job's registry login asks only for the images its leaves name in `with: image:` (si#1257), as
-release.yml's jobs do (si#1135): an image `ci: prepare:` builds on your own machine is built nowhere there, so
-asking for firn's never-published toolchain image got a 404 and held every leaf back. **Reopen** when a
-platform cell pulls a private ghcr.io image none of its leaves names (a test suite on a `ci: platforms:` cell).
+every job does (si#1486): an image `ci: prepare:` builds on your own machine is built nowhere there, so
+asking for firn's never-published toolchain image got a 404 and held every leaf back.
 
 The derived release.yml reads it too (si#992, decision F5): the `release` job, `artifacts`, each job of
 `ci: native:` (si#1321, a GitHub-hosted Linux machine with docker), every promotion job and the website's `docs` job run the named commands, in order, before any command of their
@@ -3831,7 +3862,7 @@ packages: write } }`, because only the catalogue's publishing commands carry the
 #### Variant keys: how a leaf runs
 
 **`skip:` says whether a leaf runs; `cadence:`, `platforms:`, `python:`, `routes:`, `timeout_minutes:`,
-`emulates:`, `params:`, `env:` and `after_take_over:` under the same `ci:` say how** (si#860, si#863, si#1018, si#1436). Each is
+`emulates:`, `params:`, `env:`, `after_take_over:` and `registry:` under the same `ci:` say how** (si#860, si#863, si#1018, si#1436). Each is
 read at load, and a value of the wrong shape is refused with the form it should take:
 
 ```yaml
@@ -3935,6 +3966,10 @@ outside the cell would not.
   job `history` then, and a leaf with cells in its own cells. The catalogue's `test:release-notes` and `test:stale-branch` do
   so without it. What such a command consumes must come from a command that carries the key too, and the key is refused where
   nothing reads it: without `take_over: true`, on a `cadence:`, in a gate or on an `after_all` command.
+- **`registry: true`** is for a command that pulls a private image from ghcr.io that its `with: image:` does not name: a body of
+  your own, a test suite, or a Dockerfile or compose file that names one (si#1486). Its job then logs in to ghcr.io with the run's
+  token, and asks first for every image the manifest pins there and the job does not build. Without the key a job logs in only for
+  the images its commands name. In release.yml and pages.yml the job pulls those images before its commands and keeps no login.
 
 `skip:` beside any of them is refused, since the leaf does not run, save `cadence: tag`, which puts a skipped
 leaf on the tag (si#1098, [above](#a-product-with-no-workflows-ci)). Three pairs are refused on one leaf:
@@ -4025,7 +4060,8 @@ any of them.
 
 - **It starts from an empty workspace.** On a runner of your own the workspace outlives the job, and
   `actions/checkout` keeps its `.git`. A step before the checkout empties it, so the checkout fetches everything again
-  (`sources:` too). **So does a job whose files or commit a publishing job takes**, also through a job in between, and the job that
+  (`sources:` too). **So does a job that deploys**, a stage of a rollout and any job with an `environment:`
+  ([si#1493](https://github.com/marcozwyssig/simplon/issues/1493)). **So does a job whose files or commit a publishing job takes**, also through a job in between, and the job that
   uploads the Pages site (si#1384): what it builds is what goes out. A GitHub-hosted machine starts empty and skips the step. **A self-hosted Windows machine skips it
   too**, because bash is not a given there, and starts from what the last job left. A file system mounted inside the
   workspace is left alone and makes the step red. What a job leaves outside the workspace (images, cache volumes, the
@@ -4953,7 +4989,7 @@ What a command's `env:` refuses at load, on either route:
 
 - a name that is not an environment variable name (a letter or `_`, then letters, digits and `_`);
 - a name the launcher sets on the kernel's container itself - `HOME`, `PYTHONPATH`, `PYTHONUSERBASE`,
-  `DELIVERY_ROUTE`, `DELIVERY_HOST_ROOT`, `DELIVERY_MOUNT_ROOT`, `DELIVERY_ENV_PASS`, `DELIVERY_FORWARDED`,
+  `DELIVERY_ROUTE`, `DELIVERY_HOST_ROOT`, `DELIVERY_HOST_SYSTEM`, `DELIVERY_MOUNT_ROOT`, `DELIVERY_ENV_PASS`, `DELIVERY_FORWARDED`,
   `DELIVERY_DIST_CACHE` and anything in
   `LAUNCH_*`. The list is read off the launcher templates, and forwarding your host's value over one of
   them would break the container;

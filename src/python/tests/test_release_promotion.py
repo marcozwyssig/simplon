@@ -402,6 +402,30 @@ def test_a_release_with_a_promotion_and_a_rollout_lists_each_job_once():
     assert "si#786" in rollout.note and "si#916" not in rollout.note
 
 
+@pytest.mark.parametrize("push, own", [
+    ('command: "release:image", consumes: { image: app-image, evidence: [app-image-check] }', ""),   # what a deployment fetches
+    ("command: push, help: Push.",                                      # a command of the product, which does not say
+     'commands:\n  push: { impl: "simplon.test_impls:nullary", help: Push., unattended: true, publishes: true }\n'),
+], ids=["image", "unsaid"])
+def test_a_rollout_waits_for_every_job_that_publishes_what_it_can_deploy(push, own):
+    """si#1495: the rollout started while the images were queued, and deployed the version before."""
+    # arrange
+    text = _product(tail=_ROLLOUT).replace("      open-vsx: {", f"      push: {{ {push} }}\n      open-vsx: {{")
+    text = text.replace("artifacts:\n", (
+        own + "artifacts:\n  app-image: { kind: image, registry: ghcr.io/me, repository: app, context: . }\n"
+        "  app-image-check: { kind: test-result, path: build/test/image.json }\n"), 1)
+    text = text.replace("      vsix: { command: \"test:vsix\"", (
+        "      image: { command: \"test:image\", level: system, consumes: { image: app-image }, "
+        "produces: { test-result: app-image-check }, with: { expect: ok } }\n      vsix: { command: \"test:vsix\""))
+
+    # act
+    jobs = _jobs(text)
+
+    # assert: never for the marketplace's package, whose failure is not the deployment's
+    assert {"push", "open-vsx"} < set(jobs)
+    assert jobs[releasepipeline.ROLLOUT_JOB]["needs"] == ["release", "push"]
+
+
 def _named_like(name: str) -> str:
     """The firn shape with `open-vsx` renamed `name`: a promotion whose job would take that key."""
     return _product().replace("      open-vsx: {", f"      {name}: {{")

@@ -582,6 +582,11 @@ CiVariant typeOf firn.core.Class extends simplon.pipeline.CiSection {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  // si#1486: `true` where the command pulls an image from ghcr.io that the manifest does not name on it, so its derived job logs in.
+  property registry typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
 }
 
 // `ci: gate:` on an aggregate (si#861): the changed paths (the `*`/`**` subset of GitHub's filter syntax) and the

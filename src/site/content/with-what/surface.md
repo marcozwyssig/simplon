@@ -149,7 +149,7 @@ take.
 
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
-root has reason to. A module in there that **no** coordinate names is innards (`allure`, `artifactscan`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
+root has reason to. A module in there that **no** coordinate names is innards (`allure`, `artifactscan`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `firnhost`, `firnscreen`, `gitops`,
 `handoff`, `homebrewclosure`, `librarycode`, `migratefirn`, `migratelevels`, `migratewords`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasefiles`, `releasepipeline`, `runreport`, `suiteimage`, `surfacediff`, `takeover`, `testoverview`, `unittests` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
 `runreport` makes the one test report of a run (si#1368); the CLI, `testrun`, `unittests` and `cipipeline` call it.
 `artifactscan` reads every file of a shipped artifact (si#1296); only `denylist` calls it.
@@ -161,7 +161,9 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `releasecells` derives the release workflow of a product that releases per platform (si#1286), with `releasepipeline`'s steps; only `cipipeline` calls it.
 `releasefiles` puts a product's PDFs and its test report onto the draft release (si#1476); `githubrelease` calls it, and `releasepipeline` asks it which command renders the PDFs.
 `surfacediff` lists the promised names (`LIBRARY`) removed or changed since the previous tag, for the releaser to check against the notes (si#1062); only `releasenotes`, the body of `release:notes`, calls it.
-`firneditor` drives `support install`'s three firn editor gates (si#900): the VS Code extension, the runtime (local or docker, remembered per host) and the workspace; only `hosttools` calls it.
+`firneditor` drives `support install`'s three firn editor gates (si#900): the VS Code extension, the runtime (local or docker, remembered per host) and the workspace; `hosttools`, `firnaggregate` and `firnprojects` call it.
+`firnhost` builds the editor's binary on a Mac with Apple silicon itself (si#1485); only `firnaggregate` calls it.
+`firnscreen` decides which of firn's output reaches the screen when a product builds on a library outside it (si#1450); `firngen` and `firnprojects` call it.
 `handoff` works out which artifacts cross a job boundary of a generated workflow; `workflowgen` calls it, and `buildcopy` asks it which paths cover what a job runs.
 `packageserver` leads npm, Maven, Gradle and NuGet to the network's package server (si#1054); `toolchain` and `image` call it.
 `cachehandoff` writes the steps that hand a file on through the Actions cache (si#1389); `workflowgen`, `cipipeline` and `releasepipeline` call it.

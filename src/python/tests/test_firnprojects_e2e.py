@@ -2,7 +2,9 @@
 red one is not hidden behind green ones, and no project is not green."""
 from __future__ import annotations
 
+import subprocess
 import types
+import uuid
 
 import pytest
 
@@ -108,3 +110,38 @@ def test_no_project_is_not_green(product, capfd, workspace):
     toml.unlink() if workspace is None else toml.write_text(workspace)
     assert firnprojects.check(CTX, steps=["validate"], **PINS) == 3
     assert "E529" in capfd.readouterr().err
+
+
+@pytest.fixture
+def library_image():
+    """The pinned firn with a library in it that is wrong in two places and not the product's (si#1450)."""
+    name = f"simplon-e2e-library:{uuid.uuid4().hex[:12]}"
+    dockerfile = (f"FROM {FIRN_IMAGE}\nUSER 0\nRUN mkdir -p /opt/lib/model && "
+                  "printf 'name = \"lib\"\\nmodel = [\"model\"]\\ntemplates = [\"nothere\"]\\n' > /opt/lib/firn.toml && "
+                  "printf 'package lib\\n\\nSecret typeOf firn.core.Class { range = THEIRS }\\n' > /opt/lib/model/l.firn\n")
+    subprocess.run(["docker", "build", "-q", "-t", name, "-"], input=dockerfile, text=True, check=True, capture_output=True,
+                   timeout=120)
+    yield name
+    subprocess.run(["docker", "rmi", "-f", name], capture_output=True, timeout=60)
+
+
+def test_a_library_in_the_image_is_quoted_neither_in_the_output_nor_in_a_log(product, library_image, capfd):
+    # arrange: a project of its own on the library, with an error of the product's beside the library's
+    (product / "d/model").mkdir(parents=True)
+    (product / "d/firn.toml").write_text('name = "d"\nmodel = ["model"]\ntemplates = []\n\n[dependencies]\nlib = { path = "/opt/lib" }\n')
+    (product / "d/model/m.firn").write_text("package d\n\nOurs typeOf firn.core.Class { range = Nope }\n")
+    (product / "firn-workspace.toml").write_text('projects = ["a", "b", "c", "d"]\n')
+    capfd.readouterr()
+
+    # act
+    rc = firnprojects.check(CTX, steps=["validate"], image=library_image, network="none")
+
+    # assert
+    out, err = capfd.readouterr()
+    log = (product / "d/build/firn/projects/validate.log").read_text()
+    assert rc == 8
+    for text in (out, log):
+        assert "THEIRS" not in text and "Secret" not in text
+        assert "cannot resolve 'Nope'" in text and "model/m.firn:3:" in text
+    assert "not shown" in out + err
+    assert "ok       a" in out

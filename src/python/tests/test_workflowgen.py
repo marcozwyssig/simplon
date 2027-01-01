@@ -2076,7 +2076,8 @@ def test_a_stage_becomes_a_job_that_deploys_what_its_environment_declares(rollou
     runs = {name: [s["run"] for s in job["steps"] if s.get("run", "").startswith("exec ")]
             for name, job in doc["jobs"].items()}
 
-    assert runs == {"deploy-test": ["exec ./app.sh deploy up --version latest"],
+    # si#1495: `latest` on a release's tag is that release, so it goes through `env:`
+    assert runs == {"deploy-test": ['exec ./app.sh deploy up --version "$ROLLOUT_VERSION"'],
                     "deploy-prod": ["exec ./app.sh deploy up --version 1.4.0"]}
 
 

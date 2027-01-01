@@ -168,6 +168,8 @@ ASKS_WITHOUT_DECLARING = {
     "build:fetch": "only for a mirror in the product's own release (si#1299): the loader derives `token: github` for a "
                    "command whose entry names one, so a fetch of a public file gets none. No scope to name: every "
                    "derived job holds `contents: read`, which its checkout needs",
+    "build:editor-binary": "only on a Mac with Apple silicon (si#1485): there it reads firn's release as `support:install` "
+                           "does. In a job, which runs on Linux, it builds in the image and asks for no token",
     "build:site": "only with `website: include:` (si#995), and a site without one needs no token: the derived docs job "
                  "hands the token over itself. NOT covered: a leaf in ci.yml beside an include (no reachable product)",
     "support:workflows-census": "typed by a maintainer: it lists the owner's private repositories, which the run's "

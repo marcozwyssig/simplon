@@ -55,9 +55,10 @@ VENV="$LAUNCH_ORCH_DIR/.venv"
 REQ="$LAUNCH_ORCH_DIR/requirements.txt"
 # The same packages with version and sha256 (si#1403), which the kernel writes and the install goes by when it is there.
 LOCK="$LAUNCH_ORCH_DIR/{{ lock }}"
-# The one command that may run while that file does not fit: it writes it.
+# The one command that may run while that file does not fit: it writes it. `--no-tui` is the one option the kernel takes
+# before a command, and every script passes it (si#1491).
 WRITES_LOCK=""
-[ "$*" != "support launchers" ] || WRITES_LOCK=1
+case "$*" in "support launchers"|"--no-tui support launchers") WRITES_LOCK=1 ;; esac
 PY="$VENV/bin/python"
 PIP="$VENV/bin/pip"
 # A DECLARED NAME REACHES THE KERNEL'S PROCESS ONLY (si#757), on the venv route as in the container: pip is
@@ -271,6 +272,8 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     # anyway would put the gate into its self-healing mode inside a container that has no systemd and no
     # engine to heal.
     DOCKER_RUN+=(-e DELIVERY_ROUTE=inside)
+    # The machine this was started on, which a container on a Mac cannot tell from inside (si#1485).
+    DOCKER_RUN+=(-e "DELIVERY_HOST_SYSTEM=$(uname -s)")
     # The launch parameters, restated in the container's own coordinates.
     DOCKER_RUN+=(-e "LAUNCH_PRODUCT=$LAUNCH_PRODUCT" -e LAUNCH_ROOT=/src \
                  -e "LAUNCH_ORCH_DIR=$ORCH_IN_SRC" -e "LAUNCH_MODULE=$LAUNCH_MODULE" \
@@ -383,7 +386,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     DOCKER_PASS=()
     while read -r _name; do
         case "$_name" in
-            DELIVERY_ROUTE|DELIVERY_HOST_ROOT|DELIVERY_MOUNT_ROOT|DELIVERY_ENV_PASS|DELIVERY_FORWARDED|DELIVERY_DIST_CACHE|DELIVERY_DIR_CACHE|DELIVERY_DIR_CACHE_HOST|DELIVERY_ESTATES_MOUNT|DELIVERY_ESTATES_HOST|DELIVERY_REGISTRY_CONFIG|PYTHONPATH|PYTHONUSERBASE|HOME) ;;
+            DELIVERY_ROUTE|DELIVERY_HOST_ROOT|DELIVERY_HOST_SYSTEM|DELIVERY_MOUNT_ROOT|DELIVERY_ENV_PASS|DELIVERY_FORWARDED|DELIVERY_DIST_CACHE|DELIVERY_DIR_CACHE|DELIVERY_DIR_CACHE_HOST|DELIVERY_ESTATES_MOUNT|DELIVERY_ESTATES_HOST|DELIVERY_REGISTRY_CONFIG|PYTHONPATH|PYTHONUSERBASE|HOME) ;;
             "$LAUNCH_ESTATES_VAR") ;;   # set above, mounted or as it was said
             *)
                 case " $LAUNCH_ENV_PASS " in *" $_name "*) DOCKER_PASS+=(-e "$_name"); continue ;; esac
@@ -526,7 +529,8 @@ command -v python3 >/dev/null 2>&1 || {
 # one goes with the venv. Where there is no other it still serves a venv that stays, and `_needs_python` stops before one goes.
 HOST_PYTHON=""
 while IFS= read -r _found; do
-    [ "${_found%/*}" -ef "$VENV/bin" ] || { HOST_PYTHON="$_found"; break; }
+    # No `break`: `type` would still be writing, and say "Broken pipe" where SIGPIPE is ignored, as in CI (si#1490).
+    [ -n "$HOST_PYTHON" ] || [ "${_found%/*}" -ef "$VENV/bin" ] || HOST_PYTHON="$_found"
 done < <(type -ap python3)
 _needs_python() {
     [ -z "$HOST_PYTHON" ] || return 0

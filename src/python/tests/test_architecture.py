@@ -176,6 +176,23 @@ def test_the_model_draws_the_dependencies_the_imports_make_and_no_other():
     assert not drawn - real, f"dependencies in system.firn that no import makes: {sorted(drawn - real)}"
 
 
+def test_an_interface_is_a_class_of_the_component_that_offers_it():
+    assert architecture.INTERFACES, "no interface in the model - this test is measuring nothing"
+    for name, module, class_name, offers in architecture.INTERFACES:
+        assert MODULES[module] == offers, f"{name}: {module} belongs to {MODULES[module]}, not to {offers}"
+        tree = ast.parse((SRC / f"{module.replace('.', '/')}.py").read_text(encoding="utf-8"))
+        assert class_name in {node.name for node in tree.body if isinstance(node, ast.ClassDef)}, f"{name}: {module} has no {class_name}"
+
+
+def test_an_interface_is_drawn_at_every_component_that_imports_it_and_at_no_other():
+    excepted = {(importer, imported) for importer, imported, _, _ in architecture.EXCEPTIONS}
+    used = edges(SRC) - excepted
+    for name, module, _, _ in architecture.INTERFACES:
+        drawn = [user for interface, user in architecture.INTERFACE_USES if interface == name]
+        assert len(drawn) == len(set(drawn)), f"{name}: a component uses it twice"
+        assert set(drawn) == {user for user, _ in _uses({(a, b) for a, b in used if b == module})}, name
+
+
 def test_every_exception_names_its_reason_and_its_ticket():
     seen: set[tuple[str, str]] = set()
     for importer, imported, reason, ticket in architecture.EXCEPTIONS:

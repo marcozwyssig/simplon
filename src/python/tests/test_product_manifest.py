@@ -38,7 +38,7 @@ MANIFEST = ownmanifest.PATH
 #: that has to run before the reader. The two writers do not depend on each other and their relative
 #: order carries no meaning; what this tuple holds is that `site` is last.
 DOCS_AGGREGATE = "docs"
-EXPECTED_PLAN = ("reference", "acceptance", "build installer", "site")
+EXPECTED_PLAN = ("reference", "acceptance", "architecture-document", "build installer", "site")
 
 
 @pytest.fixture(scope="module")
