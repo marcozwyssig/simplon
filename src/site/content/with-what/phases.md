@@ -410,7 +410,7 @@ ci:
   variable of yours skips here until the task passes it.
   **docker's socket, where you may use it yourself**, as on this machine before: a test that can use it can do what you can do with docker.
   Not your home, your `pip.conf` or your git configuration; The installs get the proxy variables and `PIP_*`, except one that names a file outside the
-  product. That, a `pip.conf` of this machine, a pytest option with a path outside the product and a `DOCKER_HOST` are warnings in the run.
+  product. That, a `pip.conf` of this machine that names a package source, a pytest option with a path outside the product and a `DOCKER_HOST` are warnings in the run.
 - **`paths`** is a list of test roots, relative to the product root. Several roots share one venv and one
   requirements file, which is the shape of a product with a source suite and a tooling suite. When there are several roots, each
   is collected on its own first, because `pytest a b` exits 0 when `b` is empty; a root that collects

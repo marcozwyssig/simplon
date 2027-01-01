@@ -157,13 +157,15 @@ def test_what_only_this_machine_has_is_a_warning_since_the_run_may_be_green_with
     home = tmp_path / "home"
     (home / ".config/pip").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    (home / ".config/pip/pip.conf").write_text("[global]\nbreak-system-packages = true\n", encoding="utf-8")
+    monkeypatch.setattr(suiteimage, "_PIP_CONF", ("~/.pip/pip.conf", "~/.config/pip/pip.conf"))    # not this machine's own in /etc
     for name in [name for name in os.environ if name.startswith("PIP_")] + ["PYTEST_ADDOPTS", "DOCKER_HOST"]:
         monkeypatch.delenv(name, raising=False)
 
     # act
     _box(product).warn_of_what_stays(["-k", "a", f"--junit-xml={product}/build/x.xml"])
     silent = "".join(capfd.readouterr())
-    (home / ".config/pip/pip.conf").write_text("", encoding="utf-8")
+    (home / ".config/pip/pip.conf").write_text("[global]\nindex-url = https://packages.example.org/simple\n", encoding="utf-8")
     monkeypatch.setenv("PIP_CONSTRAINT", "/somewhere/c.txt")
     monkeypatch.setenv("DOCKER_HOST", "unix:///run/user/1000/docker.sock")
     _box(product).warn_of_what_stays(["--junit-xml=/tmp/x.xml"])

@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import getpass
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -47,6 +48,8 @@ _CROSSES = frozenset({"PYTHONPATH", "PYTEST_ADDOPTS"})
 _PROXIES = tuple(each for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY") for each in (name, name.lower()))
 #: Where pip on this machine keeps settings that hold for every install, such as a package index.
 _PIP_CONF = ("/etc/pip.conf", "~/.pip/pip.conf", "~/.config/pip/pip.conf")
+#: What such a file says that changes what is installed or from where. GitHub's own machines have one that need not.
+_PIP_SOURCES = re.compile(r"^\s*(index-url|extra-index-url|no-index|find-links|constraint|pre|trusted-host|proxy|cert|client-cert)\s*[=:]", re.M)
 
 
 def reference(image: str, network: str, where: str) -> str:
@@ -172,7 +175,10 @@ class Box:
         """Name what this machine has, the container does not, and nothing else would report: the run could be green without it."""
         pip = [name for name, value in sorted(os.environ.items()) if name.startswith("PIP_") and not self._there(value)
                and name != "PIP_CACHE_DIR"]
-        pip += [each for each in _PIP_CONF if Path(each).expanduser().is_file()]
+        for each in _PIP_CONF:
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError, PermissionError):     # pip reads none of these either
+                if _PIP_SOURCES.search(Path(each).expanduser().read_text(encoding="utf-8", errors="replace")):
+                    pip.append(each)
         if pip:
             log.warn(f"{self.where}: the install in {self.image} does not read {', '.join(pip)}, so it may take other packages or "
                      f"versions than pip on this machine. Put the file into the product, or set what it says as PIP_* variables. {WAY_OUT}")
