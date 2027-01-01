@@ -931,7 +931,7 @@ says nothing is started by hand (si#1469), and not from here."""
 
 #: si#1469: said above the `on:` of a rollout with a stage by hand.
 BY_HAND_NOTE = """si#1469: started by hand for {stages}: Actions, this workflow, Run workflow, with the environment and
-the version. Only that stage runs then. The checkout is the branch or tag it is started on: take the version's tag."""
+the version. Of the stages only that one runs then. The checkout is the branch or tag it is started on: take the version's tag."""
 
 #: si#786: said above the `on:` of a rollout the release dispatches.
 ROLLOUT_TRIGGER_NOTE = """si#786: `workflow_dispatch` is the kernel's: the `{job}` job of the derived release

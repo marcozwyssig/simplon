@@ -2752,7 +2752,7 @@ under Actions, the rollout workflow, *Run workflow*, with the environment and th
 gh workflow run rollout.yml --ref v1.4.0 -f environment=prod -f version=v1.4.0
 ```
 
-Only that stage runs then. Start it on the version's tag, as above: the checkout the job deploys from is the branch or
+Of the stages only that one runs then; a job of your own beside them runs as it says. Start it on the version's tag, as above: the checkout the job deploys from is the branch or
 tag it was started on. Started without an environment, the run is the one the release starts: every stage with
 `deploys:`, in order.
 
@@ -4401,7 +4401,8 @@ result.
     next version.
 - **When no job failed or was cancelled**, the last job, `handoff-cleanup`, removes the run's files. Otherwise they stay, so
   that the failed jobs can be run again. A job that only reports (`continue-on-error: true`, takes no artifact, no job needs it) is
-  not asked: `advisory-across-cells`, and a `test-report` that no `test:report` of yours placed. Its own red never turns the run red.
+  not asked: `advisory-across-cells`, and a `test-report` that no `test:report` of yours placed. Its own red never turns the run red. A
+  `test-report` that failed then finds no results when it alone is run again: run the whole workflow again.
 - **It needs zstd**, because an entry is found again only with the same compression. GitHub's machines have it. On a
   Linux machine of your own without it the job runs it through docker, from a pinned image. **That docker has to be on the
   runner's own PATH**: a client that `DELIVERY_DOCKER_BOOTSTRAP` fetches comes too late. On a Windows machine of your own,

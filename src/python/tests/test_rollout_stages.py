@@ -4,6 +4,7 @@ before it, the values its deployment reads, and the machine the release starts i
 The files are rendered from a real manifest, and the scripts of the steps run in bash. AAA throughout.
 """
 import subprocess
+from dataclasses import replace
 
 import pytest
 import yaml
@@ -253,6 +254,24 @@ def test_a_depends_on_that_names_no_commands_is_refused(bad, said):
         _rollout(_manifest(f"      - {{ to: prod, depends_on: {bad} }}\n"))
 
 
+@pytest.mark.parametrize("start_image", ["ghcr.io/x/kernel:1", "docker.io/x/kernel:1", ""])
+def test_no_job_has_two_steps_of_one_id(start_image):
+    # arrange: a product whose launcher starts on a model pulls that image in every job
+    text = _manifest()
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+    data = yaml.safe_load(text)
+
+    # act
+    jobs = {f"{w.key}/{name}": job for w in cipipeline.workflows(loaded, data, product="app") for name, job in yaml.safe_load(
+        workflowgen.render(replace(w, start_image=start_image), manifest=loaded, product="app", source="app.yaml",
+                           environments=data, artifacts=artifactsection.declared(data)))["jobs"].items()}
+
+    # assert
+    ids = {name: [step["id"] for step in job.get("steps", ()) if "id" in step] for name, job in jobs.items()}
+    assert "rollout/deploy-prod" in ids
+    assert {name: each for name, each in ids.items() if len(each) != len(set(each))} == {}
+
+
 # --- the values a deployment reads ------------------------------------------------------------------------------------
 
 
@@ -291,7 +310,8 @@ def test_every_missing_value_is_named_at_once_before_the_first_stage(tmp_path):
     red = _bash(step["run"], tmp_path, **{**given, "SET_HAUS_TOKEN": "false", "SET_TEST_KEY": "false", "SET_UAT_NAME": "false"})
 
     # assert: an optional value and the registry's login may be missing, a value never reaches the step
-    assert set(step["env"]) == {"SET_HAUS_URL", "SET_HAUS_TOKEN", "SET_TEST_NAME", "SET_TEST_KEY", "SET_UAT_NAME"}
+    assert {"SET_HAUS_URL", "SET_HAUS_TOKEN", "SET_TEST_NAME", "SET_TEST_KEY", "SET_UAT_NAME", "SET_TEST_COLOUR"} <= set(step["env"])
+    assert all(value.startswith("${{ ") and value.endswith(" != '' }}") for value in step["env"].values())
     assert step["env"]["SET_HAUS_TOKEN"] == "${{ secrets.HAUS_TOKEN != '' }}"
     assert step["env"]["SET_HAUS_URL"] == "${{ vars.HAUS_URL != '' }}"
     assert green.returncode == 0, green.stdout
@@ -301,13 +321,27 @@ def test_every_missing_value_is_named_at_once_before_the_first_stage(tmp_path):
     assert workflowgen.ROLLOUT_VALUES_NAME not in [step.get("name") for step in jobs["deploy-uat"]["steps"]]
 
 
+def test_a_value_the_deployment_runs_without_is_a_notice_and_not_red(tmp_path):
+    # arrange
+    step = _check(_rollout(_manifest())["jobs"]["deploy-test"])
+    given = {name: "true" for name in step["env"]}
+
+    # act
+    told = _bash(step["run"], tmp_path, **{**given, "SET_TEST_COLOUR": "false"})
+    silent = _bash(step["run"], tmp_path, **given)
+
+    # assert
+    assert told.returncode == 0 and "runs without: TEST_COLOUR" in told.stdout
+    assert silent.returncode == 0 and "::notice::" not in silent.stdout
+
+
 def test_a_stage_by_hand_checks_its_own_values():
     # act
     jobs = _rollout(_manifest())["jobs"]
 
     # assert: the release's run is not stopped by what only prod needs
     assert set(_check(jobs["deploy-prod"])["env"]) == {"SET_HAUS_URL", "SET_HAUS_TOKEN", "SET_CLONE_USER", "SET_CLONE_PASSWORD",
-                                                       "SET_PROD_NAME"}
+                                                       "SET_PROD_NAME", "SET_HAUS_GHCR_USER", "SET_HAUS_GHCR_PASSWORD"}
     assert "SET_PROD_NAME" not in _check(jobs["deploy-test"])["env"]
 
 

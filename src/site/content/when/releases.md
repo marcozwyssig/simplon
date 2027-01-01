@@ -28,13 +28,13 @@ it is the one section held only to existing.
 This is M5.5. After the bump, run `support launchers` and `support github workflows` and commit both: several of the changes below are in those files.
 
 **A rollout can wait for a person** (si#1469). An environment in `flow:` without `deploys:` is now started by hand: Actions, your rollout workflow, Run workflow, with the
-environment and the version. Only that stage runs. Before, such a stage was refused.
+environment and the version. Of the stages only that one runs. Before, such a stage was refused.
 
 **A stage can require a backup first** (si#1469). `{ to: prod, depends_on: [deploy snapshot] }` runs your commands before the deployment, and a red one stops it. At the very
 first rollout they are skipped, and the run says so. Your product needs the command `deploy:version` for this.
 
 **The rollout gets its secrets and variables** (si#1469). simplon derives the names from your manifest and names every one that is missing before it deploys. Set them in
-your repository's settings. The release starts the rollout from its own machine now; a self-hosted one needs `gh`, as the release already does. Tested with a stand-in of
+your repository's settings: what the runner's own environment holds no longer counts, and an `optional:` one that is not set there is a notice in the run. The release starts the rollout from its own machine now; a self-hosted one needs `gh`, as the release already does. Tested with a stand-in of
 Portainer and not yet in a run on GitHub.
 
 **A new product installs simplon and its packages by checksum from its first run on** (si#1459): `simplon init` writes `requirements.lock`. If it cannot learn simplon's own

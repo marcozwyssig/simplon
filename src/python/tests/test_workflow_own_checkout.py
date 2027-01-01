@@ -128,6 +128,11 @@ ci:
     ("always()", f"${{{{ always() && {OWN} }}}}"),
     ("${{ failure() }}", f"${{{{ failure() && {OWN} }}}}"),
     ("${{ always() || inputs.x }}", f"${{{{ (always() || inputs.x) && {OWN} }}}}"),
+    ("!success()", f"${{{{ !success() && {OWN} }}}}"),
+    ("ALWAYS( )", f"${{{{ ALWAYS( ) && {OWN} }}}}"),
+    # text beside the expression: GitHub reads the whole as always true, so nothing that is put in would hold
+    ("always() && ${{ inputs.x }}", "always() && ${{ inputs.x }}"),
+    ("${{ always() }} && ${{ inputs.x }}", "${{ always() }} && ${{ inputs.x }}"),
     ("github.ref == 'refs/heads/main'", "github.ref == 'refs/heads/main'"),
 ])
 def test_a_condition_a_product_wrote_is_kept_and_holds_the_checkout_too(said, rendered):

@@ -73,6 +73,7 @@ from typing import NamedTuple, cast
 import yaml
 
 from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, treeform, yamlwords
+from simplon.kernel import log
 from simplon.model import work, workflowschema
 from simplon.adapters import disk, docker, estates, modelstart, pins
 from simplon.model.work import EnvValue, Task, param_value
@@ -1557,10 +1558,12 @@ before it is known to be a version."""
 ROLLOUT_VALUES_NAME = "Check the values the deployment needs"
 ROLLOUT_VALUES_NOTE = ("si#1469: the names come from the manifest: the environment's `required:`, its carrier's and its "
                        "repository's. One that is not set would arrive as an empty text, so every missing one is named here, "
-                       "before anything is deployed. The expression `X != ''` hands this step true or false, never the "
+                       "before anything is deployed, and one it may run without is a notice. The expression `X != ''` hands this step true or false, never the "
                        "value. Checked here, for {stages}: {names}.")
 
 ROLLOUT_LOGIN_NAME = "Log in to ghcr.io with the run's token for the image this stage deploys"
+#: Not the registry step's own id: `_with_the_start_image` may put that one into the same job.
+ROLLOUT_LOGIN_ID = "rollout_login"
 ROLLOUT_LOGIN_NOTE = """si#1469: `deploy up` asks ghcr.io whether it has the version, and without a login ghcr.io answers for a
 private image as for one that is not there. The login is the run's own token (`packages: read`), it lives under
 RUNNER_TEMP for this job's later steps, and the runner removes it with the job."""
@@ -1668,7 +1671,7 @@ def _rollout(workflow: "Workflow", registry: "Mapping[str, object] | None", mani
             runs_on=workflow.rollout_runs_on,
             note=_rollout_note(stage, matrix[stage.to]),
             steps=(*((_version_step(),) if stage.to in by_hand else ()),
-                   *_values_step({to: needs[to].required for to in checked}),
+                   *_values_step({to: needs[to].required for to in checked}, {to: needs[to].spare for to in checked}),
                    *_stage_steps(workflow, stage, matrix[stage.to].deploys, needs[stage.to])),
             extras=extras))
     return tuple(jobs)
@@ -1690,16 +1693,22 @@ def _version_step() -> Step:
                f"fi\n"})
 
 
-def _values_step(required: "Mapping[str, Mapping[str, str]]") -> tuple[Step, ...]:
+def _values_step(required: "Mapping[str, Mapping[str, str]]", spare: "Mapping[str, Mapping[str, str]]") -> tuple[Step, ...]:
     """si#1469: the step that names every value the stages in `required` need and the repository does not have, in the
-    shape of the release's (si#836); none where they need none."""
+    shape of the release's (si#836); none where they read none. One of `spare` is a notice: the runner's own environment
+    no longer supplies it, so a stack that had it from there would lose it without a word."""
     from simplon.kernel import secrets
 
     roles = {name: role for names in required.values() for name, role in names.items()}
-    if not roles:
+    optional = {name: role for names in spare.values() for name, role in names.items() if name not in roles}
+    if not roles and not optional:
         return ()
     kept = {role: [name for name, held in roles.items() if held == role] for role in (secrets.SECRET, secrets.PLAIN)}
-    script = ['secrets=""', 'variables=""',
+    without = ['without=""', *(f'[ "$SET_{name}" = true ] || without="$without {name}"' for name in optional),
+               '[ -z "$without" ] || echo "::notice::not set under Settings, Secrets and variables, Actions, so the deployment '
+               'runs without:$without"']
+    script = [*(without if optional else ()),
+              'secrets=""', 'variables=""',
               *(f'[ "$SET_{name}" = true ] || secrets="$secrets {name}"' for name in kept[secrets.SECRET]),
               *(f'[ "$SET_{name}" = true ] || variables="$variables {name}"' for name in kept[secrets.PLAIN]),
               'if [ -n "$secrets$variables" ]; then',
@@ -1709,10 +1718,11 @@ def _values_step(required: "Mapping[str, Mapping[str, str]]") -> tuple[Step, ...
               "  exit 1",
               "fi",
               f'echo "set: {" ".join(roles)}"']
-    note = ROLLOUT_VALUES_NOTE.format(stages=", ".join(required), names=", ".join(roles))
+    asked = {**roles, **optional}
+    note = ROLLOUT_VALUES_NOTE.format(stages=", ".join(required), names=", ".join(asked))
     return (Step(note=textwrap.fill(note, 104, break_on_hyphens=False), verbatim={
         "name": ROLLOUT_VALUES_NAME, "shell": "bash",
-        "env": {f"SET_{name}": f"${{{{ {_kept_in(role)}.{name} != '' }}}}" for name, role in roles.items()},
+        "env": {f"SET_{name}": f"${{{{ {_kept_in(role)}.{name} != '' }}}}" for name, role in asked.items()},
         "run": "\n".join(script) + "\n"}),)
 
 
@@ -1733,6 +1743,8 @@ class _StageNeeds(NamedTuple):
     tokened: frozenset[str]
     #: Every value the stage cannot do without.
     required: "Mapping[str, str]"
+    #: Every other value it reads.
+    spare: "Mapping[str, str]"
     #: What the job's token must be able to do.
     scopes: tuple[Mapping[str, str], ...]
     logs_in: bool
@@ -1766,6 +1778,7 @@ def _stage_needs(where: str, stage: Stage, data: "Mapping[str, object]", manifes
                     required[name] = roles[command][name]
     return _StageNeeds(
         asks=asks, roles=roles, required=required, logs_in=logs_in,
+        spare={name: role for names in roles.values() for name, role in names.items() if name not in required},
         tokened=frozenset(command for command in commands if any(leaf.token == "github" for _, leaf in leaves[command])),
         scopes=(*(cipipeline.scopes_of(leaf) for command in commands for _, leaf in leaves[command]),
                 *(({"packages": "read"},) if logs_in else ())))
@@ -1802,7 +1815,8 @@ def _stage_steps(workflow: "Workflow", stage: Stage, deploys: str, needs: _Stage
     out: list[Step] = []
     if needs.logs_in:
         login = cipipeline._registry_login_step(())
-        out.append(login._replace(note=ROLLOUT_LOGIN_NOTE, verbatim={**(login.verbatim or {}), "name": ROLLOUT_LOGIN_NAME}))
+        out.append(login._replace(note=ROLLOUT_LOGIN_NOTE, verbatim={
+            **(login.verbatim or {}), "name": ROLLOUT_LOGIN_NAME, "id": ROLLOUT_LOGIN_ID}))
     if stage.depends_on:
         said = ", ".join(stage.depends_on)
         out.append(Step(
@@ -3105,7 +3119,7 @@ def _is_a_start(step: Step, product: str) -> bool:
 #: si#1464: the id of the checkout, among those of the preparation steps (`cipipeline.PREPARE`), which all come after it.
 CHECKOUT_ID = "prepare_checkout"
 #: What lets a step run although one before it was red, so also although the checkout was not done.
-_REGARDLESS = re.compile(r"\b(?:always|cancelled|failure)\(\)")
+_REGARDLESS = re.compile(r"(?:\b(?:always|cancelled|failure)|!\s*success)\s*\(\s*\)", re.IGNORECASE)
 #: A preparation step and a leaf before this one are green only after a green checkout, so a condition that asks for one
 #: of them asks for that too.
 _AFTER_CHECKOUT = re.compile(r"\bsteps\.(?:prepare|leaf)_\w+\.outcome == 'success'")
@@ -3130,8 +3144,14 @@ def _own_checkout(job: Job, steps: Sequence[Step], product: str) -> tuple[list[S
     held = False
     for at, step in enumerate(steps):
         body = dict(step.modifiers if step.command else step.verbatim or {})
-        said = str(body.get("if", "")).strip().removeprefix("${{").removesuffix("}}").strip()
+        said = str(body.get("if", "")).strip()
+        if said.startswith("${{") and said.endswith("}}") and said.count("${{") == 1:
+            said = said[3:-2].strip()
         if not (_REGARDLESS.search(said) and _is_a_start(step, product)):
+            continue
+        if "${{" in said:
+            log.warn(f"job '{job.name}': the condition `{said}` has text beside its `${{{{ }}}}`, which GitHub reads as always "
+                     f"true. Write the whole condition inside one; until then this step is not held to the checkout")
             continue
         if _AFTER_CHECKOUT.search(said) and "||" not in said:
             continue
