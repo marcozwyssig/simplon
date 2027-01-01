@@ -150,7 +150,7 @@ take.
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
 root has reason to. A module in there that **no** coordinate names is innards (`allure`, `artifactscan`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
-`handoff`, `homebrewclosure`, `librarycode`, `migratefirn`, `migratelevels`, `migratewords`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff`, `takeover`, `testoverview`, `unittests` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
+`handoff`, `homebrewclosure`, `librarycode`, `migratefirn`, `migratelevels`, `migratewords`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `suiteimage`, `surfacediff`, `takeover`, `testoverview`, `unittests` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
 `runreport` makes the one test report of a run (si#1368); the CLI, `testrun`, `unittests` and `cipipeline` call it.
 `artifactscan` reads every file of a shipped artifact (si#1296); only `denylist` calls it.
 `testoverview` writes the page with the levels in front of it (si#450); only `runreport` calls it.
@@ -168,7 +168,8 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `changepr` brings a change in through a pull request (si#1190); `pinpr`, the body of `release:pin-pr`, and `mavenpin`, the body of `vcs:maven-pin`, call it.
 `buildcopy` gives a container build a throwaway copy of the product tree in a job that can publish, and brings its declared output back (si#1311); the bodies that start such a build call it, and `workflowgen` for the rule that goes with it.
 `migratelevels` writes the level a test's name says, and names what a person has to say (si#450); `migrate` and `migratefirn` call it.
-`unittests` runs the pytest suites of a product's own directories (si#859); only `testrun`, the body of `test:suite`, calls it.
+`unittests` runs the pytest suites of a product's own directories (si#859); `testrun`, the body of `test:suite`, calls it, and `typecheck` for its venv (si#323).
+`suiteimage` runs them in simplon's image (si#848); `unittests` and `typecheck` call it.
 `uptodate` says what a `toolchain:run` command need not do again and what has to be there first (si#672); only `toolchain` calls it.
 `binary` reads a `kind: binary` entry and the platform a file's header names (si#447); `hostnative`, the body of `build:compile` since si#1233, and `testrun`, the body of `test:suite`, call it.
 `librarycode` finds the files `build:library` packs: those git tracks, and of the code the modules a command imports (si#1149);

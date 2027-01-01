@@ -402,9 +402,9 @@ def test_the_innards_under_tasks_are_exactly_the_modules_no_coordinate_names():
     assert named <= present, f"the catalogue names {sorted(named - present)}, which is not in tasks/"
     assert innards == {"allure", "artifactscan", "automerge", "binary", "buildcopy", "cachehandoff", "changepr", "cipipeline", "dockercontainer", "firneditor", "firnscreen", "gitops",
                        "handoff", "homebrewclosure", "librarycode", "migratefirn", "migratelevels", "migratewords", "packageserver", "profiles", "proxmoxapi", "pythonlock", "releasecells", "releasepipeline",
-                       "runreport", "surfacediff", "takeover", "testoverview", "unittests", "uptodate"}, (
+                       "runreport", "suiteimage", "surfacediff", "takeover", "testoverview", "unittests", "uptodate"}, (
         f"the innards of simplon/tasks/ are now {sorted(innards)}; the website names allure, automerge, binary, "
-        f"buildcopy, changepr, cipipeline, dockercontainer, firneditor, firnscreen, gitops, handoff, homebrewclosure, librarycode, migratefirn, migratelevels, migratewords, packageserver, profiles, proxmoxapi, pythonlock, releasecells, releasepipeline, runreport, surfacediff, takeover, unittests and uptodate, and one of the two has to change - the page "
+        f"buildcopy, changepr, cipipeline, dockercontainer, firneditor, firnscreen, gitops, handoff, homebrewclosure, librarycode, migratefirn, migratelevels, migratewords, packageserver, profiles, proxmoxapi, pythonlock, releasecells, releasepipeline, runreport, suiteimage, surfacediff, takeover, unittests and uptodate, and one of the two has to change - the page "
         f"FIRST, then this list")
 
 
