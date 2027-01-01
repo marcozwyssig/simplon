@@ -37,6 +37,9 @@ have the same name no longer look alike, and the search leaves out each folder's
 **The job that starts a rollout after a release only does that** (si#1489). On a runner of your own it also ran the disk steps, without a checkout: with whatever the last job had
 left in the workspace, or red where there was nothing. `support github workflows` writes the corrected job.
 
+**A job that deploys starts from an empty workspace** (si#1493), as a job that publishes has done since 0.77.0: each stage of a rollout, and any job with an `environment:`. On a runner
+of your own nothing the last job left is there any more. `support github workflows` writes the step.
+
 **The firn editor works on a Mac for a product with Java functions** (si#1485). `build:editor-binary` builds its binary on a Mac with Apple silicon itself, and
 `support install` no longer refuses there ([what it needs](../../with-what/phases/)). A Linux binary left from an earlier build is named and not handed to the editor. Nothing changes on Linux.
 

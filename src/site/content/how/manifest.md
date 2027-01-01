@@ -4056,7 +4056,8 @@ any of them.
 
 - **It starts from an empty workspace.** On a runner of your own the workspace outlives the job, and
   `actions/checkout` keeps its `.git`. A step before the checkout empties it, so the checkout fetches everything again
-  (`sources:` too). **So does a job whose files or commit a publishing job takes**, also through a job in between, and the job that
+  (`sources:` too). **So does a job that deploys**, a stage of a rollout and any job with an `environment:`
+  ([si#1493](https://github.com/marcozwyssig/simplon/issues/1493)). **So does a job whose files or commit a publishing job takes**, also through a job in between, and the job that
   uploads the Pages site (si#1384): what it builds is what goes out. A GitHub-hosted machine starts empty and skips the step. **A self-hosted Windows machine skips it
   too**, because bash is not a given there, and starts from what the last job left. A file system mounted inside the
   workspace is left alone and makes the step red. What a job leaves outside the workspace (images, cache volumes, the

@@ -93,6 +93,20 @@ def test_an_environment_that_declares_no_version_is_started_by_hand_with_one():
     assert "needs" not in prod
 
 
+@pytest.mark.parametrize("flow", [FLOW, FLOW.replace("to: test", "to: test, approval: true")], ids=["plain", "approval"])
+def test_every_stage_starts_from_an_empty_workspace(flow):
+    """si#1493: on a machine that outlives the job, nothing the last job left is there when a stage deploys."""
+    # act
+    jobs = _rollout(_manifest(flow))["jobs"]
+
+    # assert: the stage the release starts and the one by hand, before the checkout
+    assert list(jobs) == ["deploy-test", "deploy-prod"]
+    for name, job in jobs.items():
+        steps = [step.get("name") or step.get("uses") for step in job["steps"]]
+        at = steps.index(workflowgen.RECLAIM_NAME)
+        assert steps[at + 1:at + 3] == [workflowgen.EMPTY_NAME, workflowgen.CHECKOUT_ACTION], name
+
+
 def test_the_typed_version_reaches_the_command_through_env_alone():
     # act
     text = _manifest()
