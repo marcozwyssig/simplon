@@ -240,7 +240,7 @@ def test_a_run_that_is_ONLY_import_faults_is_refused_as_setup_not_reported_as_fi
     # arrange
     (tmp_path / "mypy.ini").write_text("[mypy]\n")
     monkeypatch.setattr(typecheck.context, "current", lambda: _Ctx(tmp_path))
-    monkeypatch.setattr(typecheck, "_require_mypy", lambda exe: None)
+    monkeypatch.setattr(typecheck, "_require_mypy", lambda *a: None)
     monkeypatch.setattr(typecheck, "run", lambda argv, **kw: _Result(1, out=_UNRESOLVED))
 
     # act / assert
@@ -261,7 +261,7 @@ def test_import_faults_BESIDE_findings_are_reported_and_the_findings_still_go_re
     (tmp_path / "mypy.ini").write_text("[mypy]\n")
     warned: list[str] = []
     monkeypatch.setattr(typecheck.context, "current", lambda: _Ctx(tmp_path))
-    monkeypatch.setattr(typecheck, "_require_mypy", lambda exe: None)
+    monkeypatch.setattr(typecheck, "_require_mypy", lambda *a: None)
     monkeypatch.setattr(typecheck, "run", lambda argv, **kw: _Result(1, out=_UNRESOLVED + _FINDING))
     monkeypatch.setattr(typecheck.log, "warn", lambda msg: warned.append(msg))
     monkeypatch.setattr(typecheck.log, "die", _die)
@@ -280,7 +280,7 @@ def test_a_green_run_echoes_what_mypy_printed_and_says_so(monkeypatch, tmp_path,
     # arrange
     (tmp_path / "mypy.ini").write_text("[mypy]\n")
     monkeypatch.setattr(typecheck.context, "current", lambda: _Ctx(tmp_path))
-    monkeypatch.setattr(typecheck, "_require_mypy", lambda exe: None)
+    monkeypatch.setattr(typecheck, "_require_mypy", lambda *a: None)
     monkeypatch.setattr(typecheck, "run",
                         lambda argv, **kw: _Result(0, out="Success: no issues found in 3 source files\n"))
 

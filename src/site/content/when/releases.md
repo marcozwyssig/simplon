@@ -27,6 +27,13 @@ it is the one section held only to existing.
 
 This is M5.5. After the bump, run `support launchers` and `support github workflows` and commit both: several of the changes below are in those files.
 
+**Python tests run in simplon's image** (si#848). A `test:suite` with `paths:` now runs in simplon's own published image, with its Python 3.14, and no longer with the
+python3 of the machine. This happens by itself and needs docker; without docker it is red. The tests reach no network unless the task says `network: bridge`, or another docker
+network. Write `image: host` in the task's `with:` to keep the old way. You need it if the tests use programs or files of the machine, start the product's own launcher, run on
+a macOS or Windows runner of GitHub, or have `ci: python:`: with that, the manifest does not load until it says `image: host`.
+
+**`test:typecheck-python` takes `requirements: <file>`** (si#323) and then runs mypy in a venv of that file, in the same image. Without it nothing changes.
+
 **A rollout can wait for a person** (si#1469). An environment in `flow:` without `deploys:` is now started by hand: Actions, your rollout workflow, Run workflow, with the
 environment and the version. Of the stages only that one runs. Before, such a stage was refused.
 

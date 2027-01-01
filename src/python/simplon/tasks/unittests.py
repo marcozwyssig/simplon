@@ -1,6 +1,10 @@
 """`test:suite` with `paths:`: run a product's own test directories in a venv the kernel provisions (si#859, D7). It was
 this command until si#450.
 
+IN THE KERNEL'S IMAGE, AND NOT WITH THIS MACHINE'S PYTHON (si#848, Marco 2026-12-31). The venv is made and the suite run in
+containers of one image (`tasks.suiteimage`), so a Python somebody replaced here changes nothing. `image: host` is the way out, for a
+suite that needs this machine. Without docker the run is red and says so: the same command never means two environments.
+
 WHY THIS IS THE KERNEL'S. Running pytest over a set of directories in a venv built from a requirements
 file needs no product knowledge. Measured on 2026-11-25 (the table is on si#859): cleon and asbundle each
 carried the same two hand-written CI lines for it, netctl the multi-root form, and cleon-firn a suite
@@ -29,7 +33,8 @@ and the runner's uid could not create the venv there (netctl CI run 48416361419)
 
 THE NAME CARRIES THE CHECKOUT AND THE DIGEST, and the stamp stays. `<checkout>` is a hash of the product
 root and the digest is of the content (`_digest`), so a changed requirements file gets a directory of its
-own, and two checkouts or worktrees of one product never rebuild or prune each other's venv. The stamp still
+own, and two checkouts or worktrees of one product never rebuild or prune each other's venv. One made in an image is
+`image@...` with the image in its digest (si#848). The stamp still
 decides finished from half-built.
 
 A LOCK PER VENV, because the cache is shared where `build/` was not: two runs of one checkout (or of two
@@ -67,19 +72,21 @@ import hashlib
 import os
 import shlex
 import shutil
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 from simplon.adapters import cachedir, hostinstall, pyvenv
 from simplon.kernel import log, verdict
-from simplon.kernel.run import run as _run
+from simplon.kernel.run import Result, run as _run
 from simplon.manifest import context
-from simplon.tasks import runreport
+from simplon.tasks import runreport, suiteimage
 
 #: The seconds a this command run may take when the command names no `timeout`. A run that hangs is
 #: neither green nor red, so there is always a limit; this one is generous because it bounds a product's
 #: WHOLE unit suite in one pytest run, not one test. Venv provisioning is not inside it.
 UNIT_TIMEOUT = 1800
+
+COORDINATE = "test:suite"
 
 #: The level under `<cache root>/<product>` holding the unit venvs, one per requirements file and content.
 VENVS = Path("venvs") / "unit"
@@ -103,12 +110,12 @@ _INCLUDES = ("-r", "--requirement", "-c", "--constraint")
 _FORM = "`with: { paths: [<dir>, ...], requirements: <file> }`"
 
 
-def _inside(root: Path, value: str, name: str) -> Path:
+def _inside(root: Path, value: str, name: str, where: str = COORDINATE) -> Path:
     """`value` under the product root, or a refusal: every parameter here is relative to the root."""
     path = (root / value).resolve()
     if Path(value).is_absolute() or not path.is_relative_to(root.resolve()):
-        raise context.TaskRefused(f"test:suite: `{name}` names {value}, which is not under the product root "
-                                  f"{root}; write it relative to the root, as in {_FORM}")
+        raise context.TaskRefused(f"{where}: `{name}` names {value}, which is not under the product root "
+                                  f"{root}; write it relative to the root{f', as in {_FORM}' if where == COORDINATE else ''}")
     return path
 
 
@@ -133,10 +140,10 @@ def _roots(root: Path, paths: object) -> list[str]:
     return list(paths)
 
 
-def _file(root: Path, value: str, name: str) -> Path:
-    path = _inside(root, value, name)
+def product_file(root: Path, value: str, name: str, where: str = COORDINATE) -> Path:
+    path = _inside(root, value, name, where)
     if not path.is_file():
-        raise context.TaskRefused(f"test:suite: the `{name}` file {value} does not exist under {root}; "
+        raise context.TaskRefused(f"{where}: the `{name}` file {value} does not exist under {root}; "
                                   f"nothing was run")
     return path
 
@@ -196,13 +203,13 @@ def _stamp(venv: Path) -> str:
         return ""
 
 
-def _install(pip: str, args: list[str], what: str) -> bool:
+def _install(pip: str, args: list[str], what: str, where: str, run: Callable[[list[str]], Result]) -> bool:
     """pip install `args`; False after quoting pip, because only pip knows which line it could not meet."""
-    installed = _run([pip, "install", "-q", "--disable-pip-version-check", *args])
+    installed = run([pip, "install", "-q", "--disable-pip-version-check", *args])
     if installed.ok:
         return True
     said = (installed.err or installed.out).rstrip() or "(pip wrote nothing at all)"
-    log.error(f"test:suite: {what} did not install (pip rc {installed.rc}); the suite was not run, so "
+    log.error(f"{where}: {what} did not install (pip rc {installed.rc}); nothing else was run, so "
               f"nothing it might have reported would be about the product:\n{said}")
     return False
 
@@ -233,7 +240,7 @@ def _locked(venv: Path) -> Iterator[int]:
         os.close(fd)
 
 
-def _prune(venv: Path, prefix: str) -> None:
+def _prune(venv: Path, prefix: str, where: str) -> None:
     """Remove this checkout's other venvs for the same requirements file, skipping any a run holds."""
     import fcntl
     for other in sorted(venv.parent.iterdir()):
@@ -245,7 +252,7 @@ def _prune(venv: Path, prefix: str) -> None:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                log.info(f"test:suite: {other.name} is in use by another run; it is pruned next time")
+                log.info(f"{where}: {other.name} is in use by another run; it is pruned next time")
                 continue
             shutil.rmtree(other, ignore_errors=True)
             os.unlink(lock)
@@ -253,64 +260,90 @@ def _prune(venv: Path, prefix: str) -> None:
             os.close(fd)
 
 
-def _venv(product: str, root: Path, requirements: Path, held: contextlib.ExitStack) -> str | None:
-    """The interpreter of a venv holding exactly `requirements` (plus pytest), or None after saying why.
+def provision(product: str, root: Path, requirements: Path, held: contextlib.ExitStack, *, image: str,
+              network: str = "none", where: str = COORDINATE) -> tuple[str, Callable[..., Result]] | None:
+    """The interpreter of a venv holding exactly `requirements` (plus pytest), and what runs a line with it: a container of
+    `image` (`suiteimage.reference`), or this machine. None after saying why. What the run needs stays in `held`."""
+    home, fault = cachedir.prepare(cachedir.root() / product / VENVS.parts[0], where, cachedir.root())
+    if home is None:
+        log.error(f"{fault} The unit venv lives there; nothing was run.")
+        return None
+    if image == suiteimage.HOST:
+        python = _venv(root, requirements, home, held, where)
+        return None if python is None else (python, _run)
+    made_of = suiteimage.image_id(image, where)
+    if not made_of:
+        return None
+    box = suiteimage.Box(where, image, product, root, home, held.enter_context(suiteimage.scratch(home)), network)
+    python = _venv(root, requirements, home, held, where, box, made_of)
+    return None if python is None else (python, box.run)
+
+
+def _venv(root: Path, requirements: Path, home: Path, held: contextlib.ExitStack, where: str,
+          box: suiteimage.Box | None = None, made_of: str = "") -> str | None:
+    """The interpreter of the venv below `home`, made in `box` or on this machine. A venv of an image has a name of its own, with
+    the image in its digest: its interpreter is the image's, and neither kind removes the other's.
 
     The venv's lock stays in `held`, shared, for as long as the caller keeps it open: the suite's run."""
     import fcntl
     rel = requirements.relative_to(root.resolve())
     digest = _digest(requirements)
-    home, fault = cachedir.prepare(cachedir.root() / product / VENVS.parts[0], "test:suite", cachedir.root())
-    if home is None:
-        log.error(f"{fault} The unit venv lives there; nothing was run.")
-        return None
+    if box is not None:
+        digest = hashlib.sha256(f"{digest} {made_of}".encode()).hexdigest()
     checkout = hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:CHECKOUT_DIGITS]
-    prefix = f"{'--'.join(rel.parts)}-{checkout}-"
+    prefix = f"{'image@' if box is not None else ''}{'--'.join(rel.parts)}-{checkout}-"
     venv = home / VENVS.parts[1] / f"{prefix}{digest[:KEY_DIGITS]}"
     venv.parent.mkdir(mode=0o700, exist_ok=True)
     lock = held.enter_context(_locked(venv))
-    built = _build(venv, rel, requirements, digest)
+    built = _build(venv, rel, requirements, digest, where, box)
     if built is None:
         return None
     if built:
-        _prune(venv, prefix)
+        _prune(venv, prefix, where)
     fcntl.flock(lock, fcntl.LOCK_SH)
     if _stamp(venv) != digest:
         # flock converts by releasing first, so in that instant another run of this checkout could prune
         # the venv. Asked again rather than assumed.
-        log.error(f"test:suite: the venv for {rel} was removed by another run while this one took it over; "
+        log.error(f"{where}: the venv for {rel} was removed by another run while this one took it over; "
                   f"nothing was run. Run this again")
         return None
     return str(venv / "bin" / "python")
 
 
-def _build(venv: Path, rel: Path, requirements: Path, digest: str) -> bool | None:
+def _build(venv: Path, rel: Path, requirements: Path, digest: str, where: str, box: suiteimage.Box | None) -> bool | None:
     """Under the venv's exclusive lock: False when it was reused, True when built and stamped, None after
     saying why it could not be."""
     ci = hostinstall.ci_variable(os.environ)
     if ci and _stamp(venv) == digest:
-        log.info(f"test:suite: {ci}=true, so the venv for {rel} is built fresh, as in every CI job")
+        log.info(f"{where}: {ci}=true, so the venv for {rel} is built fresh, as in every CI job")
     if ci or _stamp(venv) != digest:
         # Ignoring errors is safe: a tree that survives is rebuilt or refused by `ensure_venv` (it dies when
         # it cannot), and a leftover stamp in it would still differ from `digest`, so nothing stale is reused.
         shutil.rmtree(venv, ignore_errors=True)
-    pyvenv.ensure_venv(venv)
+    if box is None:
+        pyvenv.ensure_venv(venv)
     python, pip = str(venv / "bin" / "python"), str(venv / "bin" / "pip")
     if _stamp(venv) == digest:
-        log.info(f"test:suite: venv for {rel} reused ({venv}, requirements unchanged)")
+        log.info(f"{where}: venv for {rel} reused ({venv}, requirements unchanged)")
         return False
-    log.info(f"test:suite: building the venv for {rel} in {venv}")
-    if not _install(pip, ["-r", str(requirements)], f"the requirements in {rel}"):
+    log.info(f"{where}: building the venv for {rel} in {venv}{f' with {box.image}' if box is not None else ''}")
+    if box is not None and not (made := box.install(["python3", "-m", "venv", "--clear", str(venv)])).ok:
+        log.error(f"{where}: {box.image} made no venv (rc {made.rc}), and nothing was run. It needs a python3 with venv and pip:\n"
+                  f"{(made.err or made.out).rstrip()}\n{suiteimage.WAY_OUT}")
         return None
-    if not _run([python, "-c", "import pytest"]).ok:
-        log.info(f"test:suite: {rel} does not bring pytest, so the kernel added pytest (unpinned)")
-        if not _install(pip, ["pytest"], "pytest"):
+    install = _run if box is None else box.install
+    if not _install(pip, ["-r", str(requirements)], f"the requirements in {rel}", where, install):
+        return None
+    if not install([python, "-c", "import pytest"]).ok:
+        log.info(f"{where}: {rel} does not bring pytest, so the kernel added pytest (unpinned)")
+        if not _install(pip, ["pytest"], "pytest", where, install):
             return None
     (venv / STAMP).write_text(digest + "\n", encoding="utf-8")
     return True
 
 
-def _empty_roots(python: str, root: Path, config_args: list[str], roots: list[str], timeout: int) -> list[str]:
+def _empty_roots(python: str, execute: Callable[..., Result], root: Path, config_args: list[str], roots: list[str],
+                 timeout: int) -> list[str]:
     """The roots that collect no test on their own (pytest exit 5), each asked separately.
 
     Only asked when there are several: with one root the run's own exit 5 says the same, for free. A root
@@ -319,17 +352,18 @@ def _empty_roots(python: str, root: Path, config_args: list[str], roots: list[st
     if len(roots) < 2:
         return []
     return [each for each in roots
-            if _run([python, "-m", "pytest", "--collect-only", "-q", *config_args, each],
+            if execute([python, "-m", "pytest", "--collect-only", "-q", *config_args, each],
                     cwd=str(root), timeout=timeout).rc == NO_TESTS_COLLECTED]
 
 
 def run(paths: Sequence[str] = (), requirements: str = "", config: str = "",
-        timeout: int = UNIT_TIMEOUT, extra: Sequence[str] = ()) -> int:
+        timeout: int = UNIT_TIMEOUT, extra: Sequence[str] = (), image: str = "", network: str = "") -> int:
     """Run the product's pytest suite over `paths` in a venv built from `requirements`.
 
     All three paths are relative to the product root, and pytest runs FROM the root, so a conftest that
     puts the product's own sources on `sys.path` (cleon, asbundle, cleon-firn) resolves as it does in their
-    CI. `timeout` bounds the pytest run in seconds. `extra` reaches pytest as it is.
+    CI. `timeout` bounds the pytest run in seconds. `extra` reaches pytest as it is. `image` and `network` are
+    `suiteimage.reference`'s: the kernel's image and no network without them.
     """
     product = context.current()
     root = product.root
@@ -337,12 +371,14 @@ def run(paths: Sequence[str] = (), requirements: str = "", config: str = "",
     if not requirements:
         raise context.TaskRefused(f"test:suite: no `requirements` file was named, so there is nothing to build "
                                   f"the venv from; write {_FORM}")
-    requirements_path = _file(root, requirements, "requirements")
-    config_args = ["-c", str(_file(root, config, "config"))] if config else []
+    requirements_path = product_file(root, requirements, "requirements")
+    config_args = ["-c", str(product_file(root, config, "config"))] if config else []
     limit = _timeout(timeout)
+    image = suiteimage.reference(image, network, COORDINATE)
 
     with contextlib.ExitStack() as held:
-        return _suite(product.name, root, requirements_path, roots, config_args, limit, held, list(extra))
+        ready = provision(product.name, root, requirements_path, held, image=image, network=network or "none")
+        return 1 if ready is None else _suite(*ready, root, roots, config_args, limit, list(extra))
 
 
 def _junit(root: Path, config_args: list[str]) -> list[str]:
@@ -358,19 +394,16 @@ def _junit(root: Path, config_args: list[str]) -> list[str]:
     return [f"--junit-xml={junit}"] if junit else []
 
 
-def _suite(product: str, root: Path, requirements: Path, roots: list[str], config_args: list[str], limit: int,
-           held: contextlib.ExitStack, extra: list[str]) -> int:
-    """Build or reuse the venv and run the suite in it, while `held` keeps the venv's lock shared."""
-    python = _venv(product, root, requirements, held)
-    if python is None:
-        return 1
-    empty = _empty_roots(python, root, config_args, roots, limit)
+def _suite(python: str, execute: Callable[..., Result], root: Path, roots: list[str], config_args: list[str], limit: int,
+           extra: list[str]) -> int:
+    """Run the suite with what `provision` made."""
+    empty = _empty_roots(python, execute, root, config_args, roots, limit)
     if empty:
         log.error(f"test:suite: pytest collected no tests in {', '.join(empty)}; a root with no tests is red, "
                   f"not green. Point `paths` at the directories that hold the tests, or remove the entry")
         return 1
-    result = _run([python, "-m", "pytest", *config_args, *_junit(root, config_args), *roots, *extra], capture=False,
-                  cwd=str(root), timeout=limit)
+    result = execute([python, "-m", "pytest", *config_args, *_junit(root, config_args), *roots, *extra], capture=False,
+                     cwd=str(root), timeout=limit)
     if result.timed_out:
         log.error(f"test:suite: the suite in {', '.join(roots)} did not finish within its timeout of {limit} s "
                   f"and was stopped; it has no verdict. Find the test that hangs, or raise `timeout:`")

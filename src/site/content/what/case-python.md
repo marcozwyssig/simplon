@@ -170,10 +170,13 @@ bug**, and the three outcomes with `ran == False` are the whole of what that rul
 
 ### The containerised toolchain, and why this product does not use it
 
-Everything above runs Python in a **host venv**, and that is a decision rather than an accident. The
+Everything above runs Python in a **host venv**. The
 kernel's own `test:suite` and `test:typecheck-python` run where the product's dependencies are installed,
 because a type checker that cannot import what the code imports reports missing stubs instead of type
 errors - `typecheck.py` says so in as many words.
+
+Since si#848 that place need not be this machine: `test:suite` with `paths:`, and `test:typecheck-python` with `requirements:`, install
+the product's file into a venv in [simplon's own image](../../with-what/phases/#test).
 
 The kernel *also* ships a ready-made containerised toolchain for Python, behind
 `support toolchain python 3.12`, for a product that wants one. **Until si#121 it could not run at all.**

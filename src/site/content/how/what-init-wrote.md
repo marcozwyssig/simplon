@@ -248,7 +248,7 @@ What it carries, and why each line is shaped the way it is:
     /tests/reports/         a gate's allure run, its junit xml and its verdict stamp
     allure-results/         ... the two of those whose names hold wherever `reports:` points
     allure-report/
-    .venv/                  the launcher's host venv, and a test gate's
+    .venv/                  the launcher's host venv, and that of an entry of `suites:`
     __pycache__/            python's, wherever the kernel imported something
 
 The first four are anchored to the product root with a leading `/` because that is the only place the

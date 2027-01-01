@@ -455,7 +455,9 @@ def test_the_pin_moves_only_after_the_publish_and_only_through_a_pull_request():
 def _repin(tmp_path, *args):
     pin = tmp_path / "image.pin"
     pin.write_text(PIN.read_text(encoding="utf-8"), encoding="utf-8")
-    result = subprocess.run(["bash", str(ROOT / "src" / "shell" / "image" / "repin.sh"), *args, str(pin)],
+    pins = tmp_path / "pins.py"   # a copy: `test_suite_image` says what happens to it
+    pins.write_text((ROOT / "src/python/simplon/adapters/pins.py").read_text(encoding="utf-8"), encoding="utf-8")
+    result = subprocess.run(["bash", str(ROOT / "src" / "shell" / "image" / "repin.sh"), *args, str(pin), str(pins)],
                             capture_output=True, text=True)
     return result, pin.read_text(encoding="utf-8")
 

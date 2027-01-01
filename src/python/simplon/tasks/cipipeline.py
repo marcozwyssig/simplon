@@ -789,6 +789,9 @@ def _refuse_chain_member(member: Leaf, chain: str, axis: str) -> None:
                 f"Take `ci: {key}:` off '{member.words}', or take it out of `{chain}`")
     if not member.spec.after_all:  # such a member runs in the main job, never in a cell (`chains`)
         _refuse_publishing_in_cells(member, axis, chain)
+        if axis == "python" and testlevels.in_an_image(member.spec):
+            raise ValueError(f"{said}, and {testlevels.ONE_PYTHON}. Write `image: host` in the `with:` of '{member.words}', or "
+                             f"take it out of `{chain}`")
     if axis == "routes" and ROUTE_VARIABLE in member.spec.ci.env:
         raise ValueError(
             f"{said}, and sets {ROUTE_VARIABLE} in `ci: env:` - a member's env is its own step's and wins over the "
@@ -2774,14 +2777,15 @@ def _registry_login_step(pins: Sequence[str], *, start: bool = False) -> workflo
         "run": REGISTRY_LOGIN_SCRIPT})
 
 
-#: si#1447: the commands that run one container, of the image `with: image:` names, and give it no docker of its own.
+#: si#1447: the commands that run containers of the image `with: image:` names alone, and give them no docker of their own.
+#: `test:typecheck-python` without one runs the kernel's own image or none (si#323), and that one needs no login.
 IN_ITS_IMAGE = frozenset({
     "toolchain:run", "build:model", "build:model-binary", "build:model-decorate", "build:model-projects", "build:m2-library",
     "build:editor-binary", "test:asciidoc", "test:manifest-model", "test:model", "test:model-format", "test:model-projects",
-    "test:model-verify", "test:plantuml", "support:firn-fmt", "support:firn-regions-move", "support:model-migrate"})
+    "test:model-verify", "test:plantuml", "test:typecheck-python", "support:firn-fmt", "support:firn-regions-move", "support:model-migrate"})
 #: And those that start no container with an image of the manifest: they read files, or the machine.
 IN_NO_IMAGE = frozenset({
-    "test:report", "test:failures", "test:typecheck-python", "test:kernel-pins", "test:release-notes", "test:stale-branch",
+    "test:report", "test:failures", "test:kernel-pins", "test:release-notes", "test:stale-branch",
     "build:acceptance-page", "build:cli-reference", "support:install", "support:sources", "runner:docker-preflight",
     "runner:disk-preflight", "runner:disk-cleanup"})
 

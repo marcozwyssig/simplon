@@ -1184,7 +1184,7 @@ _UNIT_ON_TWO = """
         ci:
           test:
             tasks:
-              unit: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt }, unattended: true, ci: { python: ["3.12", "3.13"] } }
+              unit: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt, image: host }, unattended: true, ci: { python: ["3.12", "3.13"] } }
               report: { command: "test:report" }
         """
 
@@ -3169,6 +3169,20 @@ def test_a_member_of_a_route_aggregate_setting_the_route_is_refused():
         cipipeline.chains(loaded)
 
 
+def test_a_member_of_a_python_aggregate_that_takes_its_python_from_an_image_is_refused():
+    """si#848: every cell would test with the image's one Python, whatever its name says."""
+    body = """
+        ci:
+          test:
+            tasks:
+              types: { command: "test:typecheck-python", level: unit, type: functional, with: { requirements: r.txt%s } }
+              all: { depends_on: [types], help: "All.", ci: { python: ["3.13", "3.14"] } }
+        """
+    with pytest.raises(ValueError, match=r"'test types' is a member of `test all`.*the one Python of the command's image"):
+        cipipeline.chains(_load(body % ""))
+    assert cipipeline.chains(_load(body % ", image: host"))
+
+
 def test_a_member_of_a_route_aggregate_with_routes_of_its_own_is_refused():
     loaded = _load((_CHAIN % ", ci: { routes: [container] }").replace(
         "compile: { command: ship, unattended: true }", "compile: { command: ship, unattended: true, ci: { routes: [venv] } }"))
@@ -3461,6 +3475,7 @@ def test_the_commands_whose_images_the_manifest_names_are_the_catalogues():
         return inspect.signature(getattr(importlib.import_module(module), name).run).parameters
 
     takes = {key for key in known.commands if "image" in taken(known.resolve(key)["impl"])}
+    takes.remove("test:suite")   # a suite may start containers of its own, and the manifest does not name those
     assert cipipeline.IN_ITS_IMAGE == takes
     assert cipipeline.IN_NO_IMAGE <= set(known.commands) and not cipipeline.IN_NO_IMAGE & takes
 

@@ -1448,6 +1448,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # report has a heading for, either key on a task that only plans others, and a `test:suite` its first run would refuse.
     ("testlevels", "check", "every test says its level and its type"): EXPRESSION,
     ("testlevels", "check_form", "runs either an entry of"): DIAGNOSIS,
+    # si#848, si#323: a cell per Python version over a command that takes its Python from an image. Every cell would say the
+    # same about one version, under the names of several: no verdict about the others
+    ("testlevels", "check_form", "to test with each of them, or leave `ci: python:` out"): DIAGNOSIS,
+    ("cipipeline", "_refuse_chain_member", "in the `with:` of \'{member.words}\'"): DIAGNOSIS,
     ("load", "_test_kind", "tests nothing itself"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "A manifest maps its top-level keys"): DIAGNOSIS,
     # si#388. An empty document used to load as `{}` - a product with no name and only the catalogue's
