@@ -1349,7 +1349,7 @@ def _ci_skip(spec: "_TaskSpecModel", where: str, ci_leaf: bool, release: bool = 
             f"'{where}' declares `ci: gate:`, and `ci: gate:` sits on an aggregate: the gate runs its members in "
             f"a workflow of their own, so a single leaf is gated by wrapping it, `depends_on: [{where.split()[-1]}]`")
     known = ("skip", "cadence", "platforms", "python", "timeout_minutes", "emulates", "params", "routes", "env",
-             "after_take_over")
+             "after_take_over", "registry")
     unknown = [str(key) for key in raw if key not in known]
     if unknown:
         raise ValueError(
@@ -1445,7 +1445,8 @@ def _ci_variant(spec: "_TaskSpecModel", where: str) -> CiVariant:
     return CiVariant(cadence=_ci_cadence(raw.get("cadence"), where), platforms=platforms, python=python,
                      timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where), emulates=emulates,
                      params=_ci_params(raw.get("params"), where), routes=routes, env=env,
-                     after_take_over=_ci_after_take_over(raw.get("after_take_over"), where))
+                     after_take_over=_ci_after_take_over(raw.get("after_take_over"), where),
+                     registry=_ci_registry(raw.get("registry"), where))
 
 
 def _ci_release(spec: "_TaskSpecModel", where: str) -> CiRelease:
@@ -1708,6 +1709,16 @@ def _ci_after_take_over(value: object, where: str) -> bool | None:
         f"'{where}' declares `ci: after_take_over: {json.dumps(value, default=str)}`. The key is `true` or left out: it says "
         f"that the command reads more than the content of the commit, so ci.yml runs it even where `ci: take_over:` took over "
         f"another run")
+
+
+def _ci_registry(value: object, where: str) -> bool | None:
+    """si#1486: `ci: registry:`, `true` or unwritten. A DIAGNOSIS: `false` would read as a way to take the login off a job whose
+    commands name an image on ghcr.io, and that job could not pull it."""
+    if value is None or value is True:
+        return value
+    raise ValueError(
+        f"'{where}' declares `ci: registry: {json.dumps(value, default=str)}`. The key is `true` or left out: it says that the "
+        f"command pulls an image from ghcr.io that its `with: image:` does not name, so its derived job logs in")
 
 
 def _ci_prepare(section: object, tasks: Mapping[str, Mapping[str, TaskBase]]) -> tuple[str, ...]:

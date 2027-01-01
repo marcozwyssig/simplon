@@ -3591,9 +3591,8 @@ product with a host aggregate would have to remember it, or go red on the host a
 catalogue mark per command for "needs docker" (a product `impl:` or an aggregate is opaque to it). **Reopen**
 when a reachable product needs a preparation on a platform machine that cannot be an aggregate member.
 Such a job's registry login asks only for the images its leaves name in `with: image:` (si#1257), as
-release.yml's jobs do (si#1135): an image `ci: prepare:` builds on your own machine is built nowhere there, so
-asking for firn's never-published toolchain image got a 404 and held every leaf back. **Reopen** when a
-platform cell pulls a private ghcr.io image none of its leaves names (a test suite on a `ci: platforms:` cell).
+every job does (si#1486): an image `ci: prepare:` builds on your own machine is built nowhere there, so
+asking for firn's never-published toolchain image got a 404 and held every leaf back.
 
 The derived release.yml reads it too (si#992, decision F5): the `release` job, `artifacts`, each job of
 `ci: native:` (si#1321, a GitHub-hosted Linux machine with docker), every promotion job and the website's `docs` job run the named commands, in order, before any command of their
@@ -3831,7 +3830,7 @@ packages: write } }`, because only the catalogue's publishing commands carry the
 #### Variant keys: how a leaf runs
 
 **`skip:` says whether a leaf runs; `cadence:`, `platforms:`, `python:`, `routes:`, `timeout_minutes:`,
-`emulates:`, `params:`, `env:` and `after_take_over:` under the same `ci:` say how** (si#860, si#863, si#1018, si#1436). Each is
+`emulates:`, `params:`, `env:`, `after_take_over:` and `registry:` under the same `ci:` say how** (si#860, si#863, si#1018, si#1436). Each is
 read at load, and a value of the wrong shape is refused with the form it should take:
 
 ```yaml
@@ -3935,6 +3934,10 @@ outside the cell would not.
   job `history` then, and a leaf with cells in its own cells. The catalogue's `test:release-notes` and `test:stale-branch` do
   so without it. What such a command consumes must come from a command that carries the key too, and the key is refused where
   nothing reads it: without `take_over: true`, on a `cadence:`, in a gate or on an `after_all` command.
+- **`registry: true`** is for a command that pulls a private image from ghcr.io that its `with: image:` does not name: a body of
+  your own, a test suite, or a Dockerfile or compose file that names one (si#1486). Its job then logs in to ghcr.io with the run's
+  token, and asks first for every image the manifest pins there and the job does not build. Without the key a job logs in only for
+  the images its commands name. In release.yml and pages.yml the job pulls those images before its commands and keeps no login.
 
 `skip:` beside any of them is refused, since the leaf does not run, save `cadence: tag`, which puts a skipped
 leaf on the tag (si#1098, [above](#a-product-with-no-workflows-ci)). Three pairs are refused on one leaf:

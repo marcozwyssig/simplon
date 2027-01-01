@@ -1534,7 +1534,7 @@ def logged_in(model: workflowschema.Workflow, manifest: Manifest,
         first = next((at for at, step in enumerate(job.step) if _runs_the_product(step)), None)
         if (job.call is not None or job.no_checkout or first is None
                 or workflowgen.host_cell(runners.TABLE[kind]) is not None
-                or not cipipeline.job_pins(manifest, data, job, _prepared(job), named=True)):
+                or not cipipeline.job_pins(manifest, data, job, _prepared(job))):
             jobs.append(job)
             continue
         raised = raised or not job.permission
@@ -3426,7 +3426,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                           if step.env else {},
                                           note=PREPARE_NOTE if first else ""))
         elif step.kernel_step == cipipeline.REGISTRY_PULL:
-            steps.append(cipipeline._registry_pull_step(cipipeline.job_pins(manifest, data, job, _prepared(job), named=True)))
+            steps.append(cipipeline._registry_pull_step(cipipeline.job_pins(manifest, data, job, _prepared(job))))
         elif step.kernel_step == ROLLOUT_DISPATCH:
             steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
         elif step.kernel_step == REFRESH_DISPATCH:

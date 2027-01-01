@@ -25,7 +25,11 @@ it is the one section held only to existing.
 
 ## 0.104.0
 
-This is M5.6.
+This is M5.6. After the bump, run `support github workflows` and commit it.
+
+**A job logs in to ghcr.io only if it needs to** (si#1486): if one of its commands names an image there in `with: image:`. **If a command pulls a private image that the manifest
+does not name on it, write `ci: { registry: true }` on that command.** That can be a body of your own, a test suite, or a Dockerfile or compose file. Without the line its job goes red
+when it pulls the image. Until now every job with such a command logged in.
 
 **The editor's workspace tells its folders apart** (si#1487). In the workspace that `support install` writes, each folder is named by its path, so two projects whose folders
 have the same name no longer look alike, and the search leaves out each folder's `build/`. Explorer still shows it. The next `support install` writes it.

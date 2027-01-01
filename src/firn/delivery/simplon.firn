@@ -332,6 +332,8 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
       ci typeOf CiVariant {
         python = 3.14
         emulates = "linux/arm64"
+        // its end-to-end tests pull firn images that no command names (si#1486)
+        registry = true
       }
     }
     // The type gate, on the kernel that ships it (#8). Simplon has carried `test:typecheck-python` for

@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 768 | nothing - the declaration had no working meaning |
+| diagnosis | 769 | nothing - the declaration had no working meaning |
 | expression rule | 111 | something it could otherwise have said |
-| **all load-time refusals** | **879** | |
+| **all load-time refusals** | **880** | |
 
 si#848 added two diagnoses: `ci: python:` on a command whose Python comes from an image, and on an aggregate with such a member. Every
 cell would test with the image's one Python, under the names of several.
@@ -106,6 +106,8 @@ no `path:`, and that artifact beside `with: output:`, which says the page's plac
 si#1436 added five diagnoses around `ci: take_over:`. The switch is a boolean, since a quoted `"false"` would switch it on; a command's
 `ci: after_take_over:` is `true` or left out; each is refused where nothing reads it; and so is a command that runs after a takeover
 and takes a file from one that does not.
+
+si#1486 added one diagnosis: a command's `ci: registry:` is `true` or left out.
 
 si#1419 added seven diagnoses around the `sites:` of an environment: nothing under it, a site that is no mapping, sites in a site, a name
 that two entries have, a name YAML reads as a number or a flag, a `default:` that names an environment with sites, and the key `cd: site:`, which nothing read. That `myctl prod`

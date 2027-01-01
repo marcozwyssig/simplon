@@ -2571,7 +2571,7 @@ exit "$refused"
 REGISTRY_LOGIN_NOTE = """si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
 ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
 anything pulls, and asks ghcr.io for each image named below: those its own commands run, or every pinned one where a
-command of it does not say which it runs (si#1447). So a package that does not grant this repository
+command of it says `ci: registry: true` (si#1486). So a package that does not grant this repository
 Read is red here, named, with the way out. The token is handed to docker by a credential helper, a script
 of mode 0700 under RUNNER_TEMP on the job's PATH, named in a docker config under RUNNER_TEMP that
 DOCKER_CONFIG points at for the job's later steps only; the runner empties RUNNER_TEMP for every job,
@@ -2720,7 +2720,7 @@ def _specs_of(manifest: Manifest, job: workflowschema.Job, prepared: Collection[
 
 
 def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job,
-             prepared: Collection[str] = (), *, named: bool = False) -> tuple[str, ...]:
+             prepared: Collection[str] = ()) -> tuple[str, ...]:
     """`registry_pins` less the images a leaf of `job` builds itself (si#1153): what the job pulls and does not
     make, so ghcr.io is asked only for what some earlier job or release published.
 
@@ -2732,10 +2732,10 @@ def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema
 
     si#1135: `prepared` are further command words whose plan leaves the job runs - a release job's `ci: prepare:`
     steps, which are not install steps - and a step whose command is an aggregate (pages.yml's `website: by:`)
-    counts by its plan's leaves as well. `named` keeps only the pins one of those leaves names in `with: image:`:
-    release.yml's and pages.yml's jobs run a release's or a site's leaves and not the test suite, so they ask for
-    what they run (measured: biz-cockpit's release jobs would otherwise ask for its gate image, which only ci.yml
-    builds and nobody publishes - 404, the release red; si#1135)."""
+    counts by its plan's leaves as well.
+
+    si#1486: only the pins one of those leaves names in `with: image:`, or every pin where one of them says `ci: registry:
+    true`. The manifest cannot tell what a suite or a product's own body pulls, and a login is given where it is asked for."""
     specs = _specs_of(manifest, job, prepared)
     built = {_host_folded(reference) for spec in specs if isinstance(spec, Task)
              for port in spec.ports if port.direction == "output" and port.accepts == "image"
@@ -2745,7 +2745,7 @@ def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema
     wanted = {_host_folded(image) for spec in specs if isinstance(spec, Task)
               and isinstance(image := spec.with_.get("image"), str)}
     return tuple(pin for pin in registry_pins(manifest)
-                 if _host_folded(pin) not in built and (not named or _host_folded(pin) in wanted))
+                 if _host_folded(pin) not in built and (_host_folded(pin) in wanted or _asks_for_the_registry(specs)))
 
 
 def _registry_pull_step(pins: Sequence[str]) -> workflowgen.Step:
@@ -2777,33 +2777,8 @@ def _registry_login_step(pins: Sequence[str], *, start: bool = False) -> workflo
         "run": REGISTRY_LOGIN_SCRIPT})
 
 
-#: si#1447: the commands that run containers of the image `with: image:` names alone, and give them no docker of their own.
-#: The type gate starts its container without docker's socket (`suiteimage.Box.docker`). `test:typecheck-python` without one runs the kernel's own image or none (si#323), and that one needs no login.
-IN_ITS_IMAGE = frozenset({
-    "toolchain:run", "build:model", "build:model-binary", "build:model-decorate", "build:model-projects", "build:m2-library",
-    "build:editor-binary", "test:asciidoc", "test:manifest-model", "test:model", "test:model-format", "test:model-projects",
-    "test:model-verify", "test:plantuml", "test:typecheck-python", "support:firn-fmt", "support:firn-regions-move", "support:model-migrate"})
-#: And those that start no container with an image of the manifest: they read files, or the machine.
-IN_NO_IMAGE = frozenset({
-    "test:report", "test:failures", "test:kernel-pins", "test:release-notes", "test:stale-branch",
-    "build:acceptance-page", "build:cli-reference", "support:install", "support:sources", "runner:docker-preflight",
-    "runner:disk-preflight", "runner:disk-cleanup"})
-
-
-def _names_its_images(spec: object) -> bool:
-    """Whether the manifest says which images the command `spec` runs (si#1447). Not for a body of the product's own, a
-    suite, and a command that reads a file of the product's naming images (a Dockerfile, a compose file)."""
-    return isinstance(spec, Task) and spec.command in IN_ITS_IMAGE | IN_NO_IMAGE
-
-
-def _login_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job) -> tuple[str, ...]:
-    """The images `job`'s registry login asks for (`_logged_in`): `job_pins`, and only the named ones on a platform
-    cell (si#1257) - a runner kind that is one, or a `ci: platforms:` cell (si#1247) - and in a job of which every command
-    says its images (si#1447)."""
-    kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
-    platform = bool(runners.TABLE[kind].platform or (job.matrix is not None and job.matrix.platform))
-    return job_pins(manifest, data, job, named=platform or job.key == REPORT_JOB
-                    or all(_names_its_images(spec) for spec in _specs_of(manifest, job)))
+def _asks_for_the_registry(specs: Sequence[object]) -> bool:
+    return any(isinstance(spec, Task) and spec.ci.registry for spec in specs)
 
 
 def _is_handed_the_model(job: workflowschema.Job) -> bool:
@@ -2824,7 +2799,7 @@ def _registry_step(manifest: Manifest, data: Mapping[str, object], job: workflow
 
     si#1458: a job on GitHub's macOS or Windows, a matrix with such a cell included, runs no firn and is handed the
     manifest (`workflowgen._model_jobs`), so it has the step for its pins alone, as on a YAML manifest."""
-    pins = _login_pins(manifest, data, job)
+    pins = job_pins(manifest, data, job) or _asks_for_the_registry(_specs_of(manifest, job))
     if not start_image or _is_handed_the_model(job):
         return workflowschema.Step(kernel_step=REGISTRY_LOGIN) if pins else None
     brings_docker = any(env.env_name == runners.BOOTSTRAP for env in job.runner.kind.env)
@@ -2849,18 +2824,9 @@ def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, ob
     are left as they are. A route job's container cell then points DOCKER_CONFIG at its empty directory (si#1018),
     since its host docker pulls only the public kernel image.
 
-    si#1257: a job on a platform cell (si#1247) asks only for the pins its leaves name in `with: image:`
-    (`_login_pins`, `job_pins(named=True)`, release.yml's and pages.yml's rule, si#1135). It runs no `ci: prepare:` command, so
-    an image the preparation builds on the product's machine is built nowhere there: asked for, ghcr.io answered
-    404 for firn's never-published toolchain image and every leaf of ci-test-native-macos.yml waited on that red
-    step. Narrower than the product's machine, which asks for every pin since a test suite pulls images no leaf
-    names (si#1130). No platform cell of a reachable manifest runs such a suite (measured over the ten, 2026-12-17:
-    firn's two host aggregates name no image, asbundle's `ci: platforms:` cells pin nothing on ghcr.io); the first
-    that pulls a private ghcr.io image none of its leaves names reopens this.
-
-    si#1447: so does a job of which every command says its images: one image that cannot be read is red in the jobs that
-    run it, and says nothing in the others. Where one command does not say (a suite, the product's own body), the job asks
-    for every pin, as si#1130 has it.
+    si#1486: a job asks only for the pins its leaves name in `with: image:`, or for every pin where one of them says `ci:
+    registry: true` (`job_pins`), whatever machine it runs on. Until then a job asked for every pin where one command did not
+    say what it runs (si#1130, si#1447), so a job that needed none held the login as well.
 
     si#1334: with a `start_image` every such job has the step (`_registry_step`)."""
     steps = {job.key: None if job.gate is not None or job.merge is not None or job.take_over is not None
@@ -3549,7 +3515,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                 note=EMULATION_NOTE))
         elif step.kernel_step == REGISTRY_LOGIN:
             start = [param.param_value for param in step.params if param.param_name == IMAGE_PARAM]
-            steps.append(_registry_login_step(tuple(dict.fromkeys((*_login_pins(manifest, data, job), *start))),
+            steps.append(_registry_login_step(tuple(dict.fromkeys((*job_pins(manifest, data, job), *start))),
                                               start=bool(start)))
         elif step.kernel_step == REGISTRY_PULL:
             steps.append(start_pull_step([param.param_value for param in step.params]))
