@@ -50,19 +50,12 @@ them equal. That is the second-source shape this repository removes everywhere e
 one tree removes it instead of describing it.
 {{< /callout >}}
 
-## What the scaffolder does and does not do here
+## What the product writes
 
-`support toolchain <language>` writes a `proto` command per language, and a product that wants two
-languages meets something worth knowing:
-
-```text
-$ ./greeter.sh support toolchain python 3.12    python: wrote 4 command(s) - proto, deps, unit, analyse
-$ ./greeter.sh support toolchain java 21        kept your own 'proto' - scaffolding never overwrites
-```
-
-**The second language keeps the first one's command.** That is the scaffolder working as designed - it
-never overwrites what a product has - and it means one tree with two languages declares its generations
-itself, under names that say which is which:
+The scaffolder writes nothing for this (the `proto` command it had is gone since si#345). Java, C# and Python have a way of their
+own: the protobuf plugin of Gradle, `Grpc.Tools` in a .NET project and `grpcio-tools` generate the stubs in the language's own
+build. This product has one contract for two languages and generates both sets at one place, with commands of its own, under
+names that say which is which:
 
 ```yaml
 build:

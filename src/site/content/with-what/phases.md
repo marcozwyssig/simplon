@@ -1012,10 +1012,10 @@ only be placed under that group, and a toolchain is needed by `build` AND `test`
 `dotnet test` and `gradle test` all belong under the latter. `build:toolchain` would have been unusable
 where half its callers live.
 
-**What a product brings itself.** The image, the argv and the caches - or rather, it does not type them:
-`support toolchain <language> <version>` writes a ready-made configuration into the manifest, and the
-product owns it from then on. Scaffolded rather than resolved at run time, so a kernel release can never
-change how a product builds.
+**What a product brings itself.** The name of the toolchain and the argv: `toolchain: java` brings the kernel's image for the
+language and the settings it needs ([how](../../how/manifest/#a-build-in-a-toolchain-by-name)). `support toolchain
+<language>` writes ready-made commands into the manifest, and the product owns them from then on. The image behind the name is
+the kernel's and moves with it; `image:` beside the name is the product's own pin.
 
 **Every toolchain is named in `toolchains:`** (si#525), and the host tools among them bring no
 commands. `support toolchain <name>` adds the name to that top-level list. For `python`, `java`, `cpp`,

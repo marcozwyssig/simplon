@@ -50,11 +50,12 @@ def product(tmp_path, monkeypatch):
     return tmp_path
 
 
-@pytest.mark.parametrize("language", sorted(profiles.PROFILES))
-def test_the_printed_lines_are_a_model_that_gives_the_commands(product, tmp_path, capsys, language):
+@pytest.mark.parametrize("language, version", [*((language, "1.2") for language in sorted(profiles.PROFILES)),
+                                               ("cpp", ""), ("dotnet", ""), ("java", ""), ("python", "")])
+def test_the_printed_lines_are_a_model_that_gives_the_commands(product, tmp_path, capsys, language, version):
     # act
     with pytest.raises(SystemExit) as stopped:
-        toolchain.scaffold(language, "1.2")
+        toolchain.scaffold(language, version)
     printed = capsys.readouterr().out
 
     # assert: firn makes the profile's commands of them, and the kernel loads the result
@@ -63,14 +64,16 @@ def test_the_printed_lines_are_a_model_that_gives_the_commands(product, tmp_path
     (again / "src" / "firn" / "delivery").mkdir(parents=True)
     (again / "src" / "firn" / "delivery" / "demo.firn").write_text(printed, encoding="utf-8")
     text = modelstart.generated("demo", again)
-    data, prof = yaml.safe_load(text), profiles.profile(language, version="1.2")
+    data, prof = yaml.safe_load(text), profiles.profile(language, version=version)
     assert data["toolchains"] == ["uv", language]
+    runs_in = {"toolchain": language if language in profiles.SETTINGS else None,     # si#345: a version is an image of the product's
+               "image": prof.image if version else None}
     for key, body in prof.commands.items():
         node: object = data
         phase, name = prof.placement(key)
         for step in (*toolchain._path(phase), name):
             node = node[step]                                                       # type: ignore[index]
-        wanted = {k: v for k, v in {"image": prof.image, **body}.items() if k != "command" and v is not None}
+        wanted = {k: v for k, v in {**runs_in, **body}.items() if k != "command" and v is not None}
         told = {"level": "unit", "type": "functional"} if (phase, name) == ("build", "unit") else {}
         assert node == {"command": body.get("command", "toolchain:run"), **told, **({"with": wanted} if wanted else {})}
     load.load(text, catalogue=catalogue.load())

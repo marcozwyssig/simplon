@@ -32,6 +32,15 @@ python3 of the machine. This happens by itself and needs docker; without docker 
 network. Write `image: host` in the task's `with:` to keep the old way. You need it if the tests use programs or files of the machine, start the product's own launcher, run on
 a macOS or Windows runner of GitHub, or have `ci: python:`: with that, the manifest does not load until it says `image: host`.
 
+**A toolchain by name** (si#345). `toolchain:run` takes `toolchain: java` (or cpp, dotnet, node, python) and brings the image. `support toolchain <language>` needs no version any
+more. A new simplon can move the compiler behind a name; write `image:` beside it to keep yours. Commands that already name an `image:` do not change. `support toolchain python
+<version>` writes the uv image now, and `support toolchain` no longer writes a `proto` command. One you already have keeps working.
+
+**C++ and .NET binaries** (si#1285). `build:compile` takes `tool: cmake` and `tool: dotnet`, for Linux on x64 and arm64, and compiles in simplon's image. Tested on x64.
+
+**`build:dotnet-solution` writes projects for net10.0** (si#1285), because .NET 9 is out of support. If your commands name the SDK image of .NET 9, move it to 10.0 or write
+`toolchain: dotnet`.
+
 **`test:typecheck-python` takes `requirements: <file>`** (si#323) and then runs mypy in a venv of that file, in the same image. Without it nothing changes.
 
 **simplon's Homebrew tap has a new name** (si#1483): `brew install marcozwyssig/public/simplon`. If you have it from the old one, move once: `brew uninstall simplon`, `brew untap

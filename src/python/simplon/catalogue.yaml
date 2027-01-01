@@ -640,14 +640,14 @@ commands:
     params:
       name: { help: "the file to fetch, a `kind: file` entry (normally pinned per command with `with:`)" }
   build:compile:
-    help: "Build one binary from the source for this host's platform\n\nWith the toolchain `tool:` names, the host's or pinned in `toolchains:`; the binary is checked against its entry's `platform:`."
+    help: "Build one binary from the source for this host's platform\n\nWith the toolchain `tool:` names: Gradle on the host, its own or pinned in `toolchains:`, cmake and dotnet in the kernel's image; the binary is checked against its entry's `platform:`."
     unattended: true
     params:
       name: { help: "the binary artifact to write, whose `path:` is where the toolchain writes it and whose `platform:` is this host's (normally bound with `produces:`)" }
-      tool: { help: "the toolchain that compiles: `gradle` (the build's own ./gradlew when there is one, else gradle on the PATH)" }
-      target: { help: "what the toolchain builds: for gradle the task, e.g. `:cli:nativeCompile`" }
-      args: { help: "further arguments for the toolchain, after the target, e.g. [-PnativeStatic=true, --no-daemon]" }
-      toolchains: { help: "the `kind: file` archives (url and sha256 each) to fetch, unpack and put first on PATH, e.g. GraalVM and Gradle for this host; absent means the host's toolchain" }
+      tool: { help: "the toolchain that compiles: `gradle` (the build's own ./gradlew when there is one, else gradle on the PATH), or `cmake` and `dotnet` in the kernel's container, for linux/amd64 and linux/arm64" }
+      target: { help: "what the toolchain builds: for gradle the task, e.g. `:cli:nativeCompile`, for cmake the target, for dotnet the project file" }
+      args: { help: "further arguments for the toolchain, after the target, e.g. [-PnativeStatic=true, --no-daemon]; for cmake they go to the configure step" }
+      toolchains: { help: "the `kind: file` archives (url and sha256 each) to fetch, unpack and put first on PATH, e.g. GraalVM and Gradle for this host; absent means the host's toolchain; for gradle only" }
       cwd: { help: "the directory under the root the build runs in (a plain relative path); absent means the root" }
       timeout: { help: "seconds the compile may take (default 3600); a compile past it is stopped and red" }
       tag: { help: "the tag `{tag}` stands for in `args:`, when it is not the version the checkout derives" }
@@ -1061,12 +1061,13 @@ commands:
     unattended: true
     params:
       language: { help: "java | cpp | dotnet | python | firn | firn-binary | claude | gh | brew | uv | node", argument: true }
-      version: { help: "the toolchain version the image is pinned to (e.g. 25, 19, 9.0, 3.12); the host toolchains claude, gh, brew, uv and node take none (node's version goes in the manifest's `node:`)", argument: true }
+      version: { help: "the version of firn, which needs one, or of a language the product pins an image of its own for (e.g. 25, 21, 10.0, 3.14; without one the kernel chooses); the host toolchains claude, gh, brew, uv and node take none (node's version goes in the manifest's `node:`)", argument: true }
   toolchain:run:
     help: "Run a pinned toolchain image over the product tree\n\nAs the calling user."
     unattended: true
     passthrough_args: true
     params:
+      toolchain: { help: "the kernel's toolchain the command runs in, its image and its settings: cpp, dotnet, java, node or python; an `image:` beside it replaces the image alone" }
       extra: { help: "appended to the manifest's argv, verbatim", argument: true }
       network: { help: "the docker network the container joins ('none' for no networking); pin it with `with:` on a command whose verdict depends on what it can or cannot reach" }
       cwd: { help: "the directory under the mount the command starts in (a plain relative path); absent means the mount itself" }

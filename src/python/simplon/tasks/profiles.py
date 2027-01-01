@@ -1,21 +1,22 @@
-"""The ready-made toolchain configurations (si#95): DATA, scaffolded once, then inert.
+"""The ready-made toolchain configurations (si#95), and the toolchains `toolchain:run` knows by name (si#345): DATA.
 
-WHY THE KERNEL MAY CARRY LANGUAGE KNOWLEDGE HERE, having refused it for modules. The design says the
-kernel learns no CMake, no MSBuild and no pip, because four language modules would be four surfaces that
-age. This file does not break that rule, it stays on the other side of it: a profile is a TABLE of argv
-and paths - no behaviour, nothing to call, nothing that decides anything at run time.
+THE COMMANDS ARE SCAFFOLDED ONCE, THE IMAGE IS CHOSEN BY NAME WHEN THE COMMAND RUNS (Marco, 2026-12-31). `support:toolchain`
+writes a language's commands into the product's own manifest, and from then on the product owns what it runs: reviewable,
+editable, and no kernel release touches it. What it writes names the language, `toolchain: java`, and the kernel has the image
+behind the name (`adapters.pins`) and what the image needs to run as the caller (`SETTINGS`), once for every product. So a
+kernel bump can move a compiler; the release notes say when one does. A product that wants to decide that itself writes
+`image:` beside the name: `support toolchain java 21` does so for it.
 
-And it is not read at run time either, which is the property that makes it safe. `support:toolchain`
-writes the profile INTO the product's own manifest, and from that moment the product owns what it runs:
-the expanded form sits in its file, reviewable, editable, pinned. A profile resolved on every build would
-mean a kernel bump could silently change how a product compiles - the same class of defect as an
-unpinned image, one level up - and that is exactly what the scaffold step buys away. The table below can
-therefore evolve freely: it moves nobody's build, and a wrong entry is fixed by editing a manifest
-rather than by waiting for a kernel release.
+WHY THE KERNEL MAY CARRY LANGUAGE KNOWLEDGE HERE, having refused it for modules. The design says the kernel learns no CMake, no
+MSBuild and no pip, because four language modules would be four surfaces that age. This file stays on the other side of that
+rule: a table of argv, paths and variables - no behaviour, nothing to call.
 
-The commands are the spec's convention (`compile`, `unit`, `analyse`), documented rather than enforced,
-and the image is a TEMPLATE the product's own parameters fill in - so compiler and version are manifest
-data, and swapping 19 for 20 is a one-line diff.
+REJECTED (si#345): images of the kernel's own, because a published one did the job for every language, and a cache outside the
+tree as part of a setting, because it would need an `instance:` section a fresh product has not, and would hand a job that can
+publish what another job wrote. Such a cache stays the product's to ask for, with `caches:`.
+
+The commands are the spec's convention (`compile`, `unit`, `analyse`), documented rather than enforced. The image of a profile
+is a TEMPLATE the version fills in, read off the kernel's own pin.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from simplon.adapters import pins
 from simplon.kernel import log
 from simplon.manifest import yamlwords
 from simplon.model import layouttemplate
@@ -83,36 +85,35 @@ pathlib.Path(sys.argv[2]).write_text(json.dumps(app.openapi(), indent=2) + "\n")
 #: Where a command names the product's orchestrator block; `profile` puts the folder in.
 ORCHESTRATOR = "{orchestrator}"
 
+#: The toolchains `toolchain:run` takes by name (si#345), each an image of `pins.IMAGES`, and the variables that image needs to
+#: keep its state in the home the kernel gives the container; `{home}` is that home. A tool that reads `$HOME` itself needs none
+#: (measured with cmake, dotnet, npm and uv). A JVM does not: it takes the home of its uid's passwd entry (si#325).
+SETTINGS: dict[str, dict[str, str]] = {
+    "cpp": {},
+    "dotnet": {},
+    "java": {"GRADLE_USER_HOME": "{home}/.gradle"},
+    "node": {},
+    "python": {},
+}
+
+
+def settings(name: str, home: str) -> dict[str, str]:
+    """The variables of the toolchain `name`, for a container whose home is `home`."""
+    return {key: value.format(home=home) for key, value in SETTINGS[name].items()}
+
+
+def _versioned(name: str) -> str:
+    """The kernel's image of a language with the language's version, the last number of the tag, left open."""
+    return re.sub(r"\d+(?:\.\d+)*(?=\D*$)", "{version}", pins.IMAGES[name].partition("@")[0])
+
+
 #: The kernel's starting points, one per language. Data, not behaviour: nothing here runs, and after
-#: `support:toolchain` has written a copy into a product's manifest, nothing here reaches that product
-#: again either.
+#: `support:toolchain` has written the commands into a product's manifest, no change of them here reaches
+#: that product.
 PROFILES: dict[str, Profile] = {
     "cpp": Profile(
-        image="silkeh/clang:{version}",
+        image=_versioned("cpp"),
         commands={
-            # gRPC AND PROTOBUF (si#238), and it is the one command here that names its OWN image.
-            # That is not a special case in the scaffolder - `{"image": prof.image, **body}` has always
-            # let a body override the profile's - it is simply the first command that needs to, because
-            # a language SDK image carries neither `protoc` nor its plugin.
-            #
-            # ONE IMAGE SERVES ALL FOUR LANGUAGES, measured rather than assumed: on 2026-09-13
-            # `namely/protoc-all` generated real stubs for all four from one `.proto` - `greeter_pb2.py`
-            # + `greeter_pb2_grpc.py`, `GreeterOuterClass.java` + `GreeterGrpc.java`, `greeter.pb.h/.cc`
-            # + `greeter.grpc.pb.h/.cc`, `Greeter.cs` + `GreeterGrpc.cs`. Four profiles name the same
-            # image with a different `-l`, which is what "an integration into all four technologies"
-            # means when the table is per language.
-            #
-            # `workdir: /defs` because that is where this image reads definitions from, and
-            # `toolchain:run` mounts the product tree at whatever `workdir` says.
-            #
-            # OUT TO `build/`, NOT INTO THE TREE (si#238's second decision). Generated code is not
-            # source: nothing in the tree can go stale, no diff ever shows generated lines, and
-            # `depends_on` can plan generation before the build.
-            "proto": {
-                "image": "namely/protoc-all:1.51_2",
-                "workdir": "/defs",
-                "argv": ["-d", "proto", "-l", "cpp", "-o", "build/proto/cpp"],
-            },
             # THE BUILD TYPE IS SAID HERE AND NOWHERE ELSE (si#132). With a single-config generator an
             # EMPTY `CMAKE_BUILD_TYPE` means no optimisation and no `-g` at all, so the binary si#102
             # compiled and ran carried no debug symbols; nothing set it, and the generated
@@ -179,31 +180,8 @@ PROFILES: dict[str, Profile] = {
         # `docker.pinned_image()` does not catch this - it refuses `:latest` and an empty tag, and
         # `gradle:jdk25` is neither. The tag is held by a test instead
         # (`test_the_java_image_pins_the_gradle_version_and_not_only_the_jdk`).
-        image="gradle:9.7.1-jdk{version}",
+        image=_versioned("java"),
         commands={
-            # gRPC AND PROTOBUF (si#238), and it is the one command here that names its OWN image.
-            # That is not a special case in the scaffolder - `{"image": prof.image, **body}` has always
-            # let a body override the profile's - it is simply the first command that needs to, because
-            # a language SDK image carries neither `protoc` nor its plugin.
-            #
-            # ONE IMAGE SERVES ALL FOUR LANGUAGES, measured rather than assumed: on 2026-09-13
-            # `namely/protoc-all` generated real stubs for all four from one `.proto` - `greeter_pb2.py`
-            # + `greeter_pb2_grpc.py`, `GreeterOuterClass.java` + `GreeterGrpc.java`, `greeter.pb.h/.cc`
-            # + `greeter.grpc.pb.h/.cc`, `Greeter.cs` + `GreeterGrpc.cs`. Four profiles name the same
-            # image with a different `-l`, which is what "an integration into all four technologies"
-            # means when the table is per language.
-            #
-            # `workdir: /defs` because that is where this image reads definitions from, and
-            # `toolchain:run` mounts the product tree at whatever `workdir` says.
-            #
-            # OUT TO `build/`, NOT INTO THE TREE (si#238's second decision). Generated code is not
-            # source: nothing in the tree can go stale, no diff ever shows generated lines, and
-            # `depends_on` can plan generation before the build.
-            "proto": {
-                "image": "namely/protoc-all:1.51_2",
-                "workdir": "/defs",
-                "argv": ["-d", "proto", "-l", "java", "-o", "build/proto/java"],
-            },
             # TWO TASKS, AND THE SECOND ONE IS THE MEASUREMENT (si#122). `compile` used to be
             # `gradle build`, which depends on `check` and therefore RUNS THE TESTS - so a broken
             # assertion made the COMPILE red, and si#106's gate shape (`command: "build unit"` with
@@ -274,31 +252,8 @@ PROFILES: dict[str, Profile] = {
         },
     ),
     "dotnet": Profile(
-        image="mcr.microsoft.com/dotnet/sdk:{version}",
+        image=_versioned("dotnet"),
         commands={
-            # gRPC AND PROTOBUF (si#238), and it is the one command here that names its OWN image.
-            # That is not a special case in the scaffolder - `{"image": prof.image, **body}` has always
-            # let a body override the profile's - it is simply the first command that needs to, because
-            # a language SDK image carries neither `protoc` nor its plugin.
-            #
-            # ONE IMAGE SERVES ALL FOUR LANGUAGES, measured rather than assumed: on 2026-09-13
-            # `namely/protoc-all` generated real stubs for all four from one `.proto` - `greeter_pb2.py`
-            # + `greeter_pb2_grpc.py`, `GreeterOuterClass.java` + `GreeterGrpc.java`, `greeter.pb.h/.cc`
-            # + `greeter.grpc.pb.h/.cc`, `Greeter.cs` + `GreeterGrpc.cs`. Four profiles name the same
-            # image with a different `-l`, which is what "an integration into all four technologies"
-            # means when the table is per language.
-            #
-            # `workdir: /defs` because that is where this image reads definitions from, and
-            # `toolchain:run` mounts the product tree at whatever `workdir` says.
-            #
-            # OUT TO `build/`, NOT INTO THE TREE (si#238's second decision). Generated code is not
-            # source: nothing in the tree can go stale, no diff ever shows generated lines, and
-            # `depends_on` can plan generation before the build.
-            "proto": {
-                "image": "namely/protoc-all:1.51_2",
-                "workdir": "/defs",
-                "argv": ["-d", "proto", "-l", "csharp", "-o", "build/proto/csharp"],
-            },
             "compile": {"workdir": "/src", "argv": ["dotnet", "build"]},
             "unit": {"workdir": "/src", "argv": ["dotnet", "test", "--logger", "trx"]},
             # `dotnet format --verify-no-changes` EXITS 2, not 1, on a formatting fault - measured
@@ -308,7 +263,7 @@ PROFILES: dict[str, Profile] = {
         },
     ),
     "python": Profile(
-        image="python:{version}",
+        image=_versioned("python"),
         # THE IMAGE STAYS, AND A COMMAND INSTALLS THE TOOLS (si#121). `python:3.12` carries neither
         # pytest nor mypy, so both commands used to exit 127 - `exec: "pytest": executable file not
         # found in $PATH` - before the product was looked at at all.
@@ -414,29 +369,6 @@ PROFILES: dict[str, Profile] = {
         # product names the network that product is on; the kernel cannot know it, so the profile pins
         # only where it has measured, which is here.
         commands={
-            # gRPC AND PROTOBUF (si#238), and it is the one command here that names its OWN image.
-            # That is not a special case in the scaffolder - `{"image": prof.image, **body}` has always
-            # let a body override the profile's - it is simply the first command that needs to, because
-            # a language SDK image carries neither `protoc` nor its plugin.
-            #
-            # ONE IMAGE SERVES ALL FOUR LANGUAGES, measured rather than assumed: on 2026-09-13
-            # `namely/protoc-all` generated real stubs for all four from one `.proto` - `greeter_pb2.py`
-            # + `greeter_pb2_grpc.py`, `GreeterOuterClass.java` + `GreeterGrpc.java`, `greeter.pb.h/.cc`
-            # + `greeter.grpc.pb.h/.cc`, `Greeter.cs` + `GreeterGrpc.cs`. Four profiles name the same
-            # image with a different `-l`, which is what "an integration into all four technologies"
-            # means when the table is per language.
-            #
-            # `workdir: /defs` because that is where this image reads definitions from, and
-            # `toolchain:run` mounts the product tree at whatever `workdir` says.
-            #
-            # OUT TO `build/`, NOT INTO THE TREE (si#238's second decision). Generated code is not
-            # source: nothing in the tree can go stale, no diff ever shows generated lines, and
-            # `depends_on` can plan generation before the build.
-            "proto": {
-                "image": "namely/protoc-all:1.51_2",
-                "workdir": "/defs",
-                "argv": ["-d", "proto", "-l", "python", "-o", "build/proto/python"],
-            },
             "deps": {"workdir": "/src",
                      "env": {"PYTHONUSERBASE": "/src/.simplon-toolchain"},
                      "argv": ["python", "-m", "pip", "install", "--user", "--no-cache-dir",
@@ -529,7 +461,7 @@ PROFILES: dict[str, Profile] = {
 
 
 def profile(language: str, *, orchestrator: str = layouttemplate.PLACES["orchestrator"], **params: str) -> Profile:
-    """The profile for a language, with its image resolved from the caller's parameters and `orchestrator`, the
+    """The profile for a language, with its image resolved from the caller's `version`, else the kernel's own (si#345), and `orchestrator`, the
     product's orchestrator block, written where a command names it (as a regular expression, si#1366).
 
     An unknown language is refused by NAME and told what exists, because the answer a reader needs there
@@ -554,7 +486,8 @@ def profile(language: str, *, orchestrator: str = layouttemplate.PLACES["orchest
         argv = body.get("argv")
         commands[name] = {**body, "argv": [str(word).replace(ORCHESTRATOR, re.escape(orchestrator)) for word in argv]
                           } if isinstance(argv, list) else body
-    return Profile(image=prof.image.format(**params), commands=commands,
+    image = prof.image.format(**params) if params.get("version") or language not in SETTINGS else pins.IMAGES[language]
+    return Profile(image=image, commands=commands,
                    placements=prof.placements)
 
 

@@ -51,10 +51,9 @@ from simplon.manifest import load as manifest_mod
 from simplon.kernel.run import run
 from simplon.tasks import buildfiles, profiles, toolchain
 
-#: The two profiles this file drives, resolved from the kernel's own table. The versions are the ones
-#: the case chapters pin, so the images are the ones a product on this kernel really runs.
-CPP = profiles.profile("cpp", version="19")
-DOTNET = profiles.profile("dotnet", version="9.0")
+#: The two profiles this file drives, in the kernel's own images (si#345), which are the ones a product on this kernel runs.
+CPP = profiles.profile("cpp")
+DOTNET = profiles.profile("dotnet")
 
 #: Docker, or the reason there will be no verdict. Probed once at import: `which` first so a host
 #: without the CLI never pays for a subprocess, then one `docker version` because an installed CLI

@@ -293,6 +293,30 @@ def test_a_build_without_what_it_needs_is_refused_by_name(tmp_path, monkeypatch,
     assert not (root / "called").exists()
 
 
+# --- cmake and dotnet, in the kernel's toolchain (si#1285; the compiles are in test_compile_in_container_e2e) --------
+
+@pytest.mark.parametrize("tool", ["cmake", "dotnet"])
+@pytest.mark.parametrize("platform", ["darwin/arm64", "windows/amd64"])
+def test_a_platform_the_kernel_has_no_such_toolchain_for_is_refused_on_every_host(tmp_path, monkeypatch, capsys, tool,
+                                                                                  platform):
+    _product(tmp_path, monkeypatch, _manifest(platform=platform))
+    monkeypatch.setattr(hostnative, "host_platform", lambda: platform)
+
+    assert _build(tool=tool, target="demo", toolchains=None) == 1
+
+    assert f"the kernel has no {tool} toolchain for {platform}" in _said(capsys)
+
+
+@pytest.mark.parametrize("tool", ["cmake", "dotnet"])
+def test_pinned_archives_beside_a_tool_in_a_container_are_refused(tmp_path, monkeypatch, served, capsys, tool):
+    _product(tmp_path, monkeypatch, _manifest(platform="linux/amd64"))
+
+    assert _build(tool=tool, target="demo") == 1
+
+    assert "leave `toolchains:` out" in _said(capsys)
+    assert served == []
+
+
 # --- {tag} in args (si#1253) ---------------------------------------------------------------------------------
 
 STAMP = ["-PfirnVersion={tag}", "--no-daemon"]

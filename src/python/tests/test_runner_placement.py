@@ -114,6 +114,21 @@ def test_a_job_that_runs_a_container_gets_the_docker_probe_first():
     assert runs[:2] == ["exec ./sample.sh support runner docker-probe", "exec ./sample.sh support runner disk-preflight"]
 
 
+@pytest.mark.parametrize("command, probed", [
+    ('{ command: "toolchain:run", with: { toolchain: java, argv: [gradle, build] } }', True),
+    ('{ command: "build:compile", with: { tool: cmake, target: demo }, produces: { binary: demo } }', True),
+    ('{ command: "build:compile", with: { tool: gradle, target: demo }, produces: { binary: demo } }', False)])
+def test_a_toolchain_of_the_kernels_is_a_container_too(command, probed):
+    """si#345, si#1285: the manifest names no image there, and the command starts one all the same."""
+    # arrange
+    text = _PRODUCT.format(support="", tasks="") + ("artifacts:\n  demo: { kind: binary, path: build/demo, platform: linux/amd64 }\n")
+    text = text.replace("ci:\n", f"ci:\n  build:\n    tasks:\n      made: {command}\n", 1)
+    manifest = manifest_mod.load(text, catalogue=catalogue_mod.load())
+
+    # act / assert
+    assert any("runner docker-" in step.get("run", "") for step in _steps(manifest, "build made")) is probed
+
+
 def test_a_product_that_names_no_image_gets_no_probe_so_a_machine_without_docker_stays_green():
     """The probe installs docker or turns red, and a job that needs none must meet neither."""
     manifest = _load()
