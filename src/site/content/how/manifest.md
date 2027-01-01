@@ -4734,6 +4734,61 @@ existed - so a manifest that says nothing runs the line it ran yesterday. The co
 left to be found: a section name mistyped as `layotu:` is silent, and only a key mistyped *inside* a
 correctly spelled `layout:` is refused.
 
+### A build in a toolchain by name
+
+`toolchain:run` takes the name of a language, and the kernel has the image and what it needs to run as you (si#345):
+
+```yaml
+product: toolshop
+words: 2
+ci:
+  build:
+    tasks:
+      compile:
+        command: "toolchain:run"
+        with:
+          toolchain: java
+          argv: [gradle, assemble, testClasses, --no-daemon, --console=plain]
+```
+
+The same in a model:
+
+```firn
+package product.toolshop
+import simplon.catalogue.*
+import simplon.manifest.*
+import simplon.pipeline.*
+
+toolshop typeOf Product {
+  ci build typeOf Group {
+    run compile typeOf Task {
+      command = toolchain_run
+      with toolchain typeOf Value {
+        text = "java"
+      }
+      with argv typeOf Value {
+        texts = "gradle", "assemble", "testClasses", "--no-daemon", "--console=plain"
+      }
+    }
+  }
+}
+```
+
+| `toolchain:` | what runs in it |
+|---|---|
+| `cpp` | clang, CMake, `ctest`, `run-clang-tidy` |
+| `dotnet` | the .NET SDK |
+| `java` | Gradle and a JDK, with `GRADLE_USER_HOME` in the home the kernel gives the container |
+| `node` | Node and npm |
+| `python` | uv and Python |
+
+- **The versions are the kernel's.** They stand in `simplon/adapters/pins.py`, each by digest, and a kernel bump can move one. The release
+  notes say so.
+- **`image:` beside the name is your own image**, with the settings kept: for a compiler that stays where it is, or an image with more in it.
+  `support toolchain java 21` writes both. `image:` alone is a command in any image, with no settings.
+- **Your `env:` and `caches:` win.** What a tool loads lies in `build/home`, so it is there for the next run of this checkout and gone with
+  `build/`. A cache that outlives the checkout is [a `dir:` cache](../../with-what/phases/#toolchain) and the variable that points the tool there.
+
 ### A command's `env: pass:` - the variables that cross to its toolchain
 
 On the container route the launcher forwards a fixed set of variables into the kernel's container and

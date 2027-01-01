@@ -181,11 +181,9 @@ This is the part that distinguishes the chapter from a product that merely happe
 `simplon.tasks.profiles`, one entry per language - and the product's contribution is the version that
 fills the image template. Swapping 9.0 for 10.0 is a one-line diff rather than an edit to a script.
 
-The profile is **data, and inert after it is written out**. That is a safety property rather than a
-convenience: a profile read while a build ran would let a kernel release change how a product compiles,
-which is the unpinned-image defect one level up. Written into the manifest, the product owns what it
-runs, the kernel's table can move without moving anybody's build, and a wrong entry is fixed by editing
-a manifest instead of by waiting for a release.
+The commands are **data, and inert after they are written out**: the product owns what it runs, and the kernel's table can
+move without touching it. The image is the product's here because it asked for a version. Without one, the commands name the
+kernel's toolchain and the compiler moves with the kernel (si#345).
 
 ### What the design writes, and what the loader accepts
 
@@ -280,9 +278,9 @@ open: `support toolchain` wrote all three commands under `build`, the design's o
 promised `test unit` and `test analyse`, and **the scaffolder is the one that is right**.
 
 {{< callout type="info" >}}
-The run recorded here predates si#238, which gave every profile a further command, `proto` -
-`protoc` and its plugin in an image of its own, generating gRPC stubs into `build/proto/`. The
-scaffolder writes it alongside the ones below; nothing above changes.
+The run recorded here named its version and its image. Since si#345 `support toolchain dotnet` needs no version: the commands
+name the kernel's toolchain, `toolchain: dotnet`, and a version writes an image of the product's own beside that name. The
+`proto` command of si#238 is gone again.
 {{< /callout >}}
 
 

@@ -276,16 +276,17 @@ What is refused, and only when the suite actually runs, because deciding it need
 
 > 'suites.runs.unit.command': 'build unit' pins imag with `with:`, which
 > simplon.tasks.toolchain_run:ToolchainRun does not take (it takes: argv, caches, cwd, env, extra,
-> image, inputs, mounts, network, prepare, tools, workdir)
+> image, inputs, mounts, network, prepare, toolchain, tools, workdir)
 
 That last one is the calling convention in a refusal, and it is the one `simplon.cli._bound` already
 makes: a suite runs a command with what the manifest pinned and nothing else, so a `with:` key naming no
 parameter is refused by name rather than arriving as a `TypeError` three frames down. A parameter the
 body *requires* and no `with:` key pins is refused the same way, pointing at the block to edit -
-`toolchain:run` has none, because every one of its parameters carries a default, so what an unpinned
-`image:` gets instead is the toolchain's own diagnosis:
+`toolchain:run` has none, because every one of its parameters carries a default, so what a command with
+neither `toolchain:` nor `image:` gets instead is the toolchain's own diagnosis:
 
-> build unit: no `image:` - a toolchain command names the image it runs in
+> build unit: no `toolchain:` and no `image:` - a toolchain command names the kernel's toolchain it runs in (cpp, dotnet, java,
+> node, python), or an image
 
 **Read the first two words.** The message names the command a person types, not the coordinate behind
 it, and that is what the suite hands the body: a `toolchain:run` command reads exactly one thing off a CLI

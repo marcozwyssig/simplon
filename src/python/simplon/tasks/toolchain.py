@@ -52,7 +52,7 @@ import typer
 import yaml
 
 from simplon.manifest import catalogue, context, deliverymodel, launcherenv, layout, outputs, testlevels, yamllines, yamlwords
-from simplon.adapters import cachedir, docker, hostpath, labinstance, nexusclient
+from simplon.adapters import cachedir, docker, hostpath, labinstance, nexusclient, pins
 from simplon.kernel import log
 from simplon.tasks import buildcopy, launchers, packageserver, profiles, uptodate
 
@@ -111,7 +111,8 @@ def declared(body: Mapping[str, object], where: str) -> Toolchain:
     """
     image = body.get("image")
     if not isinstance(image, str) or not image:
-        log.die(f"{where}: no `image:` - a toolchain command names the image it runs in")
+        log.die(f"{where}: no `toolchain:` and no `image:` - a toolchain command names the kernel's toolchain it runs in "
+                f"({', '.join(profiles.SETTINGS)}), or an image")
         raise SystemExit(1)
     argv = body.get("argv")
     if not isinstance(argv, Sequence) or isinstance(argv, str) or not argv:
@@ -222,7 +223,8 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
                   caches: list[dict[str, str]] | None = None, network: str | None = None,
                   cwd: str | None = None, mounts: list[str] | None = None,
                   extra: list[str] | None = None, inputs: list[str] | None = None,
-                  prepare: dict[str, list[str]] | None = None, tools: list[str] | None = None) -> int:
+                  prepare: dict[str, list[str]] | None = None, tools: list[str] | None = None,
+                  toolchain: str = "") -> int:
     """Run one toolchain invocation. Thin: `declared` decides what is legal, `docker_argv` decides the line.
 
     THE PARAMETERS ARE THE MANIFEST'S KEYS, one for one, and that is a correction rather than a style
@@ -258,6 +260,9 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
     measured both green without a network. A level that has to REACH something names the network that
     something is on, and this paragraph is why.
 
+    `toolchain` NAMES A LANGUAGE (si#345): the kernel's image for it and what that image needs (`profiles.SETTINGS`). `image:`
+    beside it replaces the image and keeps the rest, and the manifest's `env:` still wins.
+
     `extra` is the caller's own tail, declared in the
     catalogue as a variadic positional (`argument: true`) and paired there with `passthrough_args: true`
     so a flag reaches it instead of being refused as an unknown option: without both halves the appending
@@ -286,6 +291,8 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
     when that is out of date, and refuse an image that lacks a program. In a job that can publish nothing is skipped.
     """
     where = ctx.command_path or "toolchain:run"
+    if toolchain:
+        image, env = named(toolchain, where, workdir, image, env)
     try:
         publishes = buildcopy.wanted()
         made = buildcopy.outputs_of(where) if publishes else buildcopy.declared_by(where)
@@ -342,6 +349,16 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
     if rc == 0 and wanted:
         uptodate.remember(made, wanted, image)
     return rc
+
+
+def named(toolchain: str, where: str, workdir: str, image: str = "", env: object = None) -> tuple[str, dict[str, str]]:
+    """The image and the environment of the kernel's toolchain of that name (si#345), under what the manifest says itself."""
+    if toolchain not in profiles.SETTINGS:
+        log.die(f"{where}: no toolchain '{toolchain}' - the kernel has: {', '.join(profiles.SETTINGS)}. For another one, give "
+                f"its `image:`")
+        raise SystemExit(1)
+    settings = profiles.settings(toolchain, outputs.home_in_container(workdir))
+    return image or pins.IMAGES[toolchain], {**settings, **_env(env, where)}
 
 
 def _prepared(where: str, first: uptodate.Prepare, container: Mapping[str, object], publishes: bool,
@@ -700,10 +717,9 @@ def _manifest_path() -> Path:
 def scaffold(language: str, version: str = "") -> int:
     """Write a language's ready-made toolchain commands into THIS product's manifest (si#95).
 
-    SCAFFOLDED, NOT RESOLVED AT RUN TIME, and that is the safety property rather than a convenience. A
-    profile read while a build runs would let a kernel release change what that build does - the same
-    class as an unpinned image, one level up. Written into the manifest, the product owns what it runs
-    from here on, and the kernel's table can move without moving anybody's build.
+    THE COMMANDS ARE THE PRODUCT'S FROM HERE ON, and the kernel's table can move without touching them. A
+    language's image is the kernel's, by name (`toolchain: java`, si#345), and moves with a kernel bump; with a
+    `version` the product pins an image of its own beside the name.
 
     NEVER CLOBBERS. A command that already exists is left exactly as it is and NAMED, because a
     scaffolder that silently overwrites a hand-edited build is worse than no scaffolder: the edit was
@@ -742,7 +758,7 @@ def scaffold(language: str, version: str = "") -> int:
         if listed != text:
             path.write_text(listed, encoding="utf-8")
         return 0
-    if not version:
+    if not version and language not in profiles.SETTINGS:
         log.die(f"{language} needs a version: its image is pinned to one "
                 f"(`support toolchain {language} <version>`)")
         raise SystemExit(1)
@@ -761,10 +777,12 @@ def scaffold(language: str, version: str = "") -> int:
         # A body that names its own catalogue command (si#522) is placed as that command; every other one is a
         # `toolchain:run`.
         # `image: None` is a command that takes no image (si#1061).
-        pins = {k: v for k, v in {"image": prof.image, **body}.items() if k != yamlwords.RUNS and v is not None}
+        image = {"toolchain": language, **({"image": prof.image} if version else {})} if language in profiles.SETTINGS \
+            else {"image": prof.image}
+        given = {k: v for k, v in {**image, **body}.items() if k != yamlwords.RUNS and v is not None}
         told = {testlevels.LEVEL: "unit", testlevels.TYPE: "functional"} if f"{phase} {name}" == testlevels.SCAFFOLDED else {}
         by_phase.setdefault(phase, {})[name] = {yamlwords.RUNS: body.get(yamlwords.RUNS, "toolchain:run"), **told,
-                                                **({"with": pins} if pins else {})}
+                                                **({"with": given} if given else {})}
         written.append(label)
     if modelled and (by_phase or listed != text):
         for name in kept:

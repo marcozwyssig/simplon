@@ -389,6 +389,21 @@ def test_the_pages_sites_say_the_same_in_both_forms(tmp_path):
     assert load.load(generated, catalogue=catalogue.load()) == load.load(text, catalogue=catalogue.load())
 
 
+@needs_docker
+def test_the_pages_toolchain_by_name_says_the_same_in_both_forms(tmp_path):
+    # arrange
+    page = (ROOT / "src" / "site" / "content" / "how" / "manifest.md").read_text(encoding="utf-8")
+    text = re.search(r"^```yaml\n(product: toolshop\n.*?)^```$", page, re.MULTILINE | re.DOTALL).group(1)
+    model = re.search(r"^```firn\n(package product\.toolshop\n.*?)^```$", page, re.MULTILINE | re.DOTALL).group(1)
+
+    # act
+    generated = load.load(_generated(tmp_path, model), catalogue=catalogue.load())
+
+    # assert
+    assert generated == load.load(text, catalogue=catalogue.load())
+    assert generated.spec_by_name("compile").with_["toolchain"] == "java"
+
+
 # --- the scaffold's words -------------------------------------------------------------------------------------
 
 def test_a_paragraph_of_the_scaffold_is_listed_until_somebody_changes_it():
