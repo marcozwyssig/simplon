@@ -369,6 +369,7 @@ PLAIN: dict[str, str] = {
                            "drops an output that holds a secret",
     "PYTEST_ADDOPTS": "pytest's own options; the kernel only asks whether `--junit` is among them",
     "DELIVERY_HOST_ROOT": _PATH,
+    "DELIVERY_HOST_SYSTEM": "si#1485: the system the launcher was started on, `uname -s`",
     "DELIVERY_LIBRARY_ESTATES": _PATH,
     "DELIVERY_LIBRARY_TOOLS": _PATH,
     "DELIVERY_LIBRARY": "si#1149: the published library a run came from, its reference with version and digest",
@@ -397,6 +398,7 @@ PLAIN: dict[str, str] = {
     "NEXUS_CLEANUP_DAYS": "a number of days",
     "NEXUS_HTTP_PORT": "a port",
     "PATH": _PATH,
+    "GRAALVM_HOME": _PATH,
     "PORTAINER_ENDPOINT_ID": "Portainer's endpoint number",
     "PORTAINER_STACK": "a stack name",
     "PORTAINER_URL": "the URL half, plain by `portainer.target_roles`",
@@ -742,8 +744,10 @@ UNREDACTED: dict[tuple[str, str], str] = {
     # si#930: the throwaway project the editor's aggregate is rendered in, from firn.toml names and folders
     ("simplon.tasks.firnaggregate", "stage"): _GENERATED,
     # si#1128: digests and folder names
-    ("simplon.tasks.firnaggregate", "build"): _RECORD,
+    ("simplon.tasks.firnaggregate", "_ruled"): _RECORD,
     # si#1328: a diagram cut out of the product's own .puml or .adoc file
+    # si#1485: the `gradle` firn starts on a Mac, paths alone
+    ("simplon.tasks.firnhost", "build"): _GENERATED,
     ("simplon.tasks.plantuml", "stage"): _GENERATED,
     # si#1440: the names of the documents, for the script in the container; `attributes` are what a manifest shows anyone
     ("simplon.tasks.asciidoc", "check"): _RECORD,

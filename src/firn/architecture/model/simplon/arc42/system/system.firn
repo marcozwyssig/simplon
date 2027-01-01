@@ -1071,6 +1071,9 @@ tasks_code typeOf ComponentCode {
   module m_tasks_firnprojects typeOf Module {
     path = "tasks.firnprojects"
   }
+  module m_tasks_firnhost typeOf Module {
+    path = "tasks.firnhost"
+  }
   module m_tasks_library typeOf Module {
     path = "tasks.library"
   }

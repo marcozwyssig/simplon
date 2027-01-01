@@ -1094,7 +1094,10 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
     image older than firn-builder v0.27.1 has no `--only` and is refused by name before anything runs, and
     so is an image whose tag does not read as `firn-builder:vX.Y.Z` (a digest alone, another repository,
     `latest`), since whether it carries `--only` cannot be told; a workspace that does not list `editor`
-    is firn's own E535, which the build names. The runtime gate is then skipped, `--firn-runtime` is
+    is firn's own E535, which the build names. **On a Mac with Apple silicon** the build runs on the Mac itself (si#1485), since
+    the image's binary is a Linux one: it needs firn-builder v0.29.0 or later, a JDK with native-image named by `GRAALVM_HOME`, Xcode's
+    command line tools, Gradle and docker, and names all that is missing in one run. A Mac with an Intel chip and Windows have no
+    build, and in the kernel's container on a Mac `DELIVERY_ROUTE=venv` is the way. The runtime gate is then skipped, `--firn-runtime` is
     ignored with a line saying so, and the workspace names `editor/build/firn/firn` and its `lsp.args` at
     once; it stays failed, naming the build, until the binary is there. It also fails, each naming the way
     out, for a `firn.toml` that cannot be read, no `firn-workspace.toml`, a firn pin older than v0.21.0, a

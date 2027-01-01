@@ -35,10 +35,11 @@ from pathlib import Path
 
 import typer
 
-from simplon.adapters import docker, hostpath
+from simplon.adapters import docker, firnrelease, hostinstall, hostpath
 from simplon.kernel import log
+from simplon.kernel.run import Result
 from simplon.manifest import context, layout, outputs, treeform, yamlwords
-from simplon.tasks import buildcopy, firneditor, firngen, generated, gitops, imagefile, profiles, toolchain
+from simplon.tasks import buildcopy, firneditor, firngen, firnhost, generated, gitops, imagefile, profiles, toolchain
 from simplon.tasks.hostnative import FOREIGN
 
 #: The aggregate's folder at the product root (D1, fixed: no manifest key, one consumer and no collision).
@@ -535,6 +536,9 @@ def stale(artifact: str, root: Path) -> str:
         said = json.loads(record.read_text(encoding="utf-8"))
         if said["binary"] != _sha256(root / BINARY):
             return "it is not the file the last build left"
+        other = firnhost.foreign(root / BINARY, "Linux")
+        if other:
+            return f"it is a {other} binary, and an image runs Linux ones: build the image on Linux, or in CI"
         now, then = _built_over(root), dict(said["projects"])
     except (OSError, ValueError, KeyError, TypeError) as e:
         return f"could not tell what it was built from ({type(e).__name__}: {e})"
@@ -571,6 +575,8 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
     root's own path all the same, so `lsp.args` names the paths it names elsewhere; the directory of `BINARY` and
     `ARGUMENTS` comes back.
 
+    ON macOS WITH APPLE SILICON it builds on the host (si#1485, `tasks.firnhost`): the image's binary is a Linux one.
+
     `file` is the file artifact the binary is (si#1128, bound with `produces:`). Then `SOURCES` says what it was built
     from, read before the build, so an edit made while it runs makes the binary stale and not current.
     """
@@ -585,7 +591,7 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
         return 1
     if firngen.no_limit(where, timeout):
         return 1
-    why = only_refusal(image)
+    why = only_refusal(image) or firnhost.refusal()
     if why:
         log.error(f"{where}: {why} (simplon's verdict, rc 1)")
         return 1
@@ -595,12 +601,15 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
         log.error(f"{where}: {e} (simplon's verdict, rc 1)")
         return 1
     (root / SOURCES).unlink(missing_ok=True)
+    argv = ["projects", "run", "binary", "--only", AGGREGATE, *(["--jobs", str(jobs)] if jobs else [])]
     same = hostpath.translate(root)
     try:
+        if firnhost.native():
+            on_host = _on_host(where, root, image, argv, timeout)
+            return 1 if on_host is None else _ruled(where, root, on_host, timeout, projects)
         with buildcopy.tree(where, [posixpath.dirname(BINARY)]) as tree:
             got = toolchain.invocation(where, image=image,
-                                       argv=["firn", "projects", "run", "binary", "--only", AGGREGATE,
-                                             *(["--jobs", str(jobs)] if jobs else [])],
+                                       argv=["firn", *argv],
                                        workdir=same, env=None, caches=None, network=network or "none", cwd=None,
                                        extra=[], tree=tree.root)
             if got is None:
@@ -613,6 +622,30 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
     except ValueError as refused:
         log.error(f"{refused} (simplon's verdict, rc 1)")
         return 1
+    return _ruled(where, root, result, timeout, projects)
+
+
+def _on_host(where: str, root: Path, image: str, argv: list[str], timeout: int) -> Result | None:
+    """`build` on macOS (si#1485); None, said, when nothing ran. Not in a job that can publish: there a build runs in a
+    throwaway copy mounted at the root's own path, and a host has no mount."""
+    if buildcopy.wanted():
+        log.error(f"{where}: in a job that can publish, a build runs in a throwaway copy of the tree, which needs the "
+                  f"builder image; run this in a job on Linux")
+        return None
+    tag = _builder_tag(image)
+    if (_version(tag) or ()) < firnhost.SINCE:
+        since = "v" + ".".join(map(str, firnhost.SINCE))
+        log.error(f"{where}: a build on macOS needs {BUILDER_REPOSITORY}:{since} or later, and {image} is older")
+        return None
+    outcome, firn = firneditor._local_gate(tag, lambda: firnrelease.read(tag))
+    if firn is None:
+        log.error(f"{where}: firn {tag} for this machine: {outcome.detail}")
+        return None
+    return firnhost.build(where, root, image, tag, firn, argv, timeout)
+
+
+def _ruled(where: str, root: Path, result: Result, timeout: int, projects: Mapping[str, Mapping[str, str]]) -> int:
+    """What `build` makes of firn's run, wherever it ran."""
     if firngen.past_limit(where, "firn projects run binary", result, timeout):
         return 1
     if result.rc != 0:
@@ -623,6 +656,11 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
         return result.rc
     if not (root / BINARY).is_file():
         log.error(f"{where}: firn was green and left no {BINARY} (simplon's verdict, rc 1)")
+        return 1
+    other = firnhost.foreign(root / BINARY, hostinstall.host_system(os.environ))
+    if other:
+        log.error(f"{where}: {BINARY} is a {other} binary, which the editor on this machine cannot start (simplon's "
+                  f"verdict, rc 1)")
         return 1
     if projects:
         (root / SOURCES).write_text(json.dumps({"binary": _sha256(root / BINARY), "projects": projects}, indent=2) + "\n",

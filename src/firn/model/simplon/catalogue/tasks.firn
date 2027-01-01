@@ -2507,7 +2507,7 @@ build_editor_binary typeOf simplon.pipeline.Command {
   key = "build:editor-binary"
   body = "simplon.tasks.firnaggregate:build"
   help = "Build the firn editor's product binary"
-  details = "editor/build/firn/firn, over every project with Java functions, built in firn-builder with `--only editor`."
+  details = "editor/build/firn/firn, over every project with Java functions, built in firn-builder with `--only editor`, on a Mac with Apple silicon on the host."
   unattended = true
   params p_image typeOf simplon.pipeline.CommandParam {
     key = "image"

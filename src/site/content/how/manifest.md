@@ -4984,7 +4984,7 @@ What a command's `env:` refuses at load, on either route:
 
 - a name that is not an environment variable name (a letter or `_`, then letters, digits and `_`);
 - a name the launcher sets on the kernel's container itself - `HOME`, `PYTHONPATH`, `PYTHONUSERBASE`,
-  `DELIVERY_ROUTE`, `DELIVERY_HOST_ROOT`, `DELIVERY_MOUNT_ROOT`, `DELIVERY_ENV_PASS`, `DELIVERY_FORWARDED`,
+  `DELIVERY_ROUTE`, `DELIVERY_HOST_ROOT`, `DELIVERY_HOST_SYSTEM`, `DELIVERY_MOUNT_ROOT`, `DELIVERY_ENV_PASS`, `DELIVERY_FORWARDED`,
   `DELIVERY_DIST_CACHE` and anything in
   `LAUNCH_*`. The list is read off the launcher templates, and forwarding your host's value over one of
   them would break the container;

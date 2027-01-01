@@ -37,6 +37,9 @@ have the same name no longer look alike, and the search leaves out each folder's
 **The job that starts a rollout after a release only does that** (si#1489). On a runner of your own it also ran the disk steps, without a checkout: with whatever the last job had
 left in the workspace, or red where there was nothing. `support github workflows` writes the corrected job.
 
+**The firn editor works on a Mac for a product with Java functions** (si#1485). `build:editor-binary` builds its binary on a Mac with Apple silicon itself, and
+`support install` no longer refuses there ([what it needs](../../with-what/phases/)). A Linux binary left from an earlier build is named and not handed to the editor. Nothing changes on Linux.
+
 **A firn library may come as several jars** (si#1457). `build:model`, `build:model-decorate`, `test:model`, `test:model-verify`, `test:model-format`, `support:firn-fmt` and
 `support:firn-regions-move` take `libraries`, a `kind: directory` artifact, and hand firn every library in it ([how](../../how/manifest/#the-metamodel-for-a-firn-project-that-builds-on-it)).
 `library` with one jar works as before.

@@ -709,12 +709,34 @@ def test_the_aggregates_files_missing_is_failed_naming_the_generator(tmp_path):
     assert out.state is State.FAILED and "editor/.gitignore missing: no command places support:firn-editor" in out.detail
 
 
-def test_a_host_firn_has_no_builder_for_is_no_route(tmp_path, monkeypatch):
+@pytest.mark.parametrize("system, machine, route, said", [
+    ("Windows", "AMD64", "", "this is Windows"),
+    ("Darwin", "x86_64", "", "Apple silicon (arm64) alone"),
+    ("Linux", "x86_64", "inside", "DELIVERY_ROUTE=venv"),
+], ids=["windows", "intel-mac", "container-on-a-mac"])
+def test_a_host_the_binary_cannot_be_built_on_is_no_route(tmp_path, monkeypatch, system, machine, route, said):
     _aggregate_tree(tmp_path)
     with monkeypatch.context() as scoped:
-        scoped.setattr(firneditor.platform, "system", lambda: "Darwin")
+        scoped.setattr("platform.system", lambda: system)
+        scoped.setattr("platform.machine", lambda: machine)
+        if route:
+            scoped.setenv("DELIVERY_ROUTE", route)
+            scoped.setenv("DELIVERY_HOST_SYSTEM", "Darwin")
         out = _aggregate(tmp_path)
-    assert out.state is State.NO_ROUTE and "firn#1133" in out.detail
+    assert out.state is State.NO_ROUTE and said in out.detail, out.detail
+
+
+@pytest.mark.parametrize("head, state", [(b"\x7fELF", State.FAILED), (b"\xcf\xfa\xed\xfe", State.INSTALLED)],
+                         ids=["linux-binary", "macos-binary"])
+def test_on_a_mac_the_editor_takes_a_macos_binary_alone(tmp_path, monkeypatch, head, state):
+    _aggregate_tree(tmp_path)
+    (tmp_path / firnaggregate.BINARY).write_bytes(head + b"rest")
+    with monkeypatch.context() as scoped:
+        scoped.setattr("platform.system", lambda: "Darwin")
+        scoped.setattr("platform.machine", lambda: "arm64")
+        out = _aggregate(tmp_path)
+    assert out.state is state, out.detail
+    assert state is State.INSTALLED or "is a Linux binary and does not start here; build it with" in out.detail
 
 
 def test_where_drift_is_checked_is_a_note_and_a_broken_generated_section_fails(tmp_path):

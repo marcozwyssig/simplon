@@ -15,7 +15,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import platform
 import re
 import shlex
 import shutil
@@ -29,7 +28,7 @@ from simplon.adapters import firnrelease, hostinstall, tools
 from simplon.kernel import limits, log
 from simplon.kernel.run import run
 from simplon.manifest import context
-from simplon.tasks import firnaggregate, gitops
+from simplon.tasks import firnaggregate, firnhost, gitops
 
 RUNTIMES = ("local", "docker")
 EDITORS = ("code", "none")
@@ -386,10 +385,9 @@ def aggregate_gate(root: Path, product: str, data: Mapping[str, object], source:
     aggregate's product binary and argument file. The settings are written as soon as the aggregate's files
     are there (O3), and the gate stays FAILED until the binary is built: a missing binary is not green."""
     root = Path(root)
-    if platform.system() != "Linux":
-        return hostinstall.Outcome(hostinstall.State.NO_ROUTE,
-                                   f"the editor's product binary is a Linux binary built in firn-builder, and firn "
-                                   f"has no native builder for {platform.system()} yet (firn#1133, firn#1136)")
+    no_route = firnhost.refusal()
+    if no_route:
+        return hostinstall.Outcome(hostinstall.State.NO_ROUTE, no_route)
     why = firnaggregate.refusal(root, found, folders, workspace is not None)
     if why:
         return hostinstall.Outcome(hostinstall.State.FAILED, why)
@@ -419,11 +417,13 @@ def aggregate_gate(root: Path, product: str, data: Mapping[str, object], source:
                                                 "firn.argumentFile": firnaggregate.ARGUMENTS})
     if hostinstall.rc(written):
         return written
-    if not (root / firnaggregate.BINARY).is_file():
+    other = firnhost.foreign(root / firnaggregate.BINARY, hostinstall.host_system(os.environ))
+    if other or not (root / firnaggregate.BINARY).is_file():
+        why = f"which is a {other} binary and does not start here" if other else "which is not built yet"
         how = (f"build it with {' or '.join(f'`./{product}.sh {where}`' for where, _ in builders)}"
                if builders else firnaggregate.NO_BUILDER)
         return hostinstall.Outcome(hostinstall.State.FAILED,
-                                   f"{written.detail} names {firnaggregate.BINARY}, which is not built yet; {how}. "
+                                   f"{written.detail} names {firnaggregate.BINARY}, {why}; {how}. "
                                    f"The editor starts its server when the build writes it")
     if not (root / firnaggregate.ARGUMENTS).is_file():
         return hostinstall.Outcome(hostinstall.State.FAILED,
