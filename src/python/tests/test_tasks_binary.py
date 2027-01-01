@@ -197,13 +197,13 @@ def test_a_tool_this_kernel_does_not_run_is_refused_by_name(product, capsys):
     root = product(script=WRITES)
 
     # act
-    rc = hostnative.build(name="tool", tool="cmake", target="all")
+    rc = hostnative.build(name="tool", tool="make", target="all")
 
     # assert
     assert rc == 1
     assert not (root / "called").exists()
     said = capsys.readouterr()
-    assert "`tool: cmake` is no toolchain this kernel runs; the toolchains are gradle" in said.out + said.err
+    assert "`tool: make` is no toolchain this kernel runs; the toolchains are gradle, cmake, dotnet" in said.out + said.err
 
 
 def test_no_wrapper_and_no_gradle_on_the_path_is_red_and_says_so(product, monkeypatch, capsys):

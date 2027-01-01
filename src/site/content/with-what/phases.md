@@ -985,7 +985,7 @@ only be placed under that group, and a toolchain is needed by `build` AND `test`
 where half its callers live.
 
 **What a product brings itself.** The name of the toolchain and the argv: `toolchain: java` brings the kernel's image for the
-language and the settings it needs ([how](../../how/manifest/#a-build-in-a-toolchain-of-the-kernels)). `support toolchain
+language and the settings it needs ([how](../../how/manifest/#a-build-in-a-toolchain-by-name)). `support toolchain
 <language>` writes ready-made commands into the manifest, and the product owns them from then on. The image behind the name is
 the kernel's and moves with it; `image:` beside the name is the product's own pin.
 
