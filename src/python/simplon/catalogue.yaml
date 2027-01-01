@@ -297,6 +297,7 @@ commands:
       binary: { help: "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
       library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
+      libraries: { help: "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)" }
   test:model-format:
     help: "Check that the firn model is formatted as firn fmt would"
     unattended: true
@@ -308,6 +309,7 @@ commands:
       network: { help: "the docker network firn runs on ('none' for no networking)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
       library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
+      libraries: { help: "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)" }
   test:model-verify:
     help: "Check that the committed files are what firn gen writes\n\nWrites nothing. Finds what test:generated does not: a generated file no generated: entry names, one no template produces any more, and a model or template file firn fmt would change. test:generated runs each entry's command and also finds drift in what firn does not write, and files git does not track."
     unattended: true
@@ -320,6 +322,7 @@ commands:
       binary: { help: "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
       library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
+      libraries: { help: "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)" }
       expect_output: { help: "this project generates files: red when firn compared 0 output files or its count cannot be read (default false)" }
   test:model-projects:
     help: "Check every firn project of the repository\n\nRuns the steps in each project firn-workspace.toml lists, dependencies first, with one verdict per project. A project whose dependency failed is skipped, and the run is red. No project is red too."
@@ -393,6 +396,7 @@ commands:
       network: { help: "the docker network firn runs on ('none' for no networking)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
       library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
+      libraries: { help: "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)" }
   support:firn-regions-move:
     help: "Move hand-written regions after a rename in the firn model\n\nRuns firn regions move: each protected region of a file no template produces any more goes into the file that replaces it, and the old file is deleted. A refused pair changes nothing."
     unattended: true
@@ -405,6 +409,7 @@ commands:
       pairs: { help: "<old>=<new>, once for each move: the file firn gen keeps and the file that replaces it, relative to cwd; without it the kept files are only listed, red when there is one" }
       check: { help: "list what would move and write nothing; red (4) when something would" }
       library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
+      libraries: { help: "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)" }
   support:environments:
     help: "List the environments and the backend each targets\n\nMarks the active one."
     unattended: true
@@ -678,6 +683,7 @@ commands:
       binary: { help: "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
       library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
+      libraries: { help: "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)" }
   build:model-binary:
     help: "Build this product's own firn and run it once\n\nIts Java functions included, built in firn-builder."
     unattended: true
@@ -726,6 +732,7 @@ commands:
       binary: { help: "the firn that runs, below cwd (default build/firn/firn); empty for the image's own, when it was built with every function the model calls" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
       library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
+      libraries: { help: "a directory of library jars the project builds on, all of them handed to firn as -cp; red when it holds no firn library (normally bound with `consumes:`)" }
   deploy:carrier:
     help: "Set up the machine and Portainer for this environment\n\nMakes the machine first, then the Portainer on it."
     unattended: true
@@ -1077,4 +1084,4 @@ commands:
       inputs: { help: "files and directories the output is made from: nothing runs when they, the image and the line are as at the last green run and the declared output is there" }
       prepare: { help: "`{ argv: [...], inputs: [...], makes: [...] }`: a line for the same container that runs first when its inputs changed or what it makes is not there" }
       tools: { help: "programs the image has to have; without one the command is refused by name before it starts" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,863199928ad29a20]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,d3a5bf116534c0b4]

@@ -1345,6 +1345,26 @@ library, not only simplon's. A jar that is not there, or is no firn library, is 
 itself skips such a jar in silence and then reports each name it cannot resolve. These commands do not compare the jar with
 the installed kernel; `test:manifest-model` does.
 
+A library delivered as several jars lies in a directory (si#1457). Gradle fills it with a `Sync` of the runtime classpath, which
+brings each jar at the version its BOM names. The same seven commands take that directory as `libraries`, and firn gets
+every firn library in it:
+
+```yaml
+artifacts:
+  libraries: { kind: directory, path: build/libraries }
+ci:
+  build:
+    tasks:
+      model:
+        command: "build:model"
+        with: { image: "ghcr.io/marcozwyssig/firn:v0.34.0" }
+        consumes: { libraries: libraries }
+```
+
+A jar that cannot be read is red and named, and so is a directory without a firn library. A jar in it that is no firn
+library, such as a dependency of one, is named and left out. Which version a jar has is not compared: that is the BOM's
+part. `build:model-binary` does not take the directory, since the product's own Gradle build resolves the jars there.
+
 **What firn says about a file outside the product is counted, not shown** (si#1418). A project can build on a library inside
 the pinned image, and firn's diagnostics about it quote its lines. If that library is private and the product's CI log
 is public, they do not belong there, and nobody can act on them in this checkout. So these commands say

@@ -34,7 +34,7 @@ from itertools import groupby
 from pathlib import Path
 
 from simplon.adapters import hostinstall
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.kernel.run import Result
 
 SHOW_ENV = "DELIVERY_FIRN_DEPENDENCIES"
@@ -278,13 +278,13 @@ def _say(where: str, held: Counter[str], env: Mapping[str, str] | None = None) -
                  f"({hostinstall.ci_variable(env)}=true)")
 
 
-def screen(where: str, result: Result, cwd: str, workdir: str, root: Path, library: str,
+def screen(where: str, result: Result, cwd: str, workdir: str, root: Path, library: bool,
            env: Mapping[str, str] | None = None) -> Result:
     """`result` without what firn said about files outside `root`, which is mounted at `workdir`; what was held back is
-    counted on one line. `library`: the jar the run was given, whose text is not the product's either."""
+    counted on one line. `library`: the run was given a library as a jar, whose text is not the product's either."""
     if shows(env):
         return result
-    held = _Screen(cwd, workdir, root / cwd, bool(library) or builds_on_outside(root, cwd))
+    held = _Screen(cwd, workdir, root / cwd, library or builds_on_outside(root, cwd))
     dockers = result.rc in _DOCKERS
     out, err = held.report(result.out), held.text(result.err, dockers=dockers)
     _say(where, held.held, env)
@@ -342,4 +342,4 @@ def project_log(path: Path, folder: str, step: str, workdir: str, root: Path) ->
     if of.outside and path.is_file():
         text = path.read_text(encoding="utf-8", errors="replace")
         if (clean := of.text(text)) != text:
-            path.write_text(clean, encoding="utf-8")
+            path.write_text(secrets.redact(clean), encoding="utf-8")

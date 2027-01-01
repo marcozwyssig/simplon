@@ -1424,6 +1424,82 @@ def test_a_library_whose_path_holds_the_separator_is_one_entry(ran, tmp_path):
     assert calls[0]["argv"][-2:] == ["--classpath-entry", "/workspace/build/a:b/shop.jar"]
 
 
+# --- si#1457: a library delivered as several jars, in one directory ---------------------------------------
+
+SEVERAL = ENTRY + "  libs: { kind: directory, path: build/libraries }\n"
+TAKES_SEVERAL = {k: t for k, t in FIRN_TASKS.items() if k != "build:model-binary"}
+
+
+def _several(root):
+    (root / "sample.yaml").write_text(SEVERAL)
+    return [_library(root, f"build/libraries/{name}.jar") for name in ("b", "a")]
+
+
+@pytest.mark.parametrize("task", TAKES_SEVERAL.values(), ids=TAKES_SEVERAL.keys())
+def test_every_library_of_a_directory_reaches_firn_on_its_classpath(ran, tmp_path, capfd, task):
+    # arrange: two libraries, and a dependency of theirs that is none
+    calls, _ = ran
+    _binary(tmp_path)
+    _several(tmp_path)
+    with zipfile.ZipFile(tmp_path / "build/libraries/other.jar", "w") as archive:
+        archive.writestr("x.class", "")
+
+    # act
+    task(_Ctx(), image="firn:v0.27.1", cwd="src", libraries="libs")
+
+    # assert
+    assert calls[0]["argv"][-2:] == ["-cp", "/workspace/build/libraries/a.jar:/workspace/build/libraries/b.jar"]
+    assert "does not read it: build/libraries/other.jar" in "".join(capfd.readouterr())
+
+
+def test_one_jar_and_a_directory_of_them_are_handed_over_together(ran, tmp_path):
+    calls, _ = ran
+    _several(tmp_path)
+    _library(tmp_path)
+
+    assert firngen.validate(_Ctx(), image="firn:v0.27.1", library="shop", libraries="libs") == 0
+    assert calls[0]["argv"][-1] == ("/workspace/build/lib/shop.jar:/workspace/build/libraries/a.jar:"
+                                    "/workspace/build/libraries/b.jar")
+
+
+def test_a_directory_whose_path_holds_the_separator_gives_one_entry_for_each_jar(ran, tmp_path):
+    calls, _ = ran
+    (tmp_path / "sample.yaml").write_text(SEVERAL.replace("build/libraries", "'build/a:b'"))
+    for name in "ab":
+        _library(tmp_path, f"build/a:b/{name}.jar")
+
+    assert firngen.validate(_Ctx(), image="firn:v0.27.1", libraries="libs") == 0
+    assert calls[0]["argv"][-4:] == ["--classpath-entry", "/workspace/build/a:b/a.jar",
+                                     "--classpath-entry", "/workspace/build/a:b/b.jar"]
+
+
+def _marker(jar, text):
+    with zipfile.ZipFile(jar, "w") as archive:
+        archive.writestr(firngen.MARKER, text)
+
+
+@pytest.mark.parametrize("write, said", [
+    (lambda jars: jars[0].write_text("no zip"), "b.jar cannot be read"),
+    (lambda jars: _marker(jars[0], "name = "), "b.jar cannot be read as a firn library"),
+    (lambda jars: [zipfile.ZipFile(jar, "w").close() for jar in jars], "build/libraries holds no firn library"),
+    (lambda jars: [jar.unlink() for jar in jars], "build/libraries holds no firn library"),
+    (lambda jars: shutil.rmtree(jars[0].parent), "build/libraries is not there"),
+], ids=["no-zip", "broken-description", "no-library", "empty", "absent"])
+@pytest.mark.parametrize("task", TAKES_SEVERAL.values(), ids=TAKES_SEVERAL.keys())
+def test_a_directory_without_a_usable_library_is_named_and_starts_nothing(ran, tmp_path, capsys, task, write, said):
+    # arrange
+    calls, _ = ran
+    _binary(tmp_path)
+    write(_several(tmp_path))
+
+    # act
+    rc = task(_Ctx(), image="firn:v0.27.1", cwd="src", libraries="libs")
+
+    # assert
+    assert rc == 1 and calls == []
+    assert said in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("binding, said", [
     ("", "support firn tidy --library shop` and commit"),
     (", consumes: { library: shop }", "support firn tidy` and commit"),

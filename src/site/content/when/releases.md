@@ -37,6 +37,10 @@ have the same name no longer look alike, and the search leaves out each folder's
 **The job that starts a rollout after a release only does that** (si#1489). On a runner of your own it also ran the disk steps, without a checkout: with whatever the last job had
 left in the workspace, or red where there was nothing. `support github workflows` writes the corrected job.
 
+**A firn library may come as several jars** (si#1457). `build:model`, `build:model-decorate`, `test:model`, `test:model-verify`, `test:model-format`, `support:firn-fmt` and
+`support:firn-regions-move` take `libraries`, a `kind: directory` artifact, and hand firn every library in it ([how](../../how/manifest/#the-metamodel-for-a-firn-project-that-builds-on-it)).
+`library` with one jar works as before.
+
 **No firn command quotes a library outside the product** (si#1450). `build:model-projects`, `test:model-projects` and `build:model-binary` now count what firn says about such a library, as
 the other commands have done since 0.99.0, and the logs in `build/firn/projects/` are without its text. For a project that builds on one, the output comes at the end of the run.
 `DELIVERY_FIRN_DEPENDENCIES=show` shows all of it on your own machine.
