@@ -2,7 +2,7 @@
 `gradle`, `native-image` and firn are scripts. What a real one does is measured on the ticket."""
 from __future__ import annotations
 
-import os
+import shutil
 import types
 from pathlib import Path
 
@@ -50,7 +50,10 @@ def mac(tmp_path, monkeypatch):
     firn = _script(host / "firn", f'echo "$@" > "{host}/firn.txt"\npwd >> "{host}/firn.txt"\ngradle --offline firnBinary\n'
                                   f'mkdir -p editor/build/firn\nprintf "$(cat "{host}/head")" > editor/build/firn/firn\n')
     (host / "head").write_text(r"\317\372\355\376")
-    monkeypatch.setenv("PATH", f"{host / 'bin'}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    # the PATH is this Mac's alone: a machine of GitHub has a Gradle of its own in /usr/bin
+    for tool in ("cat", "cp", "mkdir"):
+        (host / "bin" / tool).symlink_to(str(shutil.which(tool)))
+    monkeypatch.setenv("PATH", str(host / "bin"))
     monkeypatch.setenv("GRAALVM_HOME", str(graal))
     monkeypatch.setattr(firnhost.docker, "reachable", lambda: True)
     monkeypatch.setattr(firnaggregate.firneditor, "_local_gate", lambda tag, read: (
