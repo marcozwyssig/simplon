@@ -858,7 +858,8 @@ REHEARSED_WITH_A_TOKEN: frozenset[str] = frozenset(
 #: si#1284 (Marco, 2026-12-22): of those, the ones the `release` JOB rehearses on a dispatch dry run, beside the real
 #: step it skips. That job holds the run's token already, and the command's dry run only reads the registry with it. A
 #: promotion job still rehearses none of them (si#916). The other four ask about a tag and a draft the same
-#: dispatch does not make; whether the job should rehearse them too is not decided.
+#: dispatch does not make. Of them `release:github-publish` is rehearsed there where the release carries documents or a
+#: report (si#1476, `_carrying`); whether the job should rehearse the rest too is not decided.
 REHEARSED_IN_THE_RELEASE_JOB: frozenset[str] = frozenset({"release:maven", "release:nuget"})
 #: si#1300 (Marco, 2026-12-22): the step after the rehearsed `test:homebrew-binary-formula` that names in the run's
 #: summary what the rehearsal did not check. A step and not the command's own line: on the container route the kernel
