@@ -126,6 +126,7 @@ def test_the_report_on_a_release_is_the_one_allure_rendered_and_it_opens(monkeyp
     (level / "TEST-a.xml").write_text('<testsuite name="A"><testcase classname="A" name="x"/></testsuite>', encoding="utf-8")
     (level / runreport.RECORD).write_text(json.dumps(
         {"slug": "test-unit", "heading": "unit", "state": "passed", "line": "passed", "cases": 1, "started": 1}), encoding="utf-8")
+    monkeypatch.setattr(gitops, "ROOT", tmp_path)
     monkeypatch.setattr(gitops, "remote_tag_commit", lambda name: "a" * 40)
     monkeypatch.setattr(gitops, "remote_tags", lambda: ["v1.0.0"])
     shared = githubstandin.state(repo={"full_name": githubstandin.REPO, "visibility": "private"})

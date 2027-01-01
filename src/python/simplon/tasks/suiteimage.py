@@ -32,6 +32,7 @@ from simplon.kernel import limits, log
 from simplon.kernel.run import Result, run
 from simplon.manifest import context, launcherenv, testlevels
 from simplon.model.work import Task
+from simplon.tasks import gitops
 
 HOST = testlevels.HOST
 WAY_OUT = "To run it with this machine's python3 instead, write `image: host` in the task's `with:`"
@@ -192,7 +193,7 @@ class Box:
         places = {str(path): "" for path in self._places()}
         if (self.root / ".git").is_file():
             # A linked worktree: its history is in the main checkout's `.git`.
-            asked = run(["git", "-C", str(self.root), "rev-parse", "--path-format=absolute", "--git-common-dir"])
+            asked = gitops.git(self.root, "rev-parse", "--path-format=absolute", "--git-common-dir")
             if asked.ok and not Path(asked.out.strip()).is_relative_to(self.root.resolve()):
                 places[asked.out.strip()] = ":ro"
         return [word for path, mode in places.items() for word in ("-v", f"{hostpath.translate(path)}:{path}{mode}")]
