@@ -48,6 +48,22 @@ template BlockData {
     }
     |)
     |
+    |#: (interface, its module, its class, the component that offers it), and (interface, a component that uses it).
+    |INTERFACES: tuple[tuple[str, str, str, str], ...] = (
+    for i : `simplon.arc42.Interface` {
+      |    ("${i.name}", "<<for m : i.module>>${m.path}<<end>>", "${i.class_name}", "<<for o : i.-contract>>${o.-ports_Out.simpleName()}<<end>>"),
+    }
+    |)
+    |INTERFACE_USES: tuple[tuple[str, str], ...] = (
+    for i : `simplon.arc42.Interface` {
+      for o : i.-contract {
+        for u : o.-port_Provider {
+          |    ("${i.name}", "${u.-ports_In.simpleName()}"),
+        }
+      }
+    }
+    |)
+    |
     |#: The commands that are filters in the runtime view and the artifacts that are pipes, in the page's order.
     |FILTERS: tuple[str, ...] = (
     for v : `simplon.arc42.PipelineView` {
@@ -132,6 +148,19 @@ template BlockPage {
       }
       if c.component.simpleName() != "tasks" {
         |<<for m : c.module sep ", ">>`${m.path}`<<end>>
+      }
+    }
+    |
+    |## Interfaces
+    |
+    |What a component offers others as a seam. Every other import between two components is a dependency, and the whole document draws
+    |both.
+    |
+    || Interface | Offered by | Used by | Class | What it is |
+    ||---|---|---|---|---|
+    for i : `simplon.arc42.Interface` {
+      for o : i.-contract {
+        || ${i.name} | `${o.-ports_Out.simpleName()}` | <<for u : o.-port_Provider sep ", ">>`${u.-ports_In.simpleName()}`<<end>> | `<<for m : i.module>>${m.path}<<end>>.${i.class_name}` | ${i.descriptions} |
       }
     }
     |

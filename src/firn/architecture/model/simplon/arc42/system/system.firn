@@ -24,6 +24,7 @@ import cleon.architecturemethods.arc42.metamodel.spec._09_concepts.software.arch
 import cleon.architecturemethods.arc42.metamodel.spec._10_design_decisions.*
 import cleon.common.language.metamodel.spec.language_settings.*
 import cleon.modelinglanguages.uml.metamodel.spec.structural.components.*
+import cleon.modelinglanguages.uml.metamodel.spec.structural.components.ports.*
 import simplon.arc42.*
 import simplon.arc42.patterns.*
 
@@ -121,6 +122,9 @@ It is not a CI system: it has no server and schedules nothing, and a workflow ca
       components model typeOf ComponentByTemplate {
         componentTemplate = Microkernel.Core
         descriptions = "The vocabulary a pipeline is said in: the task and command base classes, the artifact schema and the carrier spec. It imports nothing outside itself."
+        ports_Out Command typeOf Port_Provider {
+          contract = Command_contract
+        }
       }
       components manifest typeOf ComponentByTemplate {
         componentTemplate = Microkernel.Core
@@ -130,6 +134,12 @@ It is not a CI system: it has no server and schedules nothing, and a workflow ca
         }
         depends typeOf AbstractComponentDependency {
           cmp = model
+        }
+        ports_Out Manifest typeOf Port_Provider {
+          contract = Manifest_contract
+        }
+        ports_In Uses_Command typeOf Port_Required {
+          port_Provider = model.Command
         }
       }
       components adapters typeOf ComponentByTemplate {
@@ -159,6 +169,12 @@ It is not a CI system: it has no server and schedules nothing, and a workflow ca
         depends typeOf AbstractComponentDependency {
           cmp = manifest
         }
+        ports_Out Backend typeOf Port_Provider {
+          contract = Backend_contract
+        }
+        ports_In Uses_Manifest typeOf Port_Required {
+          port_Provider = manifest.Manifest
+        }
       }
       components tasks typeOf ComponentByTemplate {
         componentTemplate = Microkernel.PlugIn
@@ -174,6 +190,15 @@ It is not a CI system: it has no server and schedules nothing, and a workflow ca
         }
         depends typeOf AbstractComponentDependency {
           cmp = adapters
+        }
+        ports_In Uses_Command typeOf Port_Required {
+          port_Provider = model.Command
+        }
+        ports_In Uses_Manifest typeOf Port_Required {
+          port_Provider = manifest.Manifest
+        }
+        ports_In Uses_Backend typeOf Port_Required {
+          port_Provider = adapters.Backend
         }
       }
       components cli typeOf ComponentByTemplate {
@@ -196,6 +221,12 @@ It is not a CI system: it has no server and schedules nothing, and a workflow ca
         }
         depends typeOf AbstractComponentDependency {
           cmp = ui
+        }
+        ports_In Uses_Command typeOf Port_Required {
+          port_Provider = model.Command
+        }
+        ports_In Uses_Manifest typeOf Port_Required {
+          port_Provider = manifest.Manifest
         }
       }
       components ui typeOf ComponentByTemplate {
@@ -543,6 +574,32 @@ It is not a CI system: it has no server and schedules nothing, and a workflow ca
       }
     }
   }
+}
+
+// The interfaces of the microkernel (si#451). The test holds each to the class it names and to the blocks that import its module.
+Command_contract typeOf Interface {
+  name = "Command"
+  descriptions = "What every command is: its coordinate, its parameters and its body. Its ports say which kinds of artifacts it takes and gives."
+  protocol = InProcess
+  module = model_code.m_model_work
+  class_name = "Command"
+}
+
+Manifest_contract typeOf Interface {
+  name = "Manifest"
+  descriptions = "What the product says: its data reaches a command through this one reader and never through an import."
+  format = "YAML or a firn model"
+  protocol = InProcess
+  module = manifest_code.m_manifest_context
+  class_name = "ProductContext"
+}
+
+Backend_contract typeOf Interface {
+  name = "Deploy backend"
+  descriptions = "How an environment is deployed, taken down and asked for its state. A product can bring one of its own."
+  protocol = InProcess
+  module = adapters_code.m_adapters_backend
+  class_name = "Backend"
 }
 
 e_init typeOf Excluded {

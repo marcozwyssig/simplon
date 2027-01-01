@@ -4,6 +4,7 @@ package simplon.arc42
 import cleon.architecturemethods.arc42.metamodel.spec._07_deployment_view.test.*
 import cleon.architecturemethods.arc42.metamodel.spec._09_concepts.software.architecture_and_design_patterns.architecture_pattern.*
 import cleon.architecturemethods.arc42.metamodel.spec._10_design_decisions.*
+import cleon.modelinglanguages.uml.metamodel.spec.structural.components.ports.*
 import cleon.modelinglanguages.uml.metamodel.spec.structural.packages.*
 import firn.core.selector.element.*
 import simplon.arc42.patterns.*
@@ -97,6 +98,22 @@ ComponentCode typeOf Class extends NamedResource {
     range = Module
     subjectCardinality = 0..N
     objectCardinality = 0..1
+  }
+}
+
+// What a building block offers others (si#451): a class of its code. A port of the block carries it, and a block that uses it has a
+// port that names that one, so the document draws both ends. Only the seams of the microkernel are interfaces; every other import
+// is a dependency of the block.
+Interface typeOf Class extends Contract {
+  property module typeOf Association {
+    range = Module
+    subjectCardinality = 1..1
+    objectCardinality = 0..N
+  }
+  // The class in that module.
+  property class_name typeOf Attribute {
+    range = StringLiteral
+    subjectCardinality = 1..1
   }
 }
 

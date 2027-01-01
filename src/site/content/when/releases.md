@@ -40,6 +40,9 @@ left in the workspace, or red where there was nothing. `support github workflows
 **The firn editor works on a Mac for a product with Java functions** (si#1485). `build:editor-binary` builds its binary on a Mac with Apple silicon itself, and
 `support install` no longer refuses there ([what it needs](../../with-what/phases/)). A Linux binary left from an earlier build is named and not handed to the editor. Nothing changes on Linux.
 
+**simplon's architecture names its interfaces** (si#451): the command, the manifest and the deploy backend, each with the component that offers it and those that use it
+([architecture](../../with-what/architecture/arc42/index.html)). A test holds them to the code. Nothing changes for a product.
+
 **A firn library may come as several jars** (si#1457). `build:model`, `build:model-decorate`, `test:model`, `test:model-verify`, `test:model-format`, `support:firn-fmt` and
 `support:firn-regions-move` take `libraries`, a `kind: directory` artifact, and hand firn every library in it ([how](../../how/manifest/#the-metamodel-for-a-firn-project-that-builds-on-it)).
 `library` with one jar works as before.
