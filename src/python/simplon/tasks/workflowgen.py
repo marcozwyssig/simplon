@@ -78,7 +78,7 @@ from simplon.adapters import disk, docker, estates, modelstart, pins
 from simplon.model.work import EnvValue, Task, param_value
 from simplon.manifest import environments as environments_mod
 from simplon.manifest.load import Manifest
-from simplon.tasks import buildcopy, cachehandoff, handoff, takeover
+from simplon.tasks import buildcopy, cachehandoff, handoff, hostnative, takeover
 
 #: The manifest section this module owns. A product that declares no section declares no workflows, and
 #: is told so rather than handed an empty report - "nothing declared" and "nothing wrong" are different
@@ -2696,10 +2696,13 @@ would install docker, or turn a job red that needs none."""
 
 def needs_docker(manifest: Manifest, specs: Iterable[object]) -> bool:
     """Whether a job that runs `specs` starts with the docker probe: where the product placed the probe itself, or one
-    of them names an image it runs in (`with: image:`), makes or takes. What a product's own body does cannot be seen
+    of them names an image it runs in (`with: image:`), makes or takes, or a toolchain the kernel has an image for
+    (`toolchain:`, si#345; `build:compile` with one of `hostnative.CONTAINED`, si#1285). What a product's own body does cannot be seen
     here, so a product whose bodies start containers without saying so places the probe itself."""
     return manifest.asks_for_the_probe or any(
-        isinstance(spec, Task) and ("image" in spec.with_ or any(port.accepts == "image" for port in spec.ports))
+        isinstance(spec, Task) and ("image" in spec.with_ or "toolchain" in spec.with_
+                                    or spec.command == hostnative.BUILD and spec.with_.get("tool") in hostnative.CONTAINED
+                                    or any(port.accepts == "image" for port in spec.ports))
         for spec in specs)
 
 

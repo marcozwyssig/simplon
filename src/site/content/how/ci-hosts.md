@@ -208,7 +208,8 @@ the venv route), and the way out - the docker group and a runner restart for a h
 socket no group can write, the launcher's `--group-add` for a container that did not get the socket's gid.
 
 A generated workflow writes it into the same jobs as the disk pair, as their first step, when the job uses docker: one
-of its own commands, or a `ci: prepare:` command it runs first, names an image, in `with: image:` or as an artifact (si#1437). Otherwise the file says why it is not there,
+of its own commands, or a `ci: prepare:` command it runs first, names an image, in `with: image:` or as an artifact (si#1437),
+or a toolchain of the kernel's that runs in one (`toolchain:`, and `build:compile` with cmake or dotnet). Otherwise the file says why it is not there,
 because the probe installs docker or turns red, and a job that needs none must meet neither. The kernel cannot see
 what your own code does. If that starts a container, write the command under `support runner` yourself, and every
 such job starts with it:

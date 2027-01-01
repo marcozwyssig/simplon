@@ -7,9 +7,14 @@ ONE TASK, THE TOOLCHAIN PINNED OR NOT (Marco, si#1233, 2026-12-16). `build:compi
 `toolchains:` each one named is fetched, checked and put first on PATH; a `gradle` in a pinned toolchain's `bin/` runs
 even where a wrapper exists, because pinning it is what was asked, and a pin with no Gradle in it (a JDK alone) leaves
 the order above as it is. The log line says which gradle ran, so a run never claims a pin it did not use. `tool:` names the toolchain and this module holds one line per
-toolchain (si#447: "the catalogue decides the ports and the toolchain decides how"); `gradle` is the one so far, and
-cmake or dotnet join here when a product compiles with them. A free `argv` is not offered (si#1233): reopened when a
-reachable product needs a toolchain the kernel does not run.
+toolchain (si#447: "the catalogue decides the ports and the toolchain decides how"). A free `argv` is not offered (si#1233):
+reopened when a reachable product needs a toolchain the kernel does not run.
+
+CMAKE AND DOTNET COMPILE IN A CONTAINER (si#1285), the kernel's toolchain of their language (`toolchain.named`, si#345), for
+Linux on a host of the binary's architecture. What surrounds the compile is the same for every tool: the old file removed
+first, the platform read off the new one. `dotnet publish` and not `dotnet build`: a build leaves a small ELF file of the
+right platform that starts a .dll beside it and cannot run alone, and the header check would call it green. Rejected: both on
+macOS and Windows, where nothing has measured them; reopened by a product that ships such a binary there.
 
 WHY ON THE HOST. GraalVM's native-image does not cross-compile, so a macOS binary is built on macOS and a Windows
 binary on Windows, and the GitHub-hosted machines that offer those (`runners.firn`: `github-macos-arm64`,
@@ -87,16 +92,16 @@ import tarfile
 import zipfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import TypeVar
+from typing import TypeVar, cast
 
-from simplon.adapters import checksum
+from simplon.adapters import checksum, docker
 from simplon.kernel import log
 from simplon.kernel.run import Result, run, without_python_paths
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
-from simplon.tasks import binary, fetchfile, gitops, image
+from simplon.tasks import binary, buildcopy, fetchfile, gitops, image, nuget, packageserver, profiles, toolchain
 
 #: The manifest section both commands read, and the kind `build:compile` writes (`binary`'s reader).
 SECTION = "artifacts"
@@ -121,8 +126,14 @@ SUMMARY_HEADING = "### `{where}` on {platform}"
 TOOLCHAINS = "toolchains"
 MARKER = ".simplon-archive-sha256"
 
-#: The toolchains `tool:` names. One so far; each is one branch of `build`.
+#: The toolchains `tool:` names that run on the host; `test:host-gradle` takes these alone.
 TOOLS = ("gradle",)
+#: si#1285: those that run in a container, each with the kernel's toolchain it is (`profiles.SETTINGS`), and the platforms they
+#: compile for, as .NET names them.
+CONTAINED = {"cmake": "cpp", "dotnet": "dotnet"}
+RIDS = {"linux/amd64": "linux-x64", "linux/arm64": "linux-arm64"}
+#: Where the tree is mounted for them: as in the scaffolded C++ commands, because CMake refuses a build directory it made elsewhere.
+WORKDIR = "/src"
 
 #: The seconds a compile may run when the command names no `timeout`. A native-image build of firn takes
 #: minutes; a compile that hangs is neither green nor red, so there is always a limit.
@@ -408,6 +419,45 @@ def _toolchain(where: str, pinned: Sequence[tuple[str, fetchfile.File]], workdir
     return chosen[0], chosen[1], env
 
 
+def _contained_line(tool: str, target: str, args: Sequence[str], path: str, platform: str) -> list[str]:
+    """What compiles `target` in the container (si#1285). Pure.
+
+    cmake: the scaffolded `configure` and `compile`, in one container, so both have one build directory; `args` go to the
+    configure step, which is where a build type or a version is said. dotnet: one file that needs no .NET where it runs, written
+    to `path`'s directory, so `path` does not name the framework."""
+    if tool == "cmake":
+        commands = profiles.PROFILES[CONTAINED[tool]].commands
+        configure, compile_ = (cast("list[str]", commands[step]["argv"]) for step in ("configure", "compile"))
+        return ["sh", "-c", f"{shlex.join([*configure, *args])} && {shlex.join([*compile_, '--target', target])}"]
+    return ["dotnet", "publish", target, "-c", "Release", "-r", RIDS[platform], "--self-contained", "true",
+            "-p:PublishSingleFile=true", "-o", f"{WORKDIR}/{PurePosixPath(path).parent}", *args]
+
+
+def _contained(where: str, tool: str, argv: list[str], path: str, cwd: str, timeout: int) -> Result | None:
+    """Run `argv` in the kernel's toolchain for `tool` over the tree, or over a throwaway copy of it in a job that can publish
+    (si#1311), from which `path` comes back. None, said, when it was refused before it ran."""
+    try:
+        image_, env = toolchain.named(CONTAINED[tool], where, WORKDIR, env=nuget.DOTNET_ENV if tool == "dotnet" else None)
+        with buildcopy.tree(where, [path]) as tree, packageserver.of(where, context.current().root) as server:
+            line = toolchain.invocation(where, image=image_, argv=argv, workdir=WORKDIR, env=env, caches=None, network=None,
+                                        cwd=cwd or None, extra=[], tree=tree.root, server=server)
+            if line is None:
+                return None
+            result = docker.run_container(*line, timeout=timeout)
+            if result.rc != 0 and server.used:
+                log.error(server.blamed(result.rc))
+            if result.ok:
+                tree.bring_back()
+            left = server.left_behind()
+    except ValueError as refused:
+        log.error(str(refused))
+        return None
+    if left:
+        log.error(left)
+        return None
+    return result
+
+
 def resolved_tag(root: Path, tag: str) -> str:
     """What `{tag}` stands for: `tag` when one was given, else the version the product's own checkout derives
     (`image.provenance`, the describe `build:image` stamps as VERSION), else "" - said by provenance's warning. The one
@@ -440,13 +490,14 @@ def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] 
     entry, path = binary.declared(document, name)
     platform = entry.platform or ""
     where = f"{BUILD} '{name}'"
-    if tool not in TOOLS:
+    if tool not in (*TOOLS, *CONTAINED):
         log.error(f"{where}: `tool: {tool}` is {'empty' if not tool else 'no toolchain this kernel runs'}; "
-                  f"the toolchains are {', '.join(TOOLS)}")
+                  f"the toolchains are {', '.join((*TOOLS, *CONTAINED))}")
         return 1
     if not target.strip():
-        log.error(f"{where}: no `target:`, so there is nothing to build; give the {tool} task that writes "
-                  f"{path}, e.g. `:cli:nativeCompile`")
+        log.error(f"{where}: no `target:`, so there is nothing to build; give the {tool} "
+                  + {"cmake": "target that writes {0}, e.g. `demo`", "dotnet": "project that writes {0}, e.g. `src/Demo/Demo.csproj`"}.get(
+                      tool, "task that writes {0}, e.g. `:cli:nativeCompile`").format(path))
         return 1
     if timeout <= 0:
         log.error(f"{where}: `timeout: {timeout}` is no limit, and a compile without one has no verdict; give "
@@ -459,6 +510,13 @@ def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] 
     if isinstance(toolchains, str):
         log.error(f"{where}: `toolchains:` is a list of `kind: file` archives with url and sha256 (GraalVM, "
                   f"Gradle), and it is the string {toolchains!r}; write `toolchains: [{toolchains}]`")
+        return 1
+    if tool in CONTAINED and toolchains:
+        log.error(f"{where}: `toolchains:` puts programs on this host's PATH, and {tool} runs in the kernel's own image, which "
+                  f"would not see them; leave `toolchains:` out")
+        return 1
+    if tool in CONTAINED and platform not in RIDS:
+        log.error(f"{where}: the kernel has no {tool} toolchain for {platform}; it compiles for {' and '.join(RIDS)}")
         return 1
     here = host_platform()
     if not here:
@@ -481,26 +539,35 @@ def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] 
     if out.is_dir():
         log.error(f"{where}: {path} is a directory, and a binary is one file; give the file's path in `path:`")
         return 1
-    pinned = [(each, fetchfile._from_document(document, each, ctx.manifest_path.name)) for each in toolchains or ()]
-    chosen = _toolchain(where, pinned, workdir, cwd)
-    if chosen is None:
-        return 1
-    gradle, which, env = chosen
-    # Removed first, so a file there afterwards is this run's (the module docstring).
-    out.unlink(missing_ok=True)
-    argv = [gradle, target, *stamped]
-    # The whole argv after `{tag}` (si#1253), not `shown`'s first words: the args are the manifest's own text, and
-    # which version was stamped is what the line is read for.
-    said = shlex.join([Path(gradle).name, *map(str, argv[1:])])
-    log.info(f"{where}: {said} in {cwd or '.'} for {platform}: {tool} is {which}"
-             + (f", with {', '.join(n for n, _ in pinned)} pinned first on PATH" if pinned else ""))
-    result = run(argv, capture=False, cwd=str(workdir), timeout=timeout, env=env or None)
+    # Removed first, so a file there afterwards is this run's (the module docstring); by the host's tool once it was found.
+    if tool in CONTAINED:
+        argv = _contained_line(tool, target, stamped, path, platform)
+        out.unlink(missing_ok=True)
+        log.info(f"{where}: {shlex.join(argv)} in {cwd or '.'} for {platform}, in the kernel's toolchain '{CONTAINED[tool]}'")
+        ran = _contained(where, tool, argv, path, cwd, timeout)
+        if ran is None:
+            return 1
+        starts, result = "docker", ran
+    else:
+        pinned = [(each, fetchfile._from_document(document, each, ctx.manifest_path.name)) for each in toolchains or ()]
+        chosen = _toolchain(where, pinned, workdir, cwd)
+        if chosen is None:
+            return 1
+        starts, which, env = chosen
+        out.unlink(missing_ok=True)
+        argv = [starts, target, *stamped]
+        # The whole argv after `{tag}` (si#1253), not `shown`'s first words: the args are the manifest's own text, and
+        # which version was stamped is what the line is read for.
+        said = shlex.join([Path(starts).name, *map(str, argv[1:])])
+        log.info(f"{where}: {said} in {cwd or '.'} for {platform}: {tool} is {which}"
+                 + (f", with {', '.join(n for n, _ in pinned)} pinned first on PATH" if pinned else ""))
+        result = run(argv, capture=False, cwd=str(workdir), timeout=timeout, env=env or None)
     if result.timed_out:
         log.error(f"{where}: {tool} did not finish within {timeout} s and was stopped; the compile has no "
                   f"verdict. Find what hangs, or raise `timeout:`")
         return 1
     if result.not_started:
-        log.error(f"{where}: {gradle} could not be started: {result.not_started}")
+        log.error(f"{where}: {starts} could not be started: {result.not_started}")
         return 1
     if result.rc != 0:
         log.error(f"{where}: {tool} {target} failed with rc {result.rc}; nothing was compiled")

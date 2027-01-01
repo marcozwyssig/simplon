@@ -2138,7 +2138,7 @@ build_fetch typeOf simplon.pipeline.Command {
 
 // THE FIRST FILTER (si#447): source in, one `binary` out, compiled on the host the command runs on, because a
 // native compiler builds for its own host (GraalVM's native-image does not cross-compile). One command for every
-// language; `tool:` names the toolchain that compiles, and `gradle` is the one the kernel runs so far. The
+// language; `tool:` names the toolchain that compiles, `gradle` on the host, `cmake` and `dotnet` in the kernel's container (si#1285). The
 // entry's `path:` is where the toolchain writes the binary: it is removed first, so the file there afterwards
 // is this run's, and it is checked to be an executable for the entry's `platform:`. A failed compile, a
 // compile that left no file, and a file for another platform are red.
@@ -2158,7 +2158,7 @@ build_compile typeOf simplon.pipeline.Command {
   key = "build:compile"
   body = "simplon.tasks.hostnative:build"
   help = "Build one binary from the source for this host's platform"
-  details = "With the toolchain `tool:` names, the host's or pinned in `toolchains:`; the binary is checked against its entry's `platform:`."
+  details = "With the toolchain `tool:` names: Gradle on the host, its own or pinned in `toolchains:`, cmake and dotnet in the kernel's image; the binary is checked against its entry's `platform:`."
   unattended = true
   params p_name typeOf simplon.pipeline.CommandParam {
     key = "name"
@@ -2168,20 +2168,20 @@ build_compile typeOf simplon.pipeline.Command {
   params p_tool typeOf simplon.pipeline.CommandParam {
     key = "tool"
     required = true
-    help = "the toolchain that compiles: `gradle` (the build's own ./gradlew when there is one, else gradle on the PATH)"
+    help = "the toolchain that compiles: `gradle` (the build's own ./gradlew when there is one, else gradle on the PATH), or `cmake` and `dotnet` in the kernel's container, for linux/amd64 and linux/arm64"
   }
   params p_target typeOf simplon.pipeline.CommandParam {
     key = "target"
     required = true
-    help = "what the toolchain builds: for gradle the task, e.g. `:cli:nativeCompile`"
+    help = "what the toolchain builds: for gradle the task, e.g. `:cli:nativeCompile`, for cmake the target, for dotnet the project file"
   }
   params p_args typeOf simplon.pipeline.CommandParam {
     key = "args"
-    help = "further arguments for the toolchain, after the target, e.g. [-PnativeStatic=true, --no-daemon]"
+    help = "further arguments for the toolchain, after the target, e.g. [-PnativeStatic=true, --no-daemon]; for cmake they go to the configure step"
   }
   params p_toolchains typeOf simplon.pipeline.CommandParam {
     key = "toolchains"
-    help = "the `kind: file` archives (url and sha256 each) to fetch, unpack and put first on PATH, e.g. GraalVM and Gradle for this host; absent means the host's toolchain"
+    help = "the `kind: file` archives (url and sha256 each) to fetch, unpack and put first on PATH, e.g. GraalVM and Gradle for this host; absent means the host's toolchain; for gradle only"
   }
   params p_cwd typeOf simplon.pipeline.CommandParam {
     key = "cwd"

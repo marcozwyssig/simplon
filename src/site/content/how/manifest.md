@@ -1961,9 +1961,10 @@ A **`kind: binary`** entry is a file the source compiles into, for one platform 
 file, everything that reads a file reads it too: `release:github-attach` attaches it with its `.sha256`, and
 `test:file` runs it. Declare one entry per platform, as for a file copied out of an image.
 
-`build:compile` produces it. It runs the toolchain `tool:` names, on the host the command runs on, and only
-for that host's platform: a native compiler such as GraalVM's native-image does not cross-compile. It runs the
-toolchain the host has, or, given **`toolchains:`**, toolchains it fetches pinned by url and sha256 (si#1233).
+`build:compile` produces it. It runs the toolchain `tool:` names, and only for the platform of the host the command
+runs on: a native compiler such as GraalVM's native-image does not cross-compile. Gradle runs on that host: the one the
+host has, or, given **`toolchains:`**, toolchains it fetches pinned by url and sha256 (si#1233).
+[CMake and .NET](#a-c-or-net-binary) run in the kernel's container.
 
 ```yaml
 artifacts:
@@ -1985,7 +1986,7 @@ ci:
           args: [--no-daemon, --console=plain]
 ```
 
-- **`tool:`** names the toolchain. `gradle` is the one the kernel runs so far. **`target:`** is what it builds
+- **`tool:`** names the toolchain: `gradle`, `cmake` or `dotnet`. **`target:`** is what it builds
   (for Gradle, the task) and **`args:`** follow it, one list item per argument, verbatim but for `{tag}`.
   **`cwd:`** is the directory under the root the build runs in, and **`timeout:`** the seconds it may take
   (3600 when left out). There is no free command line: a toolchain the kernel does not run yet is one line in
@@ -2016,7 +2017,90 @@ ci:
   and still cannot start on a glibc host; running it is `test:file`'s job, `test:host-file`'s on macOS and
   Windows (below), or the smoke run of the release.
 
-**Pinned toolchains, and macOS and Windows.** A binary for macOS or Windows is built on a GitHub-hosted machine
+##### A C++ or .NET binary
+
+`tool: cmake` and `tool: dotnet` compile in the kernel's `cpp` and `dotnet` images, the ones
+[`toolchain:`](#a-build-in-a-toolchain-by-name) names (si#1285). The host needs docker and no compiler:
+
+```yaml
+product: nativeshop
+words: 2
+artifacts:
+  tool-linux-amd64: { kind: binary, path: build/src/tool/tool, platform: linux/amd64 }
+  app-linux-amd64: { kind: binary, path: build/publish/App, platform: linux/amd64 }
+ci:
+  build:
+    tasks:
+      tool:
+        command: "build:compile"
+        produces: { binary: tool-linux-amd64 }
+        with: { tool: cmake, target: tool }
+      app:
+        command: "build:compile"
+        produces: { binary: app-linux-amd64 }
+        with: { tool: dotnet, target: src/App/App.csproj }
+```
+
+The same in a model:
+
+```firn
+package product.nativeshop
+import simplon.catalogue.*
+import simplon.manifest.*
+import simplon.pipeline.*
+import simplon.vocabulary.*
+
+nativeshop typeOf Product {
+  artifacts tool-linux-amd64 typeOf Binary {
+    path = "build/src/tool/tool"
+    platform = "linux/amd64"
+  }
+  artifacts app-linux-amd64 typeOf Binary {
+    path = "build/publish/App"
+    platform = "linux/amd64"
+  }
+  ci build typeOf Group {
+    run tool typeOf Task {
+      command = build_compile
+      output binary typeOf Binding {
+        artifact = tool-linux-amd64
+      }
+      with tool typeOf Value {
+        text = "cmake"
+      }
+      with target typeOf Value {
+        text = "tool"
+      }
+    }
+    run app typeOf Task {
+      command = build_compile
+      output binary typeOf Binding {
+        artifact = app-linux-amd64
+      }
+      with tool typeOf Value {
+        text = "dotnet"
+      }
+      with target typeOf Value {
+        text = "src/App/App.csproj"
+      }
+    }
+  }
+}
+```
+
+- **`cmake`** configures `build/` and builds the one `target:` in it, as the commands of `support toolchain cpp` do. `args:` go to the
+  configure step and win: `args: [-DCMAKE_BUILD_TYPE=Release]`. `path:` is where CMake puts the program, `build/src/<name>/<name>`
+  with the files of `build:cmake-files`.
+- **`dotnet`** publishes the project `target:` as one file with .NET in it, into the directory of `path:`. The file is named after the
+  assembly. A program that uses a culture also needs the system's ICU library where it runs, or `args: [-p:InvariantGlobalization=true]`,
+  which does without cultures.
+- **Linux only,** `linux/amd64` and `linux/arm64`, each on a host of that kind. Another platform is refused, and so is `toolchains:`, which
+  the container would not see.
+- **The compiler is the kernel's** and can move with a kernel bump.
+
+##### Pinned toolchains, macOS and Windows
+
+A binary for macOS or Windows is built on a GitHub-hosted machine
 of that system, because neither can be cross-compiled from Linux by GraalVM `native-image` (si#686), and those
 machines have no docker. `toolchains:` names `kind: file` entries with `url:` and `sha256:`; each is fetched
 through `build:fetch`'s cache and checksum, unpacked under `build/toolchains/`, and its `bin/` goes first on
@@ -3442,7 +3526,7 @@ present succeeded, so after a red preparation the leaves are skipped instead of 
 for the same cause. The report and its upload still run (`after_all`, below) and say what they found.
 
 **The probe, the disk preflight and the cleanup are `runner:*` commands** (si#1194) under `support runner`. Every product
-has all three (si#1437), and the probe goes into a job when one of its commands names an image
+has all three (si#1437), and the probe goes into a job when one of its commands runs in an image
 ([when, and how to ask for it](../ci-hosts/#can-the-kernel-run-a-container-at-all-si623)). The job finds them by command, not by name, so
 one you place under a name of your own runs under that name:
 

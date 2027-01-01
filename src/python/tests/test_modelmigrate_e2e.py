@@ -390,18 +390,21 @@ def test_the_pages_sites_say_the_same_in_both_forms(tmp_path):
 
 
 @needs_docker
-def test_the_pages_toolchain_by_name_says_the_same_in_both_forms(tmp_path):
+@pytest.mark.parametrize("product, said", [("toolshop", {"compile": ("toolchain", "java")}),
+                                           ("nativeshop", {"tool": ("tool", "cmake"), "app": ("tool", "dotnet")})])
+def test_the_pages_toolchains_say_the_same_in_both_forms(tmp_path, product, said):
     # arrange
     page = (ROOT / "src" / "site" / "content" / "how" / "manifest.md").read_text(encoding="utf-8")
-    text = re.search(r"^```yaml\n(product: toolshop\n.*?)^```$", page, re.MULTILINE | re.DOTALL).group(1)
-    model = re.search(r"^```firn\n(package product\.toolshop\n.*?)^```$", page, re.MULTILINE | re.DOTALL).group(1)
+    text = re.search(rf"^```yaml\n(product: {product}\n.*?)^```$", page, re.MULTILINE | re.DOTALL).group(1)
+    model = re.search(rf"^```firn\n(package product\.{product}\n.*?)^```$", page, re.MULTILINE | re.DOTALL).group(1)
 
     # act
     generated = load.load(_generated(tmp_path, model), catalogue=catalogue.load())
 
     # assert
     assert generated == load.load(text, catalogue=catalogue.load())
-    assert generated.spec_by_name("compile").with_["toolchain"] == "java"
+    for task, (key, value) in said.items():
+        assert generated.spec_by_name(task).with_[key] == value
 
 
 # --- the scaffold's words -------------------------------------------------------------------------------------
