@@ -71,9 +71,12 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 766 | nothing - the declaration had no working meaning |
+| diagnosis | 768 | nothing - the declaration had no working meaning |
 | expression rule | 111 | something it could otherwise have said |
-| **all load-time refusals** | **877** | |
+| **all load-time refusals** | **879** | |
+
+si#848 added two diagnoses: `ci: python:` on a command whose Python comes from an image, and on an aggregate with such a member. Every
+cell would test with the image's one Python, under the names of several.
 
 si#1469 added five diagnoses around `flow:` and struck one. A stage without a version is no longer refused: it is started by hand. The new
 ones: a `depends_on:` that names no command, one where nobody can say whether anything runs there yet, a product without the command that asks

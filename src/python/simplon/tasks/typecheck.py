@@ -1,4 +1,4 @@
-"""Type-check a product's Python sources with mypy, in the host venv the CLI already runs in.
+"""Type-check a product's Python sources with mypy, in the host venv the CLI already runs in, or in one of its own.
 
 WHY THIS IS THE KERNEL'S. Running a type checker needs no product knowledge. mypy reads its own config
 file, resolves its own roots from it, and reports against its own rules - none of that is a *ctl
@@ -19,6 +19,11 @@ and both are served by one parameter:
     on the host, and pointing the checker at the host venv would type a program nobody ships.
 
 Either way this stays the cheapest gate in the catalogue - no image, no daemon, no lab.
+
+AND A PRODUCT WHOSE DEPENDENCIES ARE ON NO INTERPRETER HERE (si#323) names its file: `with: { requirements: ... }`. mypy then runs
+in the venv `test:suite` builds from it, in the same image and by the same rules (`unittests.provision`, `suiteimage`); the two share
+one venv where they name one file. Everything below about a setup failure holds there too. A uv project, with a lock and no
+requirements file, runs `uv run --directory <dir> mypy` through `toolchain:run`: this command knows one way to install.
 
 AND IT IS ALREADY OFF THE HOST, WHICH IS si#203'S ANSWER AND NOT ITS ASSUMPTION. si#199's rule is that a
 product depends on no application installed on the system, and this gate reads like the second thing
@@ -84,14 +89,19 @@ covered, what is exempt, and the reason for each - so this command refuses rathe
 """
 from __future__ import annotations
 
+import contextlib
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
 from simplon.manifest import context
 from simplon.kernel import log
 from simplon.kernel.run import Result, run
+from simplon.tasks import suiteimage, unittests
+
+COORDINATE = "test:typecheck-python"
 
 #: mypy's own convention, not a product's. A product that wants another name pins it with
 #: `with: { config: <path> }` on its command; the path is read relative to the product root.
@@ -143,14 +153,14 @@ def _interpreter(workdir: Path, python: str) -> str:
     return str(named)
 
 
-def _require_mypy(python_exe: str) -> None:
+def _require_mypy(python_exe: str, execute: Callable[..., Result] | None = None) -> None:
     """Fail with the name of the extra when the checker is absent from the target interpreter.
 
     Probed rather than inferred from the exit code: `python -m mypy` and a real type error both exit
     non-zero, so without this the missing tool would be reported as findings. The probe is cheap next
     to a mypy run, and it has to be a subprocess because the interpreter may not be this one.
     """
-    if run([python_exe, "-c", "import mypy"]).rc == 0:
+    if (execute or run)([python_exe, "-c", "import mypy"]).rc == 0:
         return
     raise ValueError(
         f"mypy: not installed in {python_exe} - the type gate's tooling is an optional extra, so "
@@ -256,7 +266,7 @@ def _echo(result: Result) -> None:
     sys.stderr.write(result.err)
 
 
-def check(config: str = DEFAULT_CONFIG, workdir: str = "", python: str = "") -> int:
+def check(config: str = DEFAULT_CONFIG, workdir: str = "", python: str = "", requirements: str = "", image: str = "") -> int:
     """Type-check the product's Python sources (mypy) using its own configuration.
 
     ``workdir`` is where mypy runs, relative to the product root (default: the root itself), because
@@ -264,16 +274,34 @@ def check(config: str = DEFAULT_CONFIG, workdir: str = "", python: str = "") -> 
     relative to THAT directory, so a block-local gate names its block once and everything else stays
     relative to it. A product with one config at the top and its dependencies in the host venv pins
     nothing at all.
+
+    ``requirements`` is relative to the product root, as it is for `test:suite`: mypy runs in a venv of it, in ``image`` (the
+    kernel's without one, `host` for this machine).
     """
     ctx = context.current()
     where = ctx.root / workdir if workdir else ctx.root
     resolved = _config_path(where, config)
-    python_exe = _interpreter(where, python)
-    _require_mypy(python_exe)
+    if python and requirements:
+        raise ValueError(f"mypy: `python: {python}` and `requirements: {requirements}` name two interpreters, and a verdict is about "
+                         f"one installed set; leave one of the two out")
+    if image and not requirements:
+        raise ValueError(f"mypy: `image: {image}` carries none of this product's dependencies; name the file they come from, "
+                         f"`with: {{ requirements: <file> }}`")
+    if not requirements:
+        return _checked(ctx.root, where, resolved, _interpreter(where, python), run, python or "host venv")
+    path = unittests.product_file(ctx.root, requirements, "requirements", COORDINATE)
+    image = suiteimage.reference(image, "", COORDINATE)
+    with contextlib.ExitStack() as held:
+        ready = unittests.provision(ctx.name, ctx.root, path, held, image=image, where=COORDINATE)
+        return 1 if ready is None else _checked(ctx.root, where, resolved, *ready, f"{requirements}, {image}")
 
-    log.info(f"typecheck-python: mypy --config-file {resolved.relative_to(ctx.root)} "
-             f"({'host venv' if not python else python})")
-    result = run(mypy_argv(python_exe, resolved), cwd=str(where))
+
+def _checked(root: Path, where: Path, config: Path, python_exe: str, execute: Callable[..., Result], said: str) -> int:
+    """mypy's verdict from `where`, with the interpreter `python_exe`, run by `execute`."""
+    _require_mypy(python_exe, execute)
+
+    log.info(f"typecheck-python: mypy --config-file {config.relative_to(root)} ({said})")
+    result = execute(mypy_argv(python_exe, config), cwd=str(where))
     _echo(result)
     if result.rc == 0:
         log.ok("typecheck-python passed")

@@ -297,12 +297,13 @@ A page that only listed the upside would be recommending something it had not us
 Not every tool belongs in one, and the catalogue says so out loud. The type gate's entry ends the other
 way round:
 
-> Type-check the product's Python sources with mypy. Runs in the host venv: no Docker, no lab.
+> Type-check the product's Python sources with mypy. Runs in the host venv, or with requirements: in a venv of that file in simplon's image.
 
 The reason is in what that tool has to see. mypy resolves the product's *installed* dependencies, and
 without them every third-party import degrades into a blanket exception and the gate stops meaning
 anything - so the interpreter it runs under has to be the one the product actually ships against. An
-image would bring a Python of its own, which is precisely the wrong Python. The rule that comes out of
+image alone would bring a Python without them, which is precisely the wrong Python. With `requirements:` the command installs the
+product's file first, and then the image is as good a place as the host (si#323). The rule that comes out of
 the pair: bring the tool in a container when the tool has no opinion about the product's installed set,
 and use the product's own environment when it does.
 

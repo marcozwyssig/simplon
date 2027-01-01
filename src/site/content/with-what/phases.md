@@ -372,7 +372,7 @@ A step the person REFUSES becomes a bug ticket, worded by the product through a
 [`tracker:` section](../../how/manifest/#tracker---where-a-refused-step-becomes-a-ticket).
 
 **`test:suite` with `paths:` runs test directories of the product** (si#859), without a `suites:` section or a lab. The product names the data and the kernel
-supplies the mechanism: a venv it provisions itself, the requirements installed into it, pytest over the
+supplies the mechanism: a venv it provisions itself in its own image, the requirements installed into it, pytest over the
 test roots. It is the command for the two hand-written CI lines most Python products carry
 (`pip install pytest -r requirements.txt`, then `python -m pytest <root>`), placed under the `ci test`
 group like any other test task:
@@ -391,6 +391,22 @@ ci:
           config: pytest.ini
 ```
 
+- **The tests run in simplon's own published image** (si#848), with its Python, git and the docker client, and not with this machine's
+  Python. The image is pulled once. It is the one of the release before the installed simplon, named by its digest, so it is
+  there on every machine and also while a release runs. Without docker the run is red and says so; it never falls back to a venv of this machine.
+- **`image: host`** runs them in a venv of this machine's `python3` instead, as up to 0.102.0. Write it for a suite that
+  needs a program, a library or a file of this machine, that starts the product's own launcher (the image has a simplon of its own, not the
+  version the product pins), that has `ci: python:`, whose cells are this
+  machine's Pythons, or that runs on a GitHub macOS or Windows runner, where there is no docker for Linux containers. **`image: <image>:<tag>`**
+  names another image, such as one of the product with a system library; it needs a `python3` with venv and pip, and git where the
+  product is a linked worktree's or its tests call git.
+- **`network`** is the docker network the tests reach. Without one they reach none, so that a name somebody else answers for is an
+  error and not a result. `bridge` gives them the internet, `host` the ports of this machine. The installs always have a network.
+- **What a test finds in there.** The product at the same path as outside, and what it writes belongs to you. A home and a temporary
+  directory of this run, removed after it, whose paths a container the tests start can mount. The variables the launcher hands to its own container
+  (`DELIVERY_*`, `<PRODUCT>_*`, `CI`, the GitHub ones), what the task passes with `env: pass:`, and `PYTEST_ADDOPTS`; no others.
+  **docker's socket, where you may use it yourself**, as on this machine before: a test that can use it can do what you can do with docker.
+  Not your home, your `pip.conf` or your git configuration; `PIP_*` variables reach the installs, those that name a file here excepted.
 - **`paths`** is a list of test roots, relative to the product root. Several roots share one venv and one
   requirements file, which is the shape of a product with a source suite and a tooling suite. When there are several roots, each
   is collected on its own first, because `pytest a b` exits 0 when `b` is empty; a root that collects
@@ -403,13 +419,14 @@ ci:
   in every CI job. That is intended. It is rebuilt on every such step of the job, not once per job.
 - **The venv lives outside the product tree** (si#1069), in the kernel's cache root (the one the directory
   caches use: `DELIVERY_DIR_CACHE`, else `$RUNNER_TOOL_CACHE/simplon/caches` on a CI runner, else
-  `${XDG_CACHE_HOME:-~/.cache}/simplon/caches`), at `<product>/venvs/unit/<requirements path>-<checkout>-<digest>`.
-  The digest is of the requirements and their includes, so a change gets a venv of its own, and the one it
+  `${XDG_CACHE_HOME:-~/.cache}/simplon/caches`), at `<product>/venvs/unit/image@<requirements path>-<checkout>-<digest>`
+  (without `image@` for `image: host`).
+  The digest is of the requirements, their includes and the image, so a change gets a venv of its own, and the one it
   replaced is removed once the new one is built (unless a running suite still holds it; it goes next time).
   Two checkouts never rebuild or remove each other's, and two runs that meet on one venv never build it at
   the same time (off CI they build it once): a lock beside it is held while it is built and while a suite runs from it. On the launcher's container route the root is
-  mounted from the host; when the launcher cannot mount it (it warns), the root falls back to the
-  container's own home, which goes with the container, so the venv is built on every run. It used to sit
+  mounted from the host; when the launcher cannot mount it (it warns), the run is red, because docker cannot reach a venv
+  there; with `image: host` the venv goes into the container's own home and is built on every run. It used to sit
   under `build/`, which a root container run earlier in the same job could leave unwritable for the
   runner. A checkout that is gone leaves its last venv behind; removing `<product>/venvs` reclaims it and
   is safe when no suite is running from it.
@@ -423,6 +440,17 @@ ci:
 **Out of scope, and what reopens it.** A uv or `pyproject.toml` project (the environment is built from a
 lock, not from a requirements file) and a `unittest` suite (not run by pytest) keep their own product
 tasks. A second product of either shape asking for it is the trigger that reopens the question.
+
+**The type gate can use the same venv** (si#323). `test:typecheck-python` runs mypy with the Python the launcher runs in, or the one
+`python:` names. A product whose dependencies are in neither names its file, and mypy runs in a venv of it in simplon's image, by the same rules
+as above, `image:` included:
+
+```yaml
+types: { command: "test:typecheck-python", with: { requirements: requirements.txt } }
+```
+
+The file brings mypy itself (`simplon[typecheck]`, or a version of your own). `requirements:` beside `python:` is refused, since a verdict is about one
+installed set. A uv project runs `uv run --directory <dir> mypy` through `toolchain:run`.
 
 **Its tests are in the run's report without a plugin** (si#1368). The kernel asks pytest for a JUnit XML
 (`--junit-xml`, which every pytest can write), and the

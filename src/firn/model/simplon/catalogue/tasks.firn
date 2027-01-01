@@ -328,7 +328,7 @@ test_suite typeOf simplon.pipeline.Command {
   key = "test:suite"
   body = "simplon.tasks.testrun:gate"
   help = "Run a declared suite, or the tests in given directories"
-  details = "With name: an entry of suites: runs:. With paths: and requirements: these directories, in a venv simplon provisions."
+  details = "With name: an entry of suites: runs:. With paths: and requirements: these directories, in a venv in simplon's image."
   unattended = true
   passthrough_args = true
   params p_name typeOf simplon.pipeline.CommandParam {
@@ -355,6 +355,14 @@ test_suite typeOf simplon.pipeline.Command {
     key = "timeout"
     help = "with `paths`: seconds the pytest run may take (default 1800); a run past it is red"
   }
+  params p_image typeOf simplon.pipeline.CommandParam {
+    key = "image"
+    help = "with `paths`: the image the tests run in (default: simplon's own); `host` runs them with this machine's python3"
+  }
+  params p_network typeOf simplon.pipeline.CommandParam {
+    key = "network"
+    help = "with `paths`: the docker network the tests reach (default: none)"
+  }
   params p_binary typeOf simplon.pipeline.CommandParam {
     key = "binary"
     help = "the `binary` artifact the suite runs against, exported as SIMPLON_BINARY (normally bound with `consumes:`)"
@@ -375,7 +383,7 @@ test_typecheck_python typeOf simplon.pipeline.Command {
   key = "test:typecheck-python"
   body = "simplon.tasks.typecheck:check"
   help = "Type-check the product's Python sources with mypy"
-  details = "Runs in the host venv: no Docker, no lab."
+  details = "Runs in the host venv, or with requirements: in a venv of that file in simplon's image. A uv project uses toolchain:run."
   unattended = true
   level = "unit"
   type = "maintainability"
@@ -391,6 +399,14 @@ test_typecheck_python typeOf simplon.pipeline.Command {
   params p_python typeOf simplon.pipeline.CommandParam {
     key = "python"
     help = "interpreter to run mypy with, relative to `workdir` (default: the host venv the CLI runs in)"
+  }
+  params p_requirements typeOf simplon.pipeline.CommandParam {
+    key = "requirements"
+    help = "instead of `python`: the requirements file, relative to the product root, of the venv mypy runs in"
+  }
+  params p_image typeOf simplon.pipeline.CommandParam {
+    key = "image"
+    help = "with `requirements`: the image mypy runs in (default: simplon's own); `host` for this machine's python3"
   }
 }
 

@@ -72,7 +72,7 @@ from typing import NamedTuple, cast
 
 import yaml
 
-from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, treeform, yamlwords
+from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, testlevels, treeform, yamlwords
 from simplon.model import work, workflowschema
 from simplon.adapters import disk, docker, estates, modelstart, pins
 from simplon.model.work import EnvValue, Task, param_value
@@ -2696,10 +2696,11 @@ would install docker, or turn a job red that needs none."""
 
 def needs_docker(manifest: Manifest, specs: Iterable[object]) -> bool:
     """Whether a job that runs `specs` starts with the docker probe: where the product placed the probe itself, or one
-    of them names an image it runs in (`with: image:`), makes or takes. What a product's own body does cannot be seen
+    of them runs Python in an image (si#848), names an image it runs in (`with: image:`), makes or takes. What a product's own body does cannot be seen
     here, so a product whose bodies start containers without saying so places the probe itself."""
     return manifest.asks_for_the_probe or any(
-        isinstance(spec, Task) and ("image" in spec.with_ or any(port.accepts == "image" for port in spec.ports))
+        isinstance(spec, Task) and (testlevels.in_an_image(spec) or spec.with_.get("image", testlevels.HOST) != testlevels.HOST
+                                    or any(port.accepts == "image" for port in spec.ports))
         for spec in specs)
 
 

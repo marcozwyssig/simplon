@@ -1396,7 +1396,7 @@ def _warn_filtered(cfg: Suites) -> None:
 # takes the help from each command's manifest `help:` instead; that is the product's own wording anyway.
 
 def gate(ctx: typer.Context, name: str = "", binary: str = "", paths: Sequence[str] = (), requirements: str = "",
-         config: str = "", timeout: int = unittests.UNIT_TIMEOUT) -> int:
+         config: str = "", timeout: int = unittests.UNIT_TIMEOUT, image: str = "", network: str = "") -> int:
     """Run one declared test level against the running lab. Which suite that is, where its results go and
     whether it clears or appends to the shared allure results comes from the product manifest's `suites`
     section; trailing args reach pytest verbatim where the level declares `args: true`.
@@ -1431,7 +1431,7 @@ def gate(ctx: typer.Context, name: str = "", binary: str = "", paths: Sequence[s
     refuses a task that mixes the two, and neither has an option for what only the other takes (`testlevels.left_out`).
     """
     if paths or requirements:
-        return unittests.run(paths, requirements, config, timeout, ctx.args)
+        return unittests.run(paths, requirements, config, timeout, ctx.args, image, network)
     if binary:
         ready = compiled.for_this_host(binary, GATE_COORDINATE, "binary")
         if ready is None:

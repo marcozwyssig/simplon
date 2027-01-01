@@ -180,7 +180,8 @@ A pytest suite is the case where the kernel knows the runner. It builds the argv
 directory as the working directory so that its `conftest.py` loads, and writes into the shared results
 tree that the report step later merges and renders.
 
-**That runner is the kernel's own pytest, in a venv on the host**, which is the one thing to know before
+**That runner is the kernel's own pytest, in a venv on the host** (a `test:suite` with `paths:` is the one that runs in
+[simplon's image](../phases/#test)), which is the one thing to know before
 reaching for `suite:` for a level you want in a container. A containerised suite cannot be a `suite:`
 suite at all; it is a `command:` suite, and the section below is what that looks like. The host venv is
 built by the kernel and needs a `python3` that can create one - the suite says so by name when there is

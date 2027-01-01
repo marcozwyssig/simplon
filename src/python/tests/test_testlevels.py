@@ -217,7 +217,7 @@ def test_a_suite_over_directories_stands_for_no_entry_of_suites():
 
 @pytest.mark.parametrize("given, offered", [
     ("with: { name: shop }", {"binary"}), ("help: x", {"name", "binary"}),
-    ("with: { paths: [t], requirements: r }", {"config", "timeout"})])
+    ("with: { paths: [t], requirements: r }", {"config", "timeout", "image", "network"})])
 def test_a_suite_is_not_offered_the_options_of_the_other_form(given, offered):
     """`--timeout` typed for pytest went to pytest, and an option of the other form would take it and do nothing."""
     mf = _load(_test(f'shop: {{ command: "test:suite", {FULL}, {given} }}', more=SUITES % f', {FULL}'))

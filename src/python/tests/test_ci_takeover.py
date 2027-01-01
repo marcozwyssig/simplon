@@ -189,7 +189,7 @@ ci:
       app: { command: "toolchain:run", unattended: true, produces: { out: doc } }
   test:
     tasks:
-      suite: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt }, ci: { python: ["3.13", "3.14"] } }
+      suite: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt, image: host }, ci: { python: ["3.13", "3.14"] } }
       mac: { command: "toolchain:run", level: system, type: functional, unattended: true, consumes: { source: doc }, ci: { platforms: [macos-arm64] } }
       report: { command: "test:report" }
 """

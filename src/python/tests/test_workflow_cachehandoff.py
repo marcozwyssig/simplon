@@ -1171,7 +1171,7 @@ words: 2
 ci:
   test:
     tasks:
-      unit: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt }, unattended: true, ci: { python: ["3.12", "3.13"] } }
+      unit: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt, image: host }, unattended: true, ci: { python: ["3.12", "3.13"] } }
       report: { command: "test:report" }
 """
 

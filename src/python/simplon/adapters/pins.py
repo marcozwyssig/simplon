@@ -3,7 +3,8 @@
 A TAG CAN BE MOVED, A COMMIT AND A DIGEST CANNOT. So an action is named by its commit with the version beside it, and an image by
 its digest with the tag beside it. `BY_TAG` names the images that are not, each with its reason.
 
-NOTHING MOVES BY ITSELF. The command `support:pins` (`tasks.pinreport`) says what is newer and changes nothing; a person writes the new
+NOTHING MOVES BY ITSELF, but `simplon`, the kernel's own image: the pull request after a release moves it with
+`deploy/image/image.pin` (`src/shell/image/repin.sh`). The command `support:pins` (`tasks.pinreport`) says what is newer and changes nothing; a person writes the new
 line here. What an action's commit leads to is that action's: `actions/upload-pages-artifact` v3 starts upload-artifact by
 its tag v4, and `pypa/gh-action-pypi-publish` starts its image by a tag that is this commit.
 
@@ -58,6 +59,7 @@ IMAGES: Mapping[str, str] = {
     "portainer": "portainer/portainer-ce:2.45.0",
     "postgres": "postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
     "pulumi": "pulumi/pulumi-python:3.284.0@sha256:1f59439005161ae8db0872a199a21674566398d594fc2fe347da949f22df6994",
+    "simplon": "ghcr.io/marcozwyssig/simplon:v0.102.0@sha256:38c2a4230c1397712c30a1fafd67bea06c7b740d94b9a5fadd9b0e22c87724ce",
     "traefik": "traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09",
 }
 

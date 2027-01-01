@@ -1150,6 +1150,9 @@ tasks_code typeOf ComponentCode {
   module m_tasks_typecheck typeOf Module {
     path = "tasks.typecheck"
   }
+  module m_tasks_suiteimage typeOf Module {
+    path = "tasks.suiteimage"
+  }
   module m_tasks_unittests typeOf Module {
     path = "tasks.unittests"
   }
