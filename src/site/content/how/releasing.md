@@ -463,8 +463,8 @@ What this rests on, measured and assumed apart:
   equal) and refuses it without one (404). The token was the maintainer's own.
 - Measured (in a release of firn, 2027-01-01): the release job's `GITHUB_TOKEN` (`contents: write`) reads the draft's
   asset the same way. Where it cannot, an image check that stands before the publish refuses for lack of an answer and is never green.
-- **Assumed:** publishing the draft keeps the asset's id, so the formula's url keeps working. GitHub
-  documents the id as the asset's identity; nobody has watched it across a publish.
+- Measured (the same release of firn): publishing the draft keeps the asset's id, so the formula's url keeps
+  working. The published release served the binary under the id the draft had, with the same sha256.
 - **Assumed:** the GitHub App can write to a private tap. This is reasoned from the token the workflow mints
   (one repository, contents: write) and the contents API; it has not been measured on a private repository.
 
