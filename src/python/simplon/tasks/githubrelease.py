@@ -17,7 +17,8 @@ ONE COORDINATE PER MOMENT OF A RELEASE STARTED FROM GITHUB ACTIONS (Marco, si#46
                  are nobody else's. Every refusal that needs no GitHub comes first (`_planned`).
   `publish`      after the image push: the draft becomes the published release. Refused unless origin
                  carries the tag, because publishing a release whose tag does not exist makes GitHub create
-                 that tag at the default branch's head - a tag nobody validated.
+                 that tag at the default branch's head - a tag nobody validated. Right before, the draft gets the
+                 product's documents and the run's test report (si#1476, `releasefiles`).
 
 One coordinate each, not one with a `--step`, because the ports differ per moment (only `draft` reads the
 notes, only `attach` reads files, only `publish` produces the release) and a port cannot depend on a parameter.
@@ -55,7 +56,7 @@ from simplon.manifest import artifactsection, bound, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
-from simplon.tasks import gitops, release
+from simplon.tasks import gitops, release, releasefiles
 
 ARTIFACTS = "artifacts"
 ENTRY = artifactschema.Release_notesEntry
@@ -419,8 +420,11 @@ def _tested(planned: list[_Upload]) -> bool:
         "its result bound to `evidence`, then attach")
 
 
-def publish(tag: str = "", dry_run: bool = False) -> int:
+def publish(tag: str = "", dry_run: bool = False, documents: bool = True, report: "bool | None" = None) -> int:
     """Publish the draft release for `tag`, which origin must already carry.
+
+    Before that it gets the PDFs of `build:documents`, unless `documents` is false, and the run's test report: by itself in a
+    private repository, in any other one only where `report` is true (si#1476, `releasefiles`).
 
     `dry_run` (si#1251): every question, then what it would publish and whether it would mark it "Latest"; nothing
     is changed. A rehearsal pushes no tag and makes no draft, so a missing one is said as its step's to make."""
@@ -452,8 +456,10 @@ def publish(tag: str = "", dry_run: bool = False) -> int:
                      f"(si#1193)")
     marked = {} if latest is None else {"make_latest": "true" if latest else "false"}
     try:
-        usable, found = _one_draft(_repository(), version, publishing=True)
-        if not usable:
+        repo = _repository()
+        usable, found = _one_draft(repo, version, publishing=True)
+        if not usable or not releasefiles.carried(repo, found, version, with_documents=documents, with_report=report,
+                                                  dry_run=dry_run):
             return 1
         if dry_run:
             mark = ("" if latest is None else " and mark it \"Latest\"" if latest else

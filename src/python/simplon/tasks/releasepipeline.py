@@ -54,8 +54,8 @@ from simplon.manifest import load as manifest_load
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, work, workflowschema
 from simplon.model.work import AggregateTask, CiMatrix, CiRelease, EnvValue, ReleaseTask, Task
-from simplon.tasks import cachehandoff, cipipeline, handoff, homebrewbinary, hostnative, image, runreport, site, taskgen, vsix
-from simplon.tasks import workflowgen
+from simplon.tasks import cachehandoff, cipipeline, handoff, homebrewbinary, hostnative, image, releasefiles, runreport, site, taskgen
+from simplon.tasks import vsix, workflowgen
 from simplon.tasks import release as release_task
 from simplon.tasks.build_site import BuildSite
 
@@ -1495,7 +1495,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     job, later = _newest_handed(job, later)
     return logged_in(workflowschema.Workflow(
         path=path, title=title, trigger=(TRIGGER,),
-        job=_one_report(manifest, data, (job, *tested, *(_on_the_commit(later_job, job) for later_job in later), *early)),
+        job=_carrying(manifest, data, _one_report(
+            manifest, data, (job, *tested, *(_on_the_commit(later_job, job) for later_job in later), *early))),
         permission=_permissions(workflow_scopes)), manifest, data)
 
 
@@ -2054,6 +2055,100 @@ def _one_report(manifest: Manifest, data: Mapping[str, object],
         step=(workflowschema.Step(kernel_step=cipipeline.RESULTS_DOWNLOAD),
               replace(cipipeline._leaf_step(leaf, "release.yml"), command_words=leaf.words, condition="always()"),
               workflowschema.Step(kernel_step=cipipeline.REPORT_UPLOAD))))
+
+
+#: si#1476: the report's own steps in the job that publishes, before the publish: how long fetching the other jobs' results may take.
+REPORT_FETCH_MINUTES = 5
+CARRIES_DOCUMENTS, CARRIES_REPORT = "release-documents", "release-report"
+CARRIED_NOTES: Mapping[str, str] = {
+    CARRIES_DOCUMENTS: """si#1476: the PDFs the GitHub Release carries. Rendered here, before anything is public, so one
+that cannot be rendered stops the release while a re-run still starts clean. `with: { documents: false }`
+on the command of `release:github-publish` says no.""",
+    CARRIES_REPORT: """si#1476: the test report the GitHub Release carries, over what ran so far: a published release may
+take no file later. It has a time limit, and its red stops nothing: the publish says when there is none.
+In a repository that is not private it takes `with: { report: true }` on the command of `release:github-publish`."""}
+GITHUB_PUBLISH = "release:github-publish"
+_PRIVATE = "github.event.repository.private"
+
+
+def _before(job: workflowschema.Job, jobs: Mapping[str, workflowschema.Job]) -> set[str]:
+    """The keys of every job that has ended when `job` starts."""
+    found: set[str] = set()
+    open_ = [*(need.key for need in job.needs), *job.needs_declared]
+    while open_:
+        key = open_.pop()
+        if key not in found:
+            found.add(key)
+            open_ += [*(need.key for need in jobs[key].needs), *jobs[key].needs_declared] if key in jobs else []
+    return found
+
+
+def _carrying(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[workflowschema.Job]) -> tuple[workflowschema.Job, ...]:
+    """si#1476: `jobs` with what the GitHub Release carries made in the job that publishes it, and no job more. The command attaches it
+    (`releasefiles`). `jobs` as they are where no derived job runs `release:github-publish`, and where the product has neither documents
+    nor a test that ran by then.
+
+    The documents are rendered first thing after the tag is cut, unless the job renders them already. The report comes right before the
+    publish, over the results of this job and of every job that ended before it: those hand theirs on, and the publishing job needs
+    each of them by name, whose output says which attempt counts. On a rehearsal the `release` job runs the publish with `--dry-run`, which
+    says what it would attach; a promotion job holds no token on one (si#916) and renders the documents alone."""
+    by_key = {job.key: job for job in jobs}
+    job, publish = next(((job, step) for job in jobs for step in job.step if isinstance(step.task, Task)
+                         and step.task.command == GITHUB_PUBLISH), (None, None))
+    if job is None or publish is None or not isinstance(publish.task, Task) or DRY_RUN_PARAM in publish.task.with_:
+        return tuple(jobs)
+    asked, where = publish.task.with_, f"release job '{job.key}'"
+    steps = list(job.step)
+
+    document = next((cipipeline.Leaf(cipipeline._words(group, name), spec) for group, members in manifest.tasks.items()
+                     for name, spec in members.items() if isinstance(spec, Task) and spec.command == releasefiles.DOCUMENTS
+                     and not spec.ci.skip and spec.unattended is True), None) if asked.get("documents") is not False else None
+    if document is not None and not any(isinstance(step.task, Task) and step.task.command == releasefiles.DOCUMENTS
+                                        for step in steps[:steps.index(publish)]):
+        made = replace(_leaf_step(document.spec, document.words, where), kernel_step=CARRIES_DOCUMENTS)
+        after = max(at for at, step in enumerate(steps) if step.kernel_step in (RELEASE_CUT, RELEASE_STAMP, RELEASE_ON_ORIGIN))
+        steps.insert(after + 1, made)
+        if _passes_secrets(made) and not any(step.kernel_step == PASS_SECRETS_CHECK for step in steps):
+            steps.insert(0, workflowschema.Step(kernel_step=PASS_SECRETS_CHECK))
+
+    own = {each.key: cipipeline._levels_of(manifest, data, {step.command_words for step in each.step if isinstance(step.task, Task)})
+           for each in jobs}
+    ended = _before(job, by_key)
+    testing = [each for each in jobs if own[each.key] and (each.key == job.key or each.key in ended)]
+    leaf = cipipeline.reporter(manifest) if testing and asked.get("report") is not False else None
+    others = [each.key for each in testing if each.key != job.key]
+    if leaf is not None:
+        only = "" if asked.get("report") is True else _PRIVATE
+        if job.key != workflowgen.RELEASE_JOB:
+            only = " && ".join(part for part in ("!inputs.dry_run", only) if part)
+        condition = f"${{{{ {only} }}}}" if only else ""
+        env = [workflowschema.RunnerEnv(env_name=runreport.RELEASE_ENV, env_value="true")]
+        if others:
+            env += [workflowschema.RunnerEnv(env_name=runreport.PLAN_ENV, env_value=json.dumps(
+                        [unit._asdict() for unit in cipipeline.report_units(testing, own)])),
+                    workflowschema.RunnerEnv(env_name=runreport.NEEDS_ENV, env_value="${{ toJSON(needs) }}")]
+        else:
+            env.append(workflowschema.RunnerEnv(env_name=runreport.HERE_ENV, env_value=json.dumps(own[job.key])))
+        made = cipipeline._leaf_step(leaf, where)
+        at = steps.index(publish)
+        steps[at] = replace(publish, env=(*publish.env, env[0]))
+        steps[at:at] = [
+            *((workflowschema.Step(kernel_step=cipipeline.RESULTS_DOWNLOAD, condition=condition, timeout_minutes=REPORT_FETCH_MINUTES),)
+              if others else ()),
+            replace(made, kernel_step=CARRIES_REPORT, command_words=leaf.words, condition=condition, advisory=False, tolerated=True,
+                    timeout_minutes=cipipeline.report_minutes(leaf), env=(*made.env, *env))]
+    if leaf is None and document is None:
+        return tuple(jobs)
+    if job.key == workflowgen.RELEASE_JOB:
+        at = next(at for at, step in enumerate(steps) if step.task is publish.task)
+        steps.insert(at, replace(steps[at], condition=_DRY_RUN, params=(
+            *steps[at].params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true"))))
+    direct = {*(need.key for need in job.needs), *job.needs_declared}
+    made_job = replace(job, step=tuple(steps), needs_declared=(
+        *job.needs_declared, *(key for key in others if leaf is not None and key not in direct)))
+    return tuple(made_job if each.key == job.key else
+                 replace(each, step=(*each.step, workflowschema.Step(kernel_step=cipipeline.RESULTS_UPLOAD)))
+                 if leaf is not None and each.key in others and not cipipeline._hands_on(each) else each for each in jobs)
 
 
 def _joined_before_anything_is_out(steps: Sequence[workflowschema.Step],
@@ -3105,7 +3200,7 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     on_tag = frozenset((ARTIFACTS_JOB, *map(native_job, spec.ci.native)))
     built = tuple(job for job in model.job[1:] if job.key in on_tag - promotions)
     release = _to_job(model.job[0], manifest, data, spec, product=product, checked=(*built, *promoted),
-                      gated=gates(manifest, data), planned=_planned_natives(model, spec))
+                      gated=gates(manifest, data), planned=_planned_natives(model, spec), reported=model.job)
     # si#1167: the jobs that run a nightly file, right after `release`.
     calls = tuple(_call_job(job) for job in model.job[1:] if job.call is not None)
     if not calls:
@@ -3306,8 +3401,10 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                       else cipipeline._results_steps(job, workflowgen.RELEASE_KEY, reports))
         elif step.kernel_step == cipipeline.RESULTS_DOWNLOAD:
             reports = cipipeline._reports(data)
-            steps += (cipipeline._results_from_cache(reported, reports) if handoffs.declared(data)
-                      else [cipipeline._download_step(workflowgen.RELEASE_KEY, reports)])
+            needs_of = {*(need.key for need in job.needs), *job.needs_declared}
+            fetched = (cipipeline._results_from_cache([each for each in reported if each.key in needs_of], reports)
+                       if handoffs.declared(data) else [cipipeline._download_step(workflowgen.RELEASE_KEY, reports)])
+            steps += [_only_where(each, step) for each in fetched]
         elif step.kernel_step == cipipeline.REPORT_UPLOAD:
             steps += workflowgen.report_upload(cipipeline._reports(data), required=not cipipeline._reports_unasked(job))
         elif step.kernel_step == PYPI_UPLOAD:
@@ -3411,13 +3508,15 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                 modifiers["if"] = step.condition
             if step.env:
                 modifiers["env"] = {env.env_name: env.env_value for env in step.env}
-            if step.advisory:
+            if step.advisory or step.tolerated:
                 modifiers["continue-on-error"] = True
+            if step.timeout_minutes is not None:
+                modifiers["timeout-minutes"] = step.timeout_minutes
             params = {param.param_name: EnvValue(param.param_env) if param.param_env else param.param_value
                       for param in step.params}
             steps.append(workflowgen.Step(command=step.command_words, modifiers=modifiers, params=params,
                                           note=cipipeline.ADVISORY_NOTE.format(words=step.command_words)
-                                          if step.advisory else ""))
+                                          if step.advisory else CARRIED_NOTES.get(step.kernel_step, "")))
             if step.advisory:
                 both = {other.condition for other in job.step
                         if other.task is not None and other.command_words == step.command_words}
@@ -3488,6 +3587,18 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras=extras, reap=not job.starts_no_container, checkout_ref=job.checkout_ref,
         takes_cells=job.takes_cells, part=(len(on_tag) > 1 and job.key in on_tag)
         or (bool(planned) and job.key in (workflowgen.RELEASE_JOB, *planned))), product)
+
+
+def _only_where(made: workflowgen.Step, step: workflowschema.Step) -> workflowgen.Step:
+    """`made`, a written step, under the condition and the time limit `step` carries (si#1476); as it is where it carries none."""
+    body = dict(made.verbatim or {})
+    if step.condition:
+        inner = str(body.get("if", "")).removeprefix("${{").removesuffix("}}").strip()
+        only = step.condition.removeprefix("${{").removesuffix("}}").strip()
+        body["if"] = f"${{{{ {only} && ({inner}) }}}}" if inner else step.condition
+    if step.timeout_minutes is not None:
+        body["timeout-minutes"] = step.timeout_minutes
+    return made._replace(verbatim=body)
 
 
 def _advisory_name(job: str, artifact: str) -> str:

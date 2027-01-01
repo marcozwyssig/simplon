@@ -3920,7 +3920,7 @@ release_github_publish typeOf simplon.pipeline.Command {
   key = "release:github-publish"
   body = "simplon.tasks.githubrelease:publish"
   help = "Publish the tag's draft GitHub Release"
-  details = "Once origin carries the tag."
+  details = "Once origin carries the tag. First it attaches the product's PDFs and the run's test report."
   unattended = true
   publishes = true
   token = "github"
@@ -3938,6 +3938,14 @@ release_github_publish typeOf simplon.pipeline.Command {
     key = "dry_run"
     help = "Run every check the publish needs and say the release it would publish; change nothing on GitHub."
     short = "-n"
+  }
+  params p_documents typeOf simplon.pipeline.CommandParam {
+    key = "documents"
+    help = "attach the PDFs of `build:documents` first, each with the version in its name; `documents: false` under `with:` says no"
+  }
+  params p_report typeOf simplon.pipeline.CommandParam {
+    key = "report"
+    help = "attach the run's Allure report first, in any repository; `report: false` under `with:` is never (default: in a private repository only)"
   }
   output github_release typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.GithubRelease

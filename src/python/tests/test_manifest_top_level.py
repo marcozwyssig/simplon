@@ -187,6 +187,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.artifact": ("artifacts",),
     "tasks.asset": ("assets",),
     "tasks.githubrelease": ("artifacts",),
+    "tasks.releasefiles": ("artifacts",),     # si#1476: which PDFs the product attaches itself
     "tasks.homebrewformula": ("artifacts",),
     "tasks.denylist": ("artifacts",),
     "tasks.imagefile": ("artifacts",),

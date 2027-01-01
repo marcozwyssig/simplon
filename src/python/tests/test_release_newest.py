@@ -254,7 +254,7 @@ def test_a_versioned_publish_beside_a_pointer_is_handed_the_decision_and_runs():
 
     # assert
     steps = jobs["release"]["steps"]
-    (publish,) = [s for s in steps if "release gh-publish" in str(s.get("run", ""))]
+    (publish,) = [s for s in steps if "release gh-publish" in str(s.get("run", "")) and "--dry-run" not in s["run"]]
     assert publish["env"][releasepipeline.NEWEST_ENV] == "${{ steps.newest.outputs.newest }}"
     assert "newest" not in str(publish.get("if", ""))
     (decide,) = [s for s in steps if s.get("id") == releasepipeline.NEWEST_OUTPUT]

@@ -2698,7 +2698,7 @@ def test_every_catalogue_parameter_renders_the_way_the_cli_reads_it(coordinate, 
     reads = _cli_reads_positionally(spec)
     # si#789: a bool is a flag, handed `true` rather than a value
     flags = {p.name for p in signatures.bindable(work.body_of(spec, where="sweep"))
-             if signatures.annotation(p) == "bool"}
+             if signatures.is_flag(p)}
     # si#450: the options of the form a `test:suite` task does not have are on no command line
     assert set(spec.params) - set(reads) == set(testlevels.left_out(spec))
     for key in reads:

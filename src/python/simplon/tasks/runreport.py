@@ -96,11 +96,16 @@ NEEDS_ENV = "DELIVERY_TEST_NEEDS"
 #: In a workflow whose one job runs every test: the hand-ins the job was to leave, as a JSON list. Any other test is none of
 #: this workflow, and one of these without a hand-in was stopped before it.
 HERE_ENV = "DELIVERY_TEST_HERE"
+#: Set on the report a derived release makes right before it publishes its GitHub Release (si#1476): it covers what ran so far
+#: and lands in `for_the_release()`. The same name on the publish says that the workflow made one, or tried to.
+RELEASE_ENV = "DELIVERY_TEST_RELEASE"
 
 STARTED, PASSED, FAILED, NOT_RUN = testoverview.STARTED, testoverview.PASSED, testoverview.FAILED, testoverview.NOT_RUN
 Line = testoverview.Line
 #: Why a test has no result in the report of a workflow that does not run it.
 NOT_IN_THIS_WORKFLOW = "not in this workflow"
+#: The same in the report of a release, which is made while other jobs of the workflow have not started yet.
+NOT_BEFORE_THE_RELEASE = "it did not run before the release was published"
 
 #: Directories no runner leaves its results in, and where a search would cost the most or find another tool's files.
 _NOT_SEARCHED = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", "site-packages", ".gradle"})
@@ -641,11 +646,21 @@ def assemble(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, object]]],
             _statement(dst, f"{entry.heading}: NO RESULTS", "broken", said)
             lines.append(Line(entry.heading, STARTED, said, entry.slug, group=f"{entry.heading}: NO RESULTS"))
             continue
-        said = (NOT_IN_THIS_WORKFLOW if here is not None else "not run in this run" if run or since is not None else
+        said = (_elsewhere() if here is not None else "not run in this run" if run or since is not None else
                 "there are no results of it")
         _statement(dst, f"{entry.heading}: NOT RUN", "skipped", said)
         lines.append(Line(entry.heading, NOT_RUN, said, entry.slug))
     return lines
+
+
+def _elsewhere() -> str:
+    return NOT_BEFORE_THE_RELEASE if os.environ.get(RELEASE_ENV) else NOT_IN_THIS_WORKFLOW
+
+
+def for_the_release() -> Path:
+    """The report a GitHub Release carries (si#1476). A place of its own, which only a derived release writes, so that no
+    report of another run is ever taken for it."""
+    return outputs.root() / "release-report" / "allure.html"
 
 
 def _belongs(record: Mapping[str, object], run: str, since: "float | None") -> bool:
@@ -656,6 +671,9 @@ def _belongs(record: Mapping[str, object], run: str, since: "float | None") -> b
 
 def _ended(unit: Unit, needs: Mapping[str, object]) -> tuple[str, str, str]:
     """How the job of `unit` ended, the attempt it says it ran in, and the attempt whose results count."""
+    if os.environ.get(RELEASE_ENV) and unit.name == os.environ.get(JOB_ENV):
+        mine = os.environ.get(ATTEMPT_ENV, "")      # the job that asks: no `needs` says anything about it
+        return "still running", mine, mine
     need = needs.get(unit.needs)
     body = need if isinstance(need, Mapping) else {}
     given = body.get("outputs")
@@ -707,8 +725,8 @@ def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, objec
                 lines.append(Line(heading, STARTED, said, slug, group=f"{heading}: NO RESULTS"))
     for entry in expected:
         if entry.slug not in often:
-            _statement(dst, f"{entry.heading}: NOT RUN", "skipped", NOT_IN_THIS_WORKFLOW)
-            lines.append(Line(entry.heading, NOT_RUN, NOT_IN_THIS_WORKFLOW, entry.slug))
+            _statement(dst, f"{entry.heading}: NOT RUN", "skipped", _elsewhere())
+            lines.append(Line(entry.heading, NOT_RUN, _elsewhere(), entry.slug))
     return lines
 
 
@@ -736,13 +754,19 @@ def _not_arrived(handins: Sequence[tuple[Path, Mapping[str, object]]], units: Se
     return out
 
 
+def warn_on_the_page(title: str, said: str) -> None:
+    """A warning on the page of the workflow run, and nothing outside one. `title` holds no `:` and no `,`."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        said = secrets.redact(said).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::warning title={title}::{said}", flush=True)
+
+
 def _warn_on_the_page(jobs: Sequence[str]) -> None:
     """si#1479: on the run's page, and not in this job's log alone, that the report lacks whole jobs."""
-    if jobs and os.environ.get("GITHUB_ACTIONS") == "true":
-        said = secrets.redact(f"No test results arrived from {', '.join(jobs)}. The report has none of their tests; the log of "
-                              "that job says why, at the step that hands them on. The verdict of the tests is not affected.")
-        said = said.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-        print(f"::warning title=The test report is not complete::{said}", flush=True)
+    if jobs:
+        warn_on_the_page("The test report is not complete",
+                         f"No test results arrived from {', '.join(jobs)}. The report has none of their tests; the log of "
+                         "that job says why, at the step that hands them on. The verdict of the tests is not affected.")
 
 
 def _say(lines: Sequence[Line], dst: Path, expected: Sequence[Entry]) -> None:
@@ -764,7 +788,7 @@ def _say(lines: Sequence[Line], dst: Path, expected: Sequence[Entry]) -> None:
         **{f"level.{level}": text for level, text in none.items()},
         **{"test." + re.sub(r"[\s=:]+", "-", name): text for name, text in said.items()}})
     page = os.environ.get("GITHUB_STEP_SUMMARY")
-    if page:
+    if page and not os.environ.get(RELEASE_ENV):    # the run's own report, which comes later, writes it
         with _guarded("the run's summary page has no list of the test levels"), open(page, "a", encoding="utf-8") as stream:
             stream.write(secrets.redact(testoverview.markdown(lines, expected)))
 
@@ -815,6 +839,15 @@ def _rendered(reports: Path, dst: Path, lines: Sequence[Line], every: Sequence[E
     lines = [line._replace(advisory=line.slug in advisory) for line in lines]
     _say(lines, dst, every)
     got = allure.render_report(str(reports), str(dst))
+    if os.environ.get(RELEASE_ENV):
+        kept = for_the_release()
+        kept.unlink(missing_ok=True)
+        if got.report:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(got.report, kept)
+            shutil.rmtree(dst, ignore_errors=True)
+            log.ok(f"the report for the GitHub Release: {kept}")
+        return got
     with _guarded("the report has no page with the levels of test"):
         _overview(reports, got, lines, every)
     if got.ok:
@@ -851,6 +884,8 @@ def render_jobs() -> allure.Render:
     expected = _expected(every)
     _unpacked(reports / JOBS)
     handins = _read(reports / JOBS)
+    if os.environ.get(RELEASE_ENV):
+        handins += _read(reports / HANDINS)     # this job's own, which it has not handed on yet
     _warn_on_the_page(_not_arrived(handins, units, needs))
     lines = assemble_jobs(dst, handins=handins, expected=expected, units=units, needs=needs)
     return _rendered(reports, dst, lines, every, "", ())

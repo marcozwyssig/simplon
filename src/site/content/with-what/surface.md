@@ -150,7 +150,7 @@ take.
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
 root has reason to. A module in there that **no** coordinate names is innards (`allure`, `artifactscan`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
-`handoff`, `homebrewclosure`, `librarycode`, `migratefirn`, `migratelevels`, `migratewords`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff`, `takeover`, `testoverview`, `unittests` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
+`handoff`, `homebrewclosure`, `librarycode`, `migratefirn`, `migratelevels`, `migratewords`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasefiles`, `releasepipeline`, `runreport`, `surfacediff`, `takeover`, `testoverview`, `unittests` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
 `runreport` makes the one test report of a run (si#1368); the CLI, `testrun`, `unittests` and `cipipeline` call it.
 `artifactscan` reads every file of a shipped artifact (si#1296); only `denylist` calls it.
 `testoverview` writes the page with the levels in front of it (si#450); only `runreport` calls it.
@@ -159,6 +159,7 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `automerge` derives the auto-merge workflow of a product that writes `merge: auto` (si#874); only `cipipeline` calls it.
 `releasepipeline` derives a product's dispatch release workflow through the workflow model (si#862); `cipipeline` calls it, and `releasecells`.
 `releasecells` derives the release workflow of a product that releases per platform (si#1286), with `releasepipeline`'s steps; only `cipipeline` calls it.
+`releasefiles` puts a product's PDFs and its test report onto the draft release (si#1476); `githubrelease` calls it, and `releasepipeline` asks it which command renders the PDFs.
 `surfacediff` lists the promised names (`LIBRARY`) removed or changed since the previous tag, for the releaser to check against the notes (si#1062); only `releasenotes`, the body of `release:notes`, calls it.
 `firneditor` drives `support install`'s three firn editor gates (si#900): the VS Code extension, the runtime (local or docker, remembered per host) and the workspace; only `hosttools` calls it.
 `handoff` works out which artifacts cross a job boundary of a generated workflow; `workflowgen` calls it, and `buildcopy` asks it which paths cover what a job runs.
