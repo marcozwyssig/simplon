@@ -258,7 +258,8 @@ four faces above were fixed on 2026-09-09. `toolchain:run` takes the manifest's 
 `workdir`, `argv`, `env`, `caches` - as its own parameters, so the design's flat block assembles and the
 `body:`/`where:`/`extra:` nesting this product carries is no longer needed. `extra` is a variadic
 positional paired with `passthrough_args`, so `build compile -v` reaches the tool instead of being
-refused. `support toolchain dotnet 9.0` takes the version. And the lab instance is resolved only where a
+refused. `support toolchain dotnet 9.0` takes the version, and since si#345
+`support toolchain dotnet` without one writes `toolchain: dotnet`. And the lab instance is resolved only where a
 cache volume needs one, so a scaffolded product needs no `instance:` section.
 
 The transcripts and the table above are left standing as the record of what dotnetdemo met on the date
