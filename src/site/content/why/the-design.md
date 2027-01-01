@@ -297,7 +297,7 @@ A page that only listed the upside would be recommending something it had not us
 Not every tool belongs in one, and the catalogue says so out loud. The type gate's entry ends the other
 way round:
 
-> Type-check the product's Python sources with mypy. Runs in the host venv, or with requirements: in a venv of that file in simplon's image.
+> Type-check the product's Python sources with mypy. Runs in the host venv: no Docker, no lab. With requirements: in a venv of that file in simplon's image. A uv project uses toolchain:run.
 
 The reason is in what that tool has to see. mypy resolves the product's *installed* dependencies, and
 without them every third-party import degrades into a blanket exception and the gate stops meaning

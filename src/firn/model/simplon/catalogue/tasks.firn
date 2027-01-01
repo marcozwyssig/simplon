@@ -383,7 +383,7 @@ test_typecheck_python typeOf simplon.pipeline.Command {
   key = "test:typecheck-python"
   body = "simplon.tasks.typecheck:check"
   help = "Type-check the product's Python sources with mypy"
-  details = "Runs in the host venv, or with requirements: in a venv of that file in simplon's image. A uv project uses toolchain:run."
+  details = "Runs in the host venv: no Docker, no lab. With requirements: in a venv of that file in simplon's image. A uv project uses toolchain:run."
   unattended = true
   level = "unit"
   type = "maintainability"
