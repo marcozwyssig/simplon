@@ -34,6 +34,8 @@ when it pulls the image. Until now every job with such a command logged in.
 **The editor's workspace tells its folders apart** (si#1487). In the workspace that `support install` writes, each folder is named by its path, so two projects whose folders
 have the same name no longer look alike, and the search leaves out each folder's `build/`. Explorer still shows it. The next `support install` writes it.
 
+simplon's own launcher runs the image of 0.103.0 (#1488).
+
 ## 0.103.0
 
 This is M5.5. After the bump, run `support launchers` and `support github workflows` and commit both: several of the changes below are in those files.
