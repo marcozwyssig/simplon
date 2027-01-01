@@ -109,6 +109,10 @@ def test_a_suite_runs_with_the_images_python_and_what_it_writes_is_the_callers(p
     tools = product.base / "tools"
     tools.mkdir()
     (tools / "docker").symlink_to(shutil.which("docker") or "")
+    for place in os.environ["PATH"].split(os.pathsep):      # a job's docker asks a helper on PATH for its login
+        for helper in Path(place).glob("docker-credential-*"):
+            if not (tools / helper.name).exists():
+                (tools / helper.name).symlink_to(helper)
 
     # act
     rc, said = product.run("suite", {"paths": ["green"], "requirements": "r.txt", "extra": ["-s", "--junit-xml=out/junit.xml"]},

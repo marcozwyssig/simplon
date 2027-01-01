@@ -95,7 +95,8 @@ def box():
 
 
 @pytest.fixture
-def product(tmp_path):
+def product(tmp_path, monkeypatch):
+    monkeypatch.delenv("DELIVERY_ENVIRONMENT", raising=False)   # simplon's own, where its launcher runs this suite
     root = tmp_path / "product"
     (root / "deploy").mkdir(parents=True)
     (root / "deploy/compose.yml").write_text(COMPOSE)

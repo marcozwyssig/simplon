@@ -50,6 +50,8 @@ your tests printed. On the command that publishes, write `with: { documents: fal
 for never. A dry run says what it would attach. The release job renders the documents right after the cut; if they need files of another command, put `build documents` after it in your release aggregate. Tested with a
 stand-in of GitHub.
 
+**[Releasing](../../how/releasing/) says what the run's token can read of a draft**, measured in a release of firn (si#1316).
+
 **simplon's Homebrew tap has a new name** (si#1483): `brew install marcozwyssig/public/simplon`. If you have it from the old one, move once: `brew uninstall simplon`, `brew untap
 marcozwyssig/tap`, and the line above. A product with a tap of its own has nothing to do.
 
