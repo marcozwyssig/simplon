@@ -3073,8 +3073,8 @@ declared on the command, so a catalogue command brings its own and a command of 
   release job and in any job of your own. That step mints a token for that one repository with
   `contents: write`, under the leaf step's `if:`, so a dry run mints nothing. The leaf step alone reads it,
   as `GH_APP_TOKEN` in its `env:`. The app's two secrets are named after the repository: its name,
-  every character outside `[A-Za-z0-9]` written as `_`, upper-cased, so `marcozwyssig/homebrew-tap` reads
-  `HOMEBREW_TAP_CLIENT_ID` and `HOMEBREW_TAP_APP_KEY`. Refused at render: a leaf with no `repository` or
+  every character outside `[A-Za-z0-9]` written as `_`, upper-cased, so `marcozwyssig/homebrew-public` reads
+  `HOMEBREW_PUBLIC_CLIENT_ID` and `HOMEBREW_PUBLIC_APP_KEY`. Refused at render: a leaf with no `repository` or
   one not shaped `<owner>/<repo>`, a name whose prefix GitHub would refuse as a secret name (it starts with
   a digit or with `GITHUB_`), a step whose `env:` is not a mapping or sets `GH_APP_TOKEN` itself, and an
   aggregate step whose plan holds such a

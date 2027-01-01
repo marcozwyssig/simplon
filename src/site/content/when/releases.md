@@ -34,6 +34,9 @@ a macOS or Windows runner of GitHub, or have `ci: python:`: with that, the manif
 
 **`test:typecheck-python` takes `requirements: <file>`** (si#323) and then runs mypy in a venv of that file, in the same image. Without it nothing changes.
 
+**simplon's Homebrew tap has a new name** (si#1483): `brew install marcozwyssig/public/simplon`. If you have it from the old one, move once: `brew uninstall simplon`, `brew untap
+marcozwyssig/tap`, and the line above. A product with a tap of its own has nothing to do.
+
 **A rollout can wait for a person** (si#1469). An environment in `flow:` without `deploys:` is now started by hand: Actions, your rollout workflow, Run workflow, with the
 environment and the version. Of the stages only that one runs. Before, such a stage was refused.
 

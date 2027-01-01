@@ -1880,8 +1880,8 @@ RELEASE_ON_ORIGIN = ('tagged="$(git rev-parse -q --verify "refs/tags/$RELEASE_VE
 def secret_prefix(repository: str) -> str:
     """The prefix of the two secrets a `token: app` leaf's token is minted with: the repository's NAME,
     every character a secret name cannot carry (outside `[A-Za-z0-9]`) written as `_`, upper-cased.
-    `marcozwyssig/homebrew-tap` gives `HOMEBREW_TAP`, so the secrets are `HOMEBREW_TAP_CLIENT_ID` and
-    `HOMEBREW_TAP_APP_KEY`; `owner/owner.github.io` gives `OWNER_GITHUB_IO`. An owner-wide token (si#1026)
+    `marcozwyssig/homebrew-public` gives `HOMEBREW_PUBLIC`, so the secrets are `HOMEBREW_PUBLIC_CLIENT_ID` and
+    `HOMEBREW_PUBLIC_APP_KEY`; `owner/owner.github.io` gives `OWNER_GITHUB_IO`. An owner-wide token (si#1026)
     passes the bare owner, `marcozwyssig`, which gives `MARCOZWYSSIG` (its suffixes are its own, `_app_secrets`)."""
     return re.sub(r"[^A-Za-z0-9]", "_", repository.rpartition("/")[2]).upper()
 

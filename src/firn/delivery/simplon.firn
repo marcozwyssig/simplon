@@ -789,7 +789,7 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
         artifact = simplon-formula-checked
       }
       with repository typeOf Value {
-        text = "marcozwyssig/homebrew-tap"
+        text = "marcozwyssig/homebrew-public"
       }
     }
     bundle all typeOf ReleaseTask {

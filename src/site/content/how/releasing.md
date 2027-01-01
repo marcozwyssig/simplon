@@ -234,8 +234,8 @@ So: documentation changes go out with the next release, and if a documentation f
 to ship it is to cut a release. The kernel derives no workflow that publishes a commit of `main` between
 releases: there is no publish.yml (si#1180), and its manifest form, `ci: { publish: }`, is refused at load.
 
-**The Homebrew formula follows PyPI, and only after it.** `brew install marcozwyssig/tap/simplon` installs
-the kernel on macOS and Linux from the tap `marcozwyssig/homebrew-tap`. Every release job is derived
+**The Homebrew formula follows PyPI, and only after it.** `brew install marcozwyssig/public/simplon` installs
+the kernel on macOS and Linux from the tap `marcozwyssig/homebrew-public`. Every release job is derived
 (si#916): the `pypi` job runs `./simplon.sh release pypi`, which checks that each file in `dist/` was built
 as the tag's version and is the one `test wheel` installed and ran, then uploads it to PyPI by Trusted
 Publishing (`skip-existing: true`) and hands on the `published` record. The `homebrew-tap` job waits for
@@ -284,10 +284,10 @@ minutes per release.
 
 The tap is a different repository, so the workflow's own token cannot write to it. `release homebrew-tap`
 declares `token: app`, and the workflow derives a step before it that mints a GitHub App token for
-`marcozwyssig/homebrew-tap` and nothing else. The App is created once by the maintainer: contents
-read/write on `marcozwyssig/homebrew-tap` only, installed on that repository. Its Client ID and private key
-are stored as the repository secrets `HOMEBREW_TAP_CLIENT_ID` and `HOMEBREW_TAP_APP_KEY` in `simplon`; the
-`HOMEBREW_TAP` prefix comes from the repository name. A dry run skips the mint step, but not the check
+`marcozwyssig/homebrew-public` and nothing else. The App is created once by the maintainer: contents
+read/write on `marcozwyssig/homebrew-public` only, installed on that repository. Its Client ID and private key
+are stored as the repository secrets `HOMEBREW_PUBLIC_CLIENT_ID` and `HOMEBREW_PUBLIC_APP_KEY` in `simplon`; the
+`HOMEBREW_PUBLIC` prefix comes from the repository name. A dry run skips the mint step, but not the check
 the derived `release` job runs before the cut (si#574): it is red when either secret is not set, so a dry
 run that is green has both, and the real run cannot stop at the tap after PyPI for want of them.
 
@@ -309,7 +309,7 @@ $ rm -rf dist
 $ pip download simplon==X.Y.Z --no-deps --only-binary :all: -d dist
 $ ./simplon.sh build homebrew-formula --source pypi
 $ ./simplon.sh test homebrew-formula --online true
-$ export GH_APP_TOKEN=...                     # an App token for marcozwyssig/homebrew-tap
+$ export GH_APP_TOKEN=...                     # an App token for marcozwyssig/homebrew-public
 $ ./simplon.sh release homebrew-tap
 ```
 

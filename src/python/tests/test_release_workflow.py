@@ -877,8 +877,8 @@ def test_the_tap_step_has_its_app_token(workflow):
 
     # Assert
     assert token["uses"] == workflowgen.APP_TOKEN_ACTION
-    assert token["with"]["client-id"] == "${{ secrets.HOMEBREW_TAP_CLIENT_ID }}"
-    assert token["with"]["private-key"] == "${{ secrets.HOMEBREW_TAP_APP_KEY }}"
+    assert token["with"]["client-id"] == "${{ secrets.HOMEBREW_PUBLIC_CLIENT_ID }}"
+    assert token["with"]["private-key"] == "${{ secrets.HOMEBREW_PUBLIC_APP_KEY }}"
     assert token.get("if") == steps[_tap_step(steps)]["if"]
     assert token["if"] == "${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}"
 

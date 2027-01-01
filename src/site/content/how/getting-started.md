@@ -90,7 +90,7 @@ With pipx, or with `pip install simplon` in any environment:
 
 With Homebrew, on macOS and Linux:
 
-    brew install marcozwyssig/tap/simplon
+    brew install marcozwyssig/public/simplon
     simplon init myctl --dir .
 
 These ask PyPI for the checksum of simplon itself, which the lock needs. Where PyPI does not answer, `init` writes the product without
