@@ -189,7 +189,7 @@ ci:
       app: { command: "toolchain:run", unattended: true, produces: { out: doc } }
   test:
     tasks:
-      suite: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt }, ci: { python: ["3.13", "3.14"] } }
+      suite: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt, image: host }, ci: { python: ["3.13", "3.14"] } }
       mac: { command: "toolchain:run", level: system, type: functional, unattended: true, consumes: { source: doc }, ci: { platforms: [macos-arm64] } }
       report: { command: "test:report" }
 """
@@ -230,7 +230,8 @@ def test_handoffs_through_the_cache_are_not_cleaned_up_after_a_run_that_made_non
     for key, job in doc["jobs"].items():
         needs = job.get("needs", [])
         assert isinstance(needs, str) or len(needs) == len(set(needs)), (key, needs)
-    assert "needs.takeover.outputs.run == ''" in last["if"] and "!contains(needs.*.result, 'failure')" in last["if"]
+    assert "needs.takeover.outputs.run == ''" in last["if"] and "needs.ci.result != 'failure'" in last["if"]
+    assert "test-report" not in last["if"]  # it only reports (si#1471)
 
 
 # --- the script ---------------------------------------------------------------------------------------------------

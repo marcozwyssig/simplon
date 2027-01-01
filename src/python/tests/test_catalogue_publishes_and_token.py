@@ -174,6 +174,8 @@ ASKS_WITHOUT_DECLARING = {
                              "token cannot, so its CI way is a `token: app` leaf (si#1026)",
     "support:default-branch": "typed by a maintainer: `--force` renames on GitHub with admin rights the run's token "
                               "does not have",
+    "support:fork-approval": "typed by a maintainer: the setting belongs to the administration of the repository, which "
+                             "no `permissions:` key gives the run's token",
     "support:install": "sets up a developer's machine: it reads the private firn repository, which the run's token "
                        "of another repository cannot",
 }

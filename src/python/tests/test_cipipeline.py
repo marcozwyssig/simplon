@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import dataclasses
+import importlib
+import inspect
 import json
 import textwrap
+from collections.abc import Mapping
 
 import pytest
 import yaml
@@ -346,8 +349,8 @@ def test_every_leaf_after_the_first_runs_unless_cancelled():
     doc, _ = _rendered(_THREE)
     assert _runs(doc) == ["build one", "test two", "test three"]
     assert "if" not in _step(doc, "build one")
-    assert _step(doc, "test two")["if"] == "${{ !cancelled() }}"
-    assert _step(doc, "test three")["if"] == "${{ !cancelled() }}"
+    assert _step(doc, "test two")["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
+    assert _step(doc, "test three")["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
 
 
 def test_a_red_preparation_stops_the_leaves():
@@ -362,7 +365,8 @@ def test_a_red_preparation_stops_the_leaves():
     assert _step(doc, "test two")["if"] == gate
     assert _step(doc, "test three")["if"] == gate
     cleanup = _step(doc, "support runner disk-cleanup")
-    assert cleanup["if"] == "always()" and cleanup["continue-on-error"] is True
+    assert cleanup["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
+    assert cleanup["continue-on-error"] is True
     assert _runs(doc)[-1] == "support runner disk-cleanup"
 
 
@@ -376,7 +380,7 @@ def test_a_consumer_is_skipped_when_its_producer_went_red():
     assert "id" not in _step(doc, "build a") and "id" not in _step(doc, "build c")
     assert _step(doc, "build t-consume")["if"] == (
         "${{ !cancelled() && steps.leaf_build_b_produce.outcome == 'success' }}")
-    assert _step(doc, "build c")["if"] == "${{ !cancelled() }}"
+    assert _step(doc, "build c")["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
 
 
 def test_a_consumer_waits_for_the_preparation_and_its_producer():
@@ -412,7 +416,7 @@ def test_a_member_of_a_stop_on_failure_aggregate_waits_for_the_member_before_it(
     assert _step(doc, "build compile")["if"] == "${{ !cancelled() && steps.leaf_build_fetch.outcome == 'success' }}"
     assert _step(doc, "build package")["if"] == (
         "${{ !cancelled() && steps.leaf_build_compile.outcome == 'success' }}")
-    assert _step(doc, "test unit")["if"] == "${{ !cancelled() }}"
+    assert _step(doc, "test unit")["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
     assert "id" not in _step(doc, "test unit")
 
 
@@ -428,8 +432,8 @@ def test_an_aggregate_without_stop_on_failure_leaves_its_members_independent():
     for flag in ("", ", stop_on_failure: false"):
         doc, _ = _rendered(_CHAIN % flag)
         for words in ("build compile", "build package", "test unit"):
-            assert _step(doc, words)["if"] == "${{ !cancelled() }}"
-        assert not any("id" in step for step in _steps(doc))
+            assert _step(doc, words)["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
+        assert not any("id" in step for step in _steps(doc) if "run" in step)
 
 
 def test_a_stop_on_failure_aggregate_outside_ci_build_and_test_changes_nothing():
@@ -442,7 +446,7 @@ def test_a_stop_on_failure_aggregate_outside_ci_build_and_test_changes_nothing()
               up: { depends_on: [fetch, compile], help: "Up.", stop_on_failure: true }
         """
     doc, _ = _rendered(body)
-    assert _step(doc, "build compile")["if"] == "${{ !cancelled() }}"
+    assert _step(doc, "build compile")["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
 
 
 def test_a_leaf_that_plans_chains_its_plan_in_ci_as_the_aggregate_it_folds():
@@ -495,7 +499,7 @@ def test_a_gated_member_of_a_stop_on_failure_gate_waits_for_the_member_before_it
     assert y["if"] == "${{ !cancelled() && steps.leaf_test_x.outcome == 'success' }}"
     plain, _ = _gate_file(body.replace(" stop_on_failure: true,", ""))
     (y,) = [step for step in plain["jobs"]["test-lab"]["steps"] if step.get("run") == "exec ./demo.sh test y"]
-    assert y["if"] == "${{ !cancelled() }}"
+    assert y["if"] == "${{ !cancelled() && steps.prepare_checkout.outcome == 'success' }}"
 
 
 def test_an_after_all_consumer_still_runs_always():
@@ -507,7 +511,7 @@ def test_an_after_all_consumer_still_runs_always():
               late: { command: "toolchain:run", unattended: true, after_all: true, consumes: { source: doc } }
         """
     doc, _ = _rendered(body)
-    assert _step(doc, "build late")["if"] == "always()"
+    assert _step(doc, "build late")["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
 
 
 def test_a_leaf_id_is_unique_in_the_job_and_valid_in_an_expression():
@@ -543,7 +547,7 @@ def test_the_report_runs_last_and_always():
     steps = _steps(doc)
     report = steps.index(_step(doc, "test report"))
     upload = steps[report + 1]
-    assert steps[report]["if"] == "always()"
+    assert steps[report]["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     assert upload["uses"] == workflowgen.UPLOAD_ACTION
     assert upload["if"] == "always()"
     assert upload["with"]["name"] == "allure-report"
@@ -1180,7 +1184,7 @@ _UNIT_ON_TWO = """
         ci:
           test:
             tasks:
-              unit: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt }, unattended: true, ci: { python: ["3.12", "3.13"] } }
+              unit: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt, image: host }, unattended: true, ci: { python: ["3.12", "3.13"] } }
               report: { command: "test:report" }
         """
 
@@ -1224,7 +1228,11 @@ def test_a_test_job_hands_its_results_on_when_it_is_red_and_under_a_name_of_its_
         for step in job["steps"]:
             if step.get("name") == "Hand the test results to the report":
                 assert step["if"] == "always()" and step["continue-on-error"] is True
-                assert step["with"]["path"] == "build/reports/levels/"
+                assert step["with"]["path"] == "build/reports/levels.tar.gz"     # one file, not 100000 (si#1479)
+                (pack,) = [each for each in job["steps"] if each.get("name") == "Pack the test results"]
+                assert job["steps"].index(pack) == job["steps"].index(step) - 1
+                assert pack["if"] == "always()" and pack["continue-on-error"] is True and pack["shell"] == "bash"
+                assert pack["env"] == {"RESULTS": "build/reports/levels", "ARCHIVE": step["with"]["path"]}
                 assert step["with"]["name"].startswith(pattern.removesuffix("*"))
                 assert step["with"]["name"].endswith("${{ github.run_attempt }}")
                 names.add(step["with"]["name"])
@@ -1783,7 +1791,7 @@ def test_cadence_workflow_carries_the_report_last(tmp_path, monkeypatch):
         assert _job_runs(doc, "ci") == [leaf, "test report"]
         steps = [step for step in doc["jobs"]["ci"]["steps"] if step.get("name") not in workflowgen.KERNEL_STEP_NAMES]
         report = next(at for at, step in enumerate(steps) if step.get("run") == "exec ./demo.sh test report")
-        assert steps[report]["if"] == "always()"
+        assert steps[report]["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
         assert steps[report + 1]["uses"] == workflowgen.UPLOAD_ACTION
         assert steps[report + 1]["if"] == "always()"
 
@@ -2425,7 +2433,7 @@ def test_emulation_registered_once_before_the_leaves(tmp_path, monkeypatch):
     steps = _cell_steps(push, "ci")
     at = steps.index(emulation)
     assert [s.get("id") for s in steps[:at] if s.get("id")] == [
-        cipipeline.PREPARE["docker"], cipipeline.PREPARE["disk"], cipipeline.PREPARE["install"]]
+        workflowgen.CHECKOUT_ID, cipipeline.PREPARE["docker"], cipipeline.PREPARE["disk"], cipipeline.PREPARE["install"]]
     assert steps[at + 1]["run"].endswith("build one")
     # and a red registration skips every later leaf, like any preparation step
     arm = next(step for step in steps if step.get("run", "").endswith("test arm"))
@@ -3161,6 +3169,20 @@ def test_a_member_of_a_route_aggregate_setting_the_route_is_refused():
         cipipeline.chains(loaded)
 
 
+def test_a_member_of_a_python_aggregate_that_takes_its_python_from_an_image_is_refused():
+    """si#848: every cell would test with the image's one Python, whatever its name says."""
+    body = """
+        ci:
+          test:
+            tasks:
+              types: { command: "test:typecheck-python", level: unit, type: functional, with: { requirements: r.txt%s } }
+              all: { depends_on: [types], help: "All.", ci: { python: ["3.13", "3.14"] } }
+        """
+    with pytest.raises(ValueError, match=r"'test types' is a member of `test all`.*the one Python of the command's image"):
+        cipipeline.chains(_load(body % ""))
+    assert cipipeline.chains(_load(body % ", image: host"))
+
+
 def test_a_member_of_a_route_aggregate_with_routes_of_its_own_is_refused():
     loaded = _load((_CHAIN % ", ci: { routes: [container] }").replace(
         "compile: { command: ship, unattended: true }", "compile: { command: ship, unattended: true, ci: { routes: [venv] } }"))
@@ -3273,7 +3295,7 @@ def test_an_image_the_job_builds_itself_is_not_probed(tmp_path, monkeypatch):
     (login,) = _login_steps(push, "ci")
     assert login["env"]["IMAGES"] == "ghcr.io/o/firn:v1"
     (cell,) = _login_steps(push, "test-alone-python")
-    assert cell["env"]["IMAGES"] == "ghcr.io/o/firn:v1 ghcr.io/o/img:0.1.0"
+    assert cell["env"]["IMAGES"] == "ghcr.io/o/img:0.1.0"  # and for no image another job runs (si#1447)
 
 
 def test_an_image_a_ci_prepare_aggregate_builds_is_not_probed(tmp_path, monkeypatch):
@@ -3390,6 +3412,7 @@ def test_a_platforms_cell_asks_only_for_the_images_its_leaf_names(tmp_path, monk
         ci:
           test:
             tasks:
+              one: { command: ship, level: system, type: functional, unattended: true }
               model: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
               named: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/img:25" },
                        ci: { platforms: [linux-x64] } }
@@ -3402,6 +3425,59 @@ def test_a_platforms_cell_asks_only_for_the_images_its_leaf_names(tmp_path, monk
     (cell,) = _login_steps(push, "test-named-platforms")
     assert cell["env"]["IMAGES"] == "ghcr.io/o/img:25"
     assert _login_steps(push, "test-bare-platforms") == []
+
+
+#: si#1447: a further command of the job `lint` is in stands in for `%s`.
+_TWO_IMAGES = """
+        ci:
+          build:
+            tasks: { %s }
+          test:
+            tasks:
+              lint: { command: "toolchain:run", level: system, type: functional, unattended: true,
+                      with: { image: "ghcr.io/o/tools:1", argv: ["true"] } }
+              failures: { command: "test:failures" }
+              model: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" }, ci: { cadence: nightly } }
+              alpine: { command: "toolchain:run", level: system, type: functional, unattended: true,
+                        with: { image: "docker.io/library/alpine:3.20", argv: ["true"] }, ci: { python: ["3.14"] } }
+        """
+
+
+@pytest.mark.parametrize("beside, asked", [
+    ('made: { command: "toolchain:run", unattended: true, with: { image: "docker.io/library/alpine:3.20", argv: ["true"] } }',
+     "ghcr.io/o/tools:1"),
+    ("own: { command: ship, unattended: true }", "ghcr.io/o/firn:v1 ghcr.io/o/tools:1"),
+    ("built: { command: \"build:image\", produces: { image: img }, with: { tag: \"1\" }, unattended: true }",
+     "ghcr.io/o/firn:v1 ghcr.io/o/tools:1"),
+], ids=["every image is in the manifest", "a body of the product's own", "a Dockerfile names images too"])
+def test_a_job_asks_for_the_images_its_own_commands_run_and_for_all_where_the_manifest_cannot_tell(
+        tmp_path, monkeypatch, beside, asked):
+    """si#1447: one image that could not be read made every job red, also those none of whose commands runs it."""
+    # act
+    files = _generated(tmp_path, monkeypatch, _TWO_IMAGES % beside)
+    push, nightly = files[_CI_PATH][0], files[".github/workflows/ci-nightly.yml"][0]
+
+    # assert
+    (login,) = _login_steps(push, "ci")
+    assert login["env"]["IMAGES"] == asked
+    (other,) = _login_steps(nightly, "ci")
+    assert other["env"]["IMAGES"] == "ghcr.io/o/firn:v1"
+    assert _login_steps(push, "test-alpine-python") == []
+
+
+def test_the_commands_whose_images_the_manifest_names_are_the_catalogues():
+    """Each runs one container, of its own `image` parameter, or none. A command with such a parameter that is not listed is
+    asked about here once, before its jobs ask for every image or for too few."""
+    known = catalogue.load()
+
+    def taken(impl: str) -> Mapping[str, inspect.Parameter]:
+        module, _, name = impl.partition(":")
+        return inspect.signature(getattr(importlib.import_module(module), name).run).parameters
+
+    takes = {key for key in known.commands if "image" in taken(known.resolve(key)["impl"])}
+    takes.remove("test:suite")   # a suite may start containers of its own, and the manifest does not name those
+    assert cipipeline.IN_ITS_IMAGE == takes
+    assert cipipeline.IN_NO_IMAGE <= set(known.commands) and not cipipeline.IN_NO_IMAGE & takes
 
 
 def test_a_built_reference_is_the_with_tag_else_the_entrys_own_else_none():

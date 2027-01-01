@@ -25,6 +25,10 @@ from simplon.cli import bootstrap
 from simplon.tasks import profiles, toolchain
 
 
+#: The image a Python of another version than the kernel's own runs in: uv's, as the kernel pins it (si#345).
+PYTHON_312 = "ghcr.io/astral-sh/uv:0.14.0-python3.12-trixie-slim"
+
+
 def test_every_profile_declares_a_body_the_toolchain_gate_will_accept():
     # arrange: a broken profile must not be shippable
     for language, prof in profiles.PROFILES.items():
@@ -32,7 +36,8 @@ def test_every_profile_declares_a_body_the_toolchain_gate_will_accept():
         resolved = profiles.profile(language, version="1")
 
         # assert: the image template is a template, and it names a version once formatted
-        assert "{" not in resolved.image and resolved.image.endswith("1")
+        # (the last number of the tag: uv's image names the system it stands on after Python's version)
+        assert "{" not in resolved.image and re.findall(r"\d+(?:\.\d+)*", resolved.image)[-1] == "1"
         for name, body in prof.commands.items():
             where = f"{language}.{name}"
             if "command" in body:
@@ -186,7 +191,7 @@ def test_the_other_three_languages_carry_their_own_toolchain():
     assert java.image == "gradle:9.7.1-jdk25" and java.commands["compile"]["argv"][0] == "gradle"
     assert dotnet.image.endswith("sdk:9.0") and dotnet.commands["unit"]["argv"][:2] == ["dotnet", "test"]
     # python reaches its tools through `python -m` rather than by name, see the two tests below
-    assert python.image == "python:3.12" and python.commands["analyse"]["argv"][:3] == [
+    assert python.image == PYTHON_312 and python.commands["analyse"]["argv"][:3] == [
         "python", "-m", "mypy"]
 
 
@@ -232,23 +237,15 @@ def test_the_python_profile_installs_its_own_tools_before_it_runs_them():
     # arrange / act
     python = profiles.profile("python", version="3.12")
 
-    # assert: the commands that run in the PYTHON image, and the ones that check the product run offline
-    # once the first has run. si#238 added `proto`, and it is exempt from everything below BY
-    # CONSTRUCTION rather than by exception: it names its own image (`namely/protoc-all`), so there is no
-    # `python:3.12` in it to be missing pytest, no user base to place, and no `python -m` to get wrong.
-    # The exemption is computed from the body rather than spelled as a name, so a second command that
-    # brings its own image inherits it and a `proto` that lost its image would be caught here.
+    # assert: the commands that check the product run offline once the first has run.
     #
-    # si#240 added `spec`, and it is NOT exempt: it runs in the same image, over the same mount, and it
+    # si#240 added `spec`, and it is no exception: it runs in the same image, over the same mount, and it
     # IMPORTS THE PRODUCT - which is the one thing `python -m` and `python -c` have in common and a
     # console script does not, both putting the working directory on `sys.path`. It is offline for the
     # same reason `unit` and `analyse` are: reading a contract off an app object in memory needs no
     # index and no server, measured under `--network none` on 2026-09-14.
-    in_the_python_image = {name: body for name, body in python.commands.items() if "image" not in body}
-    assert set(in_the_python_image) == {"deps", "unit", "analyse", "spec"}, sorted(in_the_python_image)
-    assert python.commands["proto"]["image"].startswith("namely/protoc-all:"), (
-        "the proto command is only exempt because it brings its own image")
-    for name, body in in_the_python_image.items():
+    assert set(python.commands) == {"deps", "unit", "analyse", "spec"}, sorted(python.commands)
+    for name, body in python.commands.items():
         base = body["env"]["PYTHONUSERBASE"]
         assert base.startswith(body["workdir"] + "/."), (
             f"{name}: the user base must sit INSIDE the mount, and start with a dot so neither pytest "
@@ -324,14 +321,7 @@ def test_the_python_bodies_survive_the_toolchain_gate():
         assert cfg.env == body.get("env", {})
         assert cfg.argv == body["argv"]
         assert cfg.workdir == body["workdir"]
-
-        # assert: and the image is the BODY's where it names one, the profile's otherwise. This is the
-        # override si#238 rests on, proved through the real gate rather than by reading the dict: the
-        # scaffolder spreads the body after the profile's image, so a command that brings its own wins -
-        # which is how a `protoc` command lives in a profile whose image is a Python interpreter.
-        assert cfg.image == body.get("image", "python:3.12"), name
-        if name == "proto":
-            assert cfg.image != prof.image, "the proto command did not override the profile's image"
+        assert cfg.image == PYTHON_312, name
 
 
 def test_an_unknown_language_is_refused_and_lists_what_exists(monkeypatch):

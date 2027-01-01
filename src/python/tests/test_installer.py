@@ -296,6 +296,17 @@ def test_ask_on_a_machine_without_python_says_what_is_needed(machine, tmp_path, 
     assert rc == 1 and says in said and not (machine.repo / "ran").exists(), said
 
 
+def test_both_ways_hand_init_the_checksum_of_simplon(machine):
+    """So that the new product has its lock without a question to PyPI, which the docker way could not ask (si#1459)."""
+    named = f"simplon==1.2.3 --hash=sha256:{'a' * 64}"
+    _docker(machine, 'printf "word: %s\\n" "$@"')
+    done = machine(_render("install.sh"), "myctl", "--dir", ".")
+    assert f"word: SIMPLON_WHEEL={named}\n" in done.stdout, done.stdout + done.stderr
+    shell, power = map(_render, SCRIPTS)
+    assert 'export SIMPLON_WHEEL="simplon==$version --hash=sha256:$sha256"' in shell
+    assert power.count("SIMPLON_WHEEL") == 4, "for docker, for python, and as it was before"
+
+
 # --- the lock and the command -----------------------------------------------------------------------------
 
 

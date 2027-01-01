@@ -208,7 +208,8 @@ the venv route), and the way out - the docker group and a runner restart for a h
 socket no group can write, the launcher's `--group-add` for a container that did not get the socket's gid.
 
 A generated workflow writes it into the same jobs as the disk pair, as their first step, when the job uses docker: one
-of its own commands, or a `ci: prepare:` command it runs first, names an image, in `with: image:` or as an artifact (si#1437). Otherwise the file says why it is not there,
+of its own commands, or a `ci: prepare:` command it runs first, names an image, in `with: image:` or as an artifact (si#1437),
+or a toolchain of the kernel's that runs in one (`toolchain:`, and `build:compile` with cmake or dotnet). Otherwise the file says why it is not there,
 because the probe installs docker or turns red, and a job that needs none must meet neither. The kernel cannot see
 what your own code does. If that starts a container, write the command under `support runner` yourself, and every
 such job starts with it:
@@ -294,6 +295,23 @@ the reap and the reclaim. The product writes nothing for it.
 - **What it does not guard:** a declared workflow on `pull_request_target` or `workflow_run` gets no fork
   step. The kernel's checkout takes the base commit there, but a product job that checks out the pull
   request's head itself on a self-hosted runner is not guarded.
+
+### A public repository asks before it runs anything for a pull request from outside (si#1465)
+
+The step above stands in the workflow file. GitHub's own setting stands outside it, and it decides whether a workflow runs at all
+before a maintainer approved the run. GitHub's default asks only at a person's first contribution. simplon wants it to ask
+every time:
+
+| `support:fork-approval` | |
+|---|---|
+| checks | the setting is `all_external_contributors` ("Require approval for all external contributors") |
+| `--force` | sets it |
+| a private repository | green: it does not apply |
+| the setting cannot be read | red, `NOT CHECKED`, with GitHub's words |
+
+**Run it on your machine**, logged in with `gh` as an administrator of the repository. A workflow's own token can never read the
+setting, so no workflow runs the check for you. A new repository starts with GitHub's default: run it once after you made one, or
+made one public.
 
 ## Verifying it
 

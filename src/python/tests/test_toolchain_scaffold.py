@@ -1,9 +1,7 @@
 """si#95: writing a language's ready-made configuration into a product's manifest.
 
-WHY SCAFFOLDED AND NOT RESOLVED AT RUN TIME. A profile read at run time would let a kernel release change
-how a product builds - the same class as an unpinned image, one level up. Written into the manifest, the
-product owns what it runs from then on, and the kernel's table is a starting point rather than a
-dependency.
+The commands are the product's from then on, and the kernel's table of them is a starting point rather than a
+dependency. The image behind a language's name is the kernel's (si#345, `test_toolchain_by_name.py`).
 
 AAA; the name states the behaviour under test.
 """
@@ -531,11 +529,11 @@ def test_a_shape_the_splice_cannot_read_is_refused_and_nothing_is_written(manife
     assert manifest.read_text() == text
 
 
-def test_image_toolchain_without_version_is_refused(manifest, capsys):
+def test_firn_without_a_version_is_refused(manifest, capsys):
     # act / assert
     with pytest.raises(SystemExit):
-        toolchain.scaffold("python")
-    assert "python needs a version" in capsys.readouterr().err
+        toolchain.scaffold("firn")
+    assert "firn needs a version" in capsys.readouterr().err
 
 
 def test_a_product_scaffolded_before_si568_keeps_its_lines_and_gains_the_format_check(two_phases, capsys):

@@ -9,6 +9,7 @@ from `test_suites_results_from`, where it was measured.
 AAA throughout.
 """
 import importlib.util
+import json
 import subprocess
 import sys
 import textwrap
@@ -23,7 +24,7 @@ from simplon.manifest import context
 from simplon.manifest import load as manifest_mod
 from simplon.kernel import verdict
 from simplon.manifest.context import ProductContext
-from simplon.tasks import junitsummary, taskgen
+from simplon.tasks import junitsummary, runreport, taskgen
 from test_suites_results_from import CTEST_JUNIT, EMPTY_CTEST_JUNIT
 
 REPORTS = "build/reports"
@@ -96,6 +97,7 @@ def _product(monkeypatch, tmp_path, gates: str):
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     # si#1112: a derived workflow's step sets it; a test that wants check runs sets it itself.
     monkeypatch.delenv(junitsummary.CHECK_SHA_ENV, raising=False)
+    monkeypatch.delenv(runreport.HERE_ENV, raising=False)  # si#1462: likewise
 
 
 def _listed(capsys) -> str:
@@ -832,3 +834,71 @@ def test_a_command_gate_red_over_its_green_results_from_junit_is_failed(monkeypa
     out = _listed(capsys)
     assert "== unit: FAILED - 0 failed, 0 errors, 1 passed, 0 skipped (1 total) - the gate was red: failed (rc 1)" in out
     assert "overall: PASSED" not in out
+
+
+# --- si#1462: a derived workflow says which suites its job runs ---------------------------------------------------------
+
+
+def test_a_suite_the_job_does_not_run_is_named_and_not_red(monkeypatch, tmp_path, capsys, standin):
+    # arrange: the lab workflow runs `system`
+    _product(monkeypatch, tmp_path, PYTEST_GATES)
+    _real_junit(tmp_path, "unit.xml", GREEN)
+    monkeypatch.setenv(runreport.HERE_ENV, json.dumps(["unit"]))
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert
+    out = _listed(capsys)
+    assert rc == 0 and "== unit: PASSED" in out
+    assert "== system: NOT IN THIS JOB - this job does not run it" in out
+    assert out.endswith("== overall: PASSED; NOT IN THIS JOB (system)\n")
+
+
+def test_a_suite_the_job_runs_and_that_left_nothing_stays_red(monkeypatch, tmp_path, capsys):
+    _product(monkeypatch, tmp_path, PYTEST_GATES)
+    _real_junit(tmp_path, "unit.xml", GREEN)
+    monkeypatch.setenv(runreport.HERE_ENV, json.dumps(["unit", "system"]))
+    assert junitsummary.summary() == 1
+    assert "== overall: NO VERDICT (system)\n" in _listed(capsys)
+
+
+@pytest.mark.parametrize("left, rc, said", [
+    ("report and record", 0, "== system: FAILED - 1 failed"),
+    ("report alone", 1, "== system: NO VERDICT - build/reports/system.xml is there, but the gate's own record"),
+    ("record alone", 1, "== system: NO VERDICT - no report at build/reports/system.xml"),
+])
+def test_what_a_suite_left_is_read_also_where_the_job_was_not_to_run_it(monkeypatch, tmp_path, capsys, left, rc, said):
+    """The list says which suites the job runs, and never makes one greener that did run."""
+    _product(monkeypatch, tmp_path, PYTEST_GATES)
+    _real_junit(tmp_path, "unit.xml", GREEN)
+    if left == "record alone":
+        _recorded(tmp_path, "system")
+    else:
+        _real_junit(tmp_path, "system.xml", MIXED, record=left == "report and record")
+    monkeypatch.setenv(runreport.HERE_ENV, json.dumps(["unit"]))
+    assert junitsummary.summary() == rc
+    assert said in _listed(capsys)
+
+
+def test_a_command_gate_the_job_does_not_run_is_named_too(monkeypatch, tmp_path, capsys):
+    _product(monkeypatch, tmp_path, """\
+- { name: ui, command: "test ui", results_from: build/ui, results: clear, level: system, type: functional }
+""")
+    monkeypatch.setenv(runreport.HERE_ENV, "[]")
+    assert junitsummary.summary() == 0
+    assert _listed(capsys).endswith("== overall: NOT IN THIS JOB (ui)\n")
+
+
+def test_a_suite_the_job_does_not_run_gets_no_check_run(monkeypatch, tmp_path, capsys, standin):
+    # arrange: the workflow that runs it writes its check run
+    _product(monkeypatch, tmp_path, PYTEST_GATES)
+    _real_junit(tmp_path, "unit.xml", GREEN)
+    monkeypatch.setenv(runreport.HERE_ENV, json.dumps(["unit"]))
+    monkeypatch.setenv(junitsummary.CHECK_SHA_ENV, "a" * 40)
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert
+    assert rc == 0 and "no check run for `system`: NOT IN THIS JOB" in "".join(capsys.readouterr())

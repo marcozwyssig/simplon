@@ -1046,7 +1046,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `ci:` | the loader | the `build:`, `test:` and `release:` commands |
 | `claude:` | `support:claude-plugins`, `support:install` | optional, and only what a product ADDS to simplon's plugin default (si#525): `plugins:` and the `marketplaces:` they need, `exclude:` for a default plugin it does not want, and `requires:`, executables its own plugins run. One missing from PATH makes the command fail (rc 1). A default or toolchain plugin whose own executable is missing (`gh` for github, `node` for token-optimizer, a language server for an LSP plugin) is not installed, and the run names the plugin and the executable and stays green; one already installed is left and named as unable to run (si#582). A marketplace declared under a default's name replaces that default, so `ref:` pins it too; one this machine registered from another repo or ref fails and names `claude plugin marketplace remove` as the way out (si#581). `auto_install: false` stops the launcher from installing missing plugins before any command after a deps refresh (si#525); then only an explicit `support install` or `support claude plugins` installs (si#583). An absent section means the default |
 | `deploy:` | the deploy commands | `source:`, naming the `artifacts:` entry a deployment's versions are looked up in |
-| `doctoolchain_version:` | `build:documents` | the pinned docToolchain image tag |
+| `doctoolchain_version:` | `build:documents` | the pinned docToolchain image tag. The PDFs go onto the GitHub Release by themselves ([how to say no](../releasing/#the-documents-and-the-test-report-of-a-release)) |
 | `env_var:` | `support:environments` | the variable a product's env-first CLI publishes the active environment into |
 | `generated:` | `test:generated` | one entry per committed generated file: its `path:` and the `by:` command that produces it |
 | `gh:` | `support:install` | optional, and only with `gh` in `toolchains:` (si#630): `extensions:`, the gh extensions this product's workflow needs, each `owner/repo` or `owner/repo@<version>`. `support install` installs each after gh itself, `--pin`ned when a version is given, the latest release once when none is; a second run installs nothing. One listed at another version than its pin is removed and installed at the pin, because `gh extension install --pin` over an install changes nothing and exits 0. A script extension's list entry shows a commit prefix, so a tag pin never matches and the extension re-installs on every run; pin the full commit sha to avoid that (binary extensions such as gh-stack are unaffected). Each says present, installed, re-pinned or failed, every one is attempted, and a failed one fails the command. When the gh gate left no gh that runs (skipped, failed), or gh is not logged in (`gh auth login` is the way out), the run says the extensions were skipped and that alone does not fail the command. An absent section installs none and says nothing |
@@ -1492,6 +1492,22 @@ The question goes through `oras` - the tool the kernel provisions anyway - and n
 client, because `docker manifest inspect` answers out of `~/.docker/manifests/` and will confirm a tag
 that only ever existed on your machine.
 
+##### A version's tag stays
+
+The tag of a release version (`vX.Y.Z`) stays on the image it was first pushed with (si#1460), as PyPI keeps the first wheel of a
+version. Before a push `release:image` asks the registry for the tag:
+
+- **It is not there:** the image is pushed.
+- **It is there with the same image:** nothing is pushed, and the command is green, so a re-run gets past it. `also:` is set as always.
+- **It is there with another image:** red, with both digests, and nothing is pushed. A build gives other bytes each time, so re-run
+  the failed jobs only and not the whole release, or release the next version.
+- **The registry does not say:** red, and nothing is pushed.
+
+`--dry-run` asks the same and says what the release would do. It is logged in nowhere, so for a private package it may get no answer; it
+says so and goes on. Every other tag goes on moving: `latest`, `sha-<7>`, and `1.4.0` without the `v`.
+
+##### Further tags of the same image
+
 Two tags of the same bytes are one publish (si#994): `with: { also: [latest] }` sets each further tag in
 the registry on the digest the primary tag was read back with, after the evidence check, and reads every
 one back against that digest. Nothing is built or tested a second time, so `latest` and `sha-<7>` name one
@@ -1564,10 +1580,11 @@ does not say which it has, or an image not declared for it, is red. Docker is to
 `DOCKER_DEFAULT_PLATFORM` on the machine changes nothing. `release:image` refuses until every declared platform has been
 built: run `build image` without `platform:` before it. It then pushes **one manifest list**, fetches the
 index from the registry and looks for every declared platform in it - a tag that resolves but lost a
-platform is red - and holds each platform's manifest digest against the one the build recorded. The push
-re-runs the bake; with the builder's cache warm that is an export of exactly the images the smoke ran,
-and if the cache was pruned in between it is a second build, which this check turns red instead of
-publishing images nothing ran. An entry without `platforms:` builds and pushes with exactly the argv it
+platform is red - and holds each platform's manifest digest against the one the build recorded. Before the push
+(si#1448) the builder makes each platform's image once more, without sending it: with its cache warm that takes a moment and gives
+exactly the images the smoke ran. Where the cache was pruned in between it is a second build, and nothing is pushed, because
+nothing ran those images. The push itself then only sends, and has a limit like every upload: two minutes and the bytes of all
+platforms at 64 KB/s. An entry without `platforms:` builds and pushes with exactly the argv it
 always had.
 
 **A build that reads a private registry** (si#1360) names the secret on the image, and the Dockerfile mounts it
@@ -1935,6 +1952,9 @@ ci:
   public only after `release:github-publish`.
 - **The files must be the tested ones.** The `evidence:` results are compared with each file's path and
   sha256 before any upload.
+- **The PDFs of `build:documents` and the test report need no entry here** (si#1476). `release:github-publish` attaches them right before it
+  publishes. `with: { documents: false }` and `with: { report: true }` or `{ report: false }` on that command change it:
+  [what a release carries](../releasing/#the-documents-and-the-test-report-of-a-release).
 
 #### A binary compiled from your source, for the host's platform
 
@@ -1944,9 +1964,10 @@ A **`kind: binary`** entry is a file the source compiles into, for one platform 
 file, everything that reads a file reads it too: `release:github-attach` attaches it with its `.sha256`, and
 `test:file` runs it. Declare one entry per platform, as for a file copied out of an image.
 
-`build:compile` produces it. It runs the toolchain `tool:` names, on the host the command runs on, and only
-for that host's platform: a native compiler such as GraalVM's native-image does not cross-compile. It runs the
-toolchain the host has, or, given **`toolchains:`**, toolchains it fetches pinned by url and sha256 (si#1233).
+`build:compile` produces it. It runs the toolchain `tool:` names, and only for the platform of the host the command
+runs on: a native compiler such as GraalVM's native-image does not cross-compile. Gradle runs on that host: the one the
+host has, or, given **`toolchains:`**, toolchains it fetches pinned by url and sha256 (si#1233).
+[CMake and .NET](#a-c-or-net-binary) run in the kernel's container.
 
 ```yaml
 artifacts:
@@ -1968,7 +1989,7 @@ ci:
           args: [--no-daemon, --console=plain]
 ```
 
-- **`tool:`** names the toolchain. `gradle` is the one the kernel runs so far. **`target:`** is what it builds
+- **`tool:`** names the toolchain: `gradle`, `cmake` or `dotnet`. **`target:`** is what it builds
   (for Gradle, the task) and **`args:`** follow it, one list item per argument, verbatim but for `{tag}`.
   **`cwd:`** is the directory under the root the build runs in, and **`timeout:`** the seconds it may take
   (3600 when left out). There is no free command line: a toolchain the kernel does not run yet is one line in
@@ -1999,7 +2020,90 @@ ci:
   and still cannot start on a glibc host; running it is `test:file`'s job, `test:host-file`'s on macOS and
   Windows (below), or the smoke run of the release.
 
-**Pinned toolchains, and macOS and Windows.** A binary for macOS or Windows is built on a GitHub-hosted machine
+##### A C++ or .NET binary
+
+`tool: cmake` and `tool: dotnet` compile in the kernel's `cpp` and `dotnet` images, the ones
+[`toolchain:`](#a-build-in-a-toolchain-by-name) names (si#1285). The host needs docker and no compiler:
+
+```yaml
+product: nativeshop
+words: 2
+artifacts:
+  tool-linux-amd64: { kind: binary, path: build/src/tool/tool, platform: linux/amd64 }
+  app-linux-amd64: { kind: binary, path: build/publish/App, platform: linux/amd64 }
+ci:
+  build:
+    tasks:
+      tool:
+        command: "build:compile"
+        produces: { binary: tool-linux-amd64 }
+        with: { tool: cmake, target: tool }
+      app:
+        command: "build:compile"
+        produces: { binary: app-linux-amd64 }
+        with: { tool: dotnet, target: src/App/App.csproj }
+```
+
+The same in a model:
+
+```firn
+package product.nativeshop
+import simplon.catalogue.*
+import simplon.manifest.*
+import simplon.pipeline.*
+import simplon.vocabulary.*
+
+nativeshop typeOf Product {
+  artifacts tool-linux-amd64 typeOf Binary {
+    path = "build/src/tool/tool"
+    platform = "linux/amd64"
+  }
+  artifacts app-linux-amd64 typeOf Binary {
+    path = "build/publish/App"
+    platform = "linux/amd64"
+  }
+  ci build typeOf Group {
+    run tool typeOf Task {
+      command = build_compile
+      output binary typeOf Binding {
+        artifact = tool-linux-amd64
+      }
+      with tool typeOf Value {
+        text = "cmake"
+      }
+      with target typeOf Value {
+        text = "tool"
+      }
+    }
+    run app typeOf Task {
+      command = build_compile
+      output binary typeOf Binding {
+        artifact = app-linux-amd64
+      }
+      with tool typeOf Value {
+        text = "dotnet"
+      }
+      with target typeOf Value {
+        text = "src/App/App.csproj"
+      }
+    }
+  }
+}
+```
+
+- **`cmake`** configures `build/` and builds the one `target:` in it, as the commands of `support toolchain cpp` do. `args:` go to the
+  configure step and win: `args: [-DCMAKE_BUILD_TYPE=Release]`. `path:` is where CMake puts the program, `build/src/<name>/<name>`
+  with the files of `build:cmake-files`.
+- **`dotnet`** publishes the project `target:` as one file with .NET in it, into the directory of `path:`. The file is named after the
+  assembly. A program that uses a culture also needs the system's ICU library where it runs, or `args: [-p:InvariantGlobalization=true]`,
+  which does without cultures.
+- **Linux only,** `linux/amd64` and `linux/arm64`, each on a host of that kind. Another platform is refused, and so is `toolchains:`, which
+  the container would not see.
+- **The compiler is the kernel's** and can move with a kernel bump.
+
+##### Pinned toolchains, macOS and Windows
+
+A binary for macOS or Windows is built on a GitHub-hosted machine
 of that system, because neither can be cross-compiled from Linux by GraalVM `native-image` (si#686), and those
 machines have no docker. `toolchains:` names `kind: file` entries with `url:` and `sha256:`; each is fetched
 through `build:fetch`'s cache and checksum, unpacked under `build/toolchains/`, and its `bin/` goes first on
@@ -2200,8 +2304,9 @@ ci:
     in the log and the job summary, per `target:`. First, every case that failed on some cells and passed on
     others, also as a warning. Second, every case one record holds and another does not. Third, every cell whose
     record is missing (with its job's result), unreadable or `ran: false`. Such a cell is never read as passed, and
-    with fewer than two records that ran nothing is compared. Nothing needs the job, and it always ends green, its
-    own failure included (which it says): it reports, as the members it reads do, and decides nothing. The case is
+    with fewer than two records that ran nothing is compared. Nothing needs the job, and its script always ends green, its
+    own failure included (which it says): it reports, as the members it reads do, and decides nothing. The job says
+    `continue-on-error: true` too, for a job that GitHub never starts. The case is
     the record's `classname::name`; grouping cases into a product's fixtures is the product's reading. No manifest
     key: the same test target on two cells is the same suite.
   - **Not measured, or not said** (si#1261 review):
@@ -2219,10 +2324,9 @@ ci:
     - `build:compile` without a binary, or a product command running Gradle. The first is a build coordinate that
       tests, and the second is a product writing what the kernel derives. Reopens if a reachable product needs a
       test runner other than Gradle on a host (a free command line, as `build:compile`'s reopening says).
-    - `test:failures` reading the run through a `suites:` gate with `results_from:`. It is red on NO VERDICT for
-      every declared gate (si#1052), so in a host job every gate that job never runs would be red. It also lists
-      failures only, never the cases that passed. Reopens with `test:failures`' own trigger: a product measuring a
-      run in which NO VERDICT is red for a gate that run was never meant to execute.
+    - `test:failures` reading the run through a `suites:` gate with `results_from:`. It lists
+      failures only, never the cases that passed. Its other reason is gone: a derived job is told which suites it
+      runs, so the others are no red there (si#1462). Reopens if the comparison should need the failures alone.
     - The comparison in CI (si#1261). Each host aggregate runs on its cadence in a CI file of its own, so no CI run
       holds two cells, and joining two files' runs would pair different commits. Reopens when an advisory member sits
       in a `ci: platforms:` matrix, whose cells share one run.
@@ -2719,13 +2823,89 @@ on a dry run, with a token that may start workflows (`actions: write`) and nothi
 because GitHub starts no workflow for an event the run's own `GITHUB_TOKEN` created, the pushed tag or a
 GitHub Release included - a rollout on `push: tags` or `release: published` would never hear of this
 release. An `on:` you write is kept, and the dispatch is added beside it. Without a derived release there
-is nothing to dispatch from, so the rollout writes `on:` itself.
+is nothing to dispatch from, so a rollout with stages that start on their own writes `on:` itself. The `rollout`
+job runs on the machine your release runs on (si#1469).
 
 **Two declarations, because they answer two questions.** The environment says **what** it receives, with
 `deploys:` — `latest` for the newest published version, or a pinned tag. The flow says in **which order**
 environments are reached and which stage a person releases. A staging instance wants the newest
 publication and a production one wants a chosen tag, and that is true however the rollout is triggered;
 putting the version in the flow as well would give one truth two homes.
+
+**An environment without `deploys:` is started by hand** (si#1469). The release never starts its stage. A person does,
+under Actions, the rollout workflow, *Run workflow*, with the environment and the version, or on the command line:
+
+```sh
+gh workflow run rollout.yml --ref v1.4.0 -f environment=prod -f version=v1.4.0
+```
+
+Of the stages only that one runs then; a job of your own beside them runs as it says. Start it on the version's tag, as above: the checkout the job deploys from is the branch or
+tag it was started on. Started without an environment, the run is the one the release starts: every stage with
+`deploys:`, in order.
+
+**`depends_on:` names what must succeed before a stage deploys** (si#1469), a list of your own commands:
+
+```yaml
+cd:
+  environments:
+    test: { backend: portainer, carrier: haus, stack: app-test, compose: compose.yml, deploys: latest }
+    prod: { backend: portainer, carrier: haus, stack: app-prod, compose: compose.yml, required: [APP_HOST, DB_PASSWORD], secret: [DB_PASSWORD] }
+  deploy:
+    tasks:
+      up: { command: "deploy:up" }
+      version: { command: "deploy:version" }
+      snapshot: { command: "deploy:run", with: { service: backend, argv: [backup] } }
+
+workflows:
+  rollout:
+    runner: { kind: github-ubuntu }
+    flow:
+      - { to: test }
+      - { to: prod, depends_on: [deploy snapshot] }
+```
+
+In a firn model a stage is an object of its own:
+
+```firn
+workflows {
+  entry rollout {
+    flow {
+      to = "test"
+    }
+    flow {
+      to = "prod"
+      depends_on = "deploy snapshot"
+    }
+    entry runner {
+      entry kind {
+        text = "github-ubuntu"
+      }
+    }
+  }
+}
+```
+
+The commands run in the stage's own job, in the order written, for the stage's environment. A red one stops the stage,
+so nothing is deployed. At the very first rollout nothing runs there yet: they are skipped, and the run says so. The job
+asks `deploy:version` for that, which is why the product has to have that command, and the environment
+`backend: portainer`. A Portainer that does not answer, or a stack whose last deployment failed, is no first rollout: the
+stage is red.
+
+**The values a stage reads come from the repository's settings** (si#1469). The names are derived from the manifest: the
+environment's `required:` and `optional:`, the carrier's `url_from:` and the repository's `credential_from:`. Under
+Settings, *Secrets and variables*, *Actions*, a name that is secret belongs under Secrets and any other under
+Variables. For `prod` above, with `url_from: HAUS`:
+
+| kind | names |
+|---|---|
+| secrets | `HAUS_TOKEN`, `DB_PASSWORD` |
+| variables | `HAUS_URL`, `APP_HOST` |
+
+Each job gets the names of its own environment only. A step before the first stage names every one that is missing, for all
+stages the release starts. A stage started by hand and a stage with `approval: true` check their own, since the values of
+the latter may stand in GitHub's `environment:`, where only its own job reads them. An `optional:` name, the carrier's
+own ghcr.io login (`HAUS_GHCR_USER`, `HAUS_GHCR_PASSWORD`) and `HAUS_INSECURE` are passed and may be missing. A name that
+begins with `GITHUB_` is refused, because GitHub takes none.
 
 What comes out is `deploy-test` and `deploy-prod`, the second with `needs: deploy-test` — chained rather
 than merely ordered in the file, because **GitHub runs jobs in parallel unless told otherwise** and a
@@ -2737,12 +2917,10 @@ account configures required reviewers, wait timers and the secrets that stage ma
 an account setting, and it is the only half that can be changed without a commit.
 
 {{< callout type="warning" >}}
-**The version is a literal, and that is a security property rather than a simplification.** It comes from
-`deploys:` in your manifest, so the kernel writes `deploy up --version 1.4.0` with a value nobody outside
-the repository chose. The obvious alternative — a `workflow_dispatch` input interpolated into the command
-— is the classic Actions script injection, in a job holding deployment credentials, emitted by the
-kernel on your behalf. A product that wants a person to choose the version at dispatch can still do it,
-in a `jobs:` block of its own, where the hazard is visible in its own file.
+**No version is ever written into a script by GitHub.** One from `deploys:` is a literal in your manifest, so the kernel
+writes `deploy up --version 1.4.0`. One a person types for a stage by hand reaches the command through the environment
+alone (`--version "$ROLLOUT_VERSION"`), and the job's first step of its own checks that it is a release version,
+`1.4.0` or `v1.4.0`, before anything reads it.
 {{< /callout >}}
 
 **Your own jobs stand beside it.** A workflow may declare `flow:` and `jobs:` together — the generated
@@ -2776,7 +2954,7 @@ minutes into a job.
 The step renders as `./<product>.sh release tag -- "$RELEASE_VERSION"`: GitHub writes nothing into the
 script, the shell expands the variable, and the double quotes keep whatever a person typed one
 argument. Writing `${{ inputs.version }}` into `params:` would put the input into the script itself,
-which is the injection the callout above declines. A plain `$RELEASE_VERSION` value would not work
+which the callout above rules out. A plain `$RELEASE_VERSION` value would not work
 either: it is quoted like any literal and reaches the command as those characters.
 
 A variable an `env:` of the step, its job or the workflow sets, or one GitHub sets itself (`GITHUB_*`,
@@ -2982,8 +3160,8 @@ declared on the command, so a catalogue command brings its own and a command of 
   release job and in any job of your own. That step mints a token for that one repository with
   `contents: write`, under the leaf step's `if:`, so a dry run mints nothing. The leaf step alone reads it,
   as `GH_APP_TOKEN` in its `env:`. The app's two secrets are named after the repository: its name,
-  every character outside `[A-Za-z0-9]` written as `_`, upper-cased, so `marcozwyssig/homebrew-tap` reads
-  `HOMEBREW_TAP_CLIENT_ID` and `HOMEBREW_TAP_APP_KEY`. Refused at render: a leaf with no `repository` or
+  every character outside `[A-Za-z0-9]` written as `_`, upper-cased, so `marcozwyssig/homebrew-public` reads
+  `HOMEBREW_PUBLIC_CLIENT_ID` and `HOMEBREW_PUBLIC_APP_KEY`. Refused at render: a leaf with no `repository` or
   one not shaped `<owner>/<repo>`, a name whose prefix GitHub would refuse as a secret name (it starts with
   a digit or with `GITHUB_`), a step whose `env:` is not a mapping or sets `GH_APP_TOKEN` itself, and an
   aggregate step whose plan holds such a
@@ -3351,7 +3529,7 @@ present succeeded, so after a red preparation the leaves are skipped instead of 
 for the same cause. The report and its upload still run (`after_all`, below) and say what they found.
 
 **The probe, the disk preflight and the cleanup are `runner:*` commands** (si#1194) under `support runner`. Every product
-has all three (si#1437), and the probe goes into a job when one of its commands names an image
+has all three (si#1437), and the probe goes into a job when one of its commands runs in an image
 ([when, and how to ask for it](../ci-hosts/#can-the-kernel-run-a-container-at-all-si623)). The job finds them by command, not by name, so
 one you place under a name of your own runs under that name:
 
@@ -3444,6 +3622,12 @@ archiving the reports directory. Where the test levels run in several jobs or ce
 last job, `test-report` ([one report per run](../../with-what/test-levels/#in-ci-one-report-per-workflow-run)). An
 `after_all` leaf that produces what another leaf consumes is refused: last, it would run after its
 consumer.
+
+**A step that starts the launcher runs on this run's own checkout, or not at all** (si#1464). A condition that holds
+after a red step (`always()`, `!cancelled()`, `failure()`) also asks for the checkout: the checkout has the id
+`prepare_checkout`, and the step reads `if: ${{ always() && steps.prepare_checkout.outcome == 'success' }}`. That holds for
+every generated step and for the condition of a `command:` step you write. A job with `checkout: false` is held to the one
+`actions/checkout` step it writes itself; a job with none, or with several, stays as it is written.
 
 **ci.yml keeps nothing for the release** (si#789). A release does not promote what an earlier run of ci.yml
 built: it builds again, on the tag, in its own run. The derived release.yml gets an `artifacts` job after
@@ -4303,7 +4487,9 @@ result.
     registry that keeps a version refuses them or stays with the old ones, and an image's tag is overwritten. Release the
     next version.
 - **When no job failed or was cancelled**, the last job, `handoff-cleanup`, removes the run's files. Otherwise they stay, so
-  that the failed jobs can be run again. Its own red never turns the run red.
+  that the failed jobs can be run again. A job that only reports (`continue-on-error: true`, takes no artifact, no job needs it) is
+  not asked: `advisory-across-cells`, and a `test-report` that no `test:report` of yours placed. Its own red never turns the run red. A
+  `test-report` that failed then finds no results when it alone is run again: run the whole workflow again.
 - **It needs zstd**, because an entry is found again only with the same compression. GitHub's machines have it. On a
   Linux machine of your own without it the job runs it through docker, from a pinned image. **That docker has to be on the
   runner's own PATH**: a client that `DELIVERY_DOCKER_BOOTSTRAP` fetches comes too late. On a Windows machine of your own,
@@ -4635,6 +4821,61 @@ because Python itself passes over it in silence.
 existed - so a manifest that says nothing runs the line it ran yesterday. The cost is stated rather than
 left to be found: a section name mistyped as `layotu:` is silent, and only a key mistyped *inside* a
 correctly spelled `layout:` is refused.
+
+### A build in a toolchain by name
+
+`toolchain:run` takes the name of a language, and the kernel has the image and what it needs to run as you (si#345):
+
+```yaml
+product: toolshop
+words: 2
+ci:
+  build:
+    tasks:
+      compile:
+        command: "toolchain:run"
+        with:
+          toolchain: java
+          argv: [gradle, assemble, testClasses, --no-daemon, --console=plain]
+```
+
+The same in a model:
+
+```firn
+package product.toolshop
+import simplon.catalogue.*
+import simplon.manifest.*
+import simplon.pipeline.*
+
+toolshop typeOf Product {
+  ci build typeOf Group {
+    run compile typeOf Task {
+      command = toolchain_run
+      with toolchain typeOf Value {
+        text = "java"
+      }
+      with argv typeOf Value {
+        texts = "gradle", "assemble", "testClasses", "--no-daemon", "--console=plain"
+      }
+    }
+  }
+}
+```
+
+| `toolchain:` | what runs in it |
+|---|---|
+| `cpp` | clang, CMake, `ctest`, `run-clang-tidy` |
+| `dotnet` | the .NET SDK |
+| `java` | Gradle and a JDK, with `GRADLE_USER_HOME` in the home the kernel gives the container |
+| `node` | Node and npm |
+| `python` | uv and Python |
+
+- **The versions are the kernel's.** They stand in `simplon/adapters/pins.py`, each by digest, and a kernel bump can move one. The release
+  notes say so.
+- **`image:` beside the name is your own image**, with the settings kept: for a compiler that stays where it is, or an image with more in it.
+  `support toolchain java 21` writes both. `image:` alone is a command in any image, with no settings.
+- **Your `env:` and `caches:` win.** What a tool loads lies in `build/home`, so it is there for the next run of this checkout and gone with
+  `build/`. A cache that outlives the checkout is [a `dir:` cache](../../with-what/phases/#toolchain) and the variable that points the tool there.
 
 ### A command's `env: pass:` - the variables that cross to its toolchain
 

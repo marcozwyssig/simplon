@@ -100,8 +100,8 @@ again after editing one of those lists, a carrier or an environment. On the cont
 ## The Python packages, by checksum
 
 `requirements.txt` says which simplon you want and which packages of your own. `requirements.lock` beside it says what
-is installed: every package below them with its version and its sha256 (si#1403). You edit the first and the kernel
-writes the second:
+is installed: every package below them with its version and its sha256 (si#1403). `simplon init` writes both (si#1459). From then on you
+edit the first and the kernel writes the second:
 
 ```sh
 ./<product>.sh support launchers
@@ -126,7 +126,10 @@ the lock and run the command.
 - **A `requirements.txt` that changed without its lock installs nothing**, and the launcher names the command above. So a bot
   that only moves the pin gets a red build and not packages nobody looked at. That command alone still runs then, with packages installed by
   version, since it is what writes the lock. The next command installs again, by checksum. A comment or an empty line is no change.
-- **Without a lock it installs by version, as before**, and says so in one line when it installs.
+- **Without a lock it installs by version**, and says so in one line when it installs. A new product has none when `init` could
+  not learn the checksum of simplon itself, because PyPI did not answer or because that simplon is no release; `init` says which.
+- **Where Python brings no pip**, as Debian's does, and apt cannot install it, the launcher on Linux and macOS loads one pip and
+  checks it, too.
 
 An index in `requirements.txt` whose address holds a login or a query is not locked, since the lock would repeat it. Name the login
 as `${NAME}` there (`https://bot:${NAME}@...`), which pip reads from the environment.
@@ -245,7 +248,7 @@ What it carries, and why each line is shaped the way it is:
     /tests/reports/         a gate's allure run, its junit xml and its verdict stamp
     allure-results/         ... the two of those whose names hold wherever `reports:` points
     allure-report/
-    .venv/                  the launcher's host venv, and a test gate's
+    .venv/                  the launcher's host venv, and that of an entry of `suites:`
     __pycache__/            python's, wherever the kernel imported something
 
 The first four are anchored to the product root with a leading `/` because that is the only place the

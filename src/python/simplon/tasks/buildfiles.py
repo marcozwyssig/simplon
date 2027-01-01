@@ -32,6 +32,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from simplon.adapters import pins
 from simplon.manifest import context, layout
 from simplon.kernel import log
 
@@ -635,16 +636,10 @@ CSHARP_PROJECT_TYPE = "{9A19103F-16F7-4668-BE54-9A1E7A4F7556}"
 #: per-configuration knobs out of scope; a product that needs another one is the ticket that turns this
 #: into a manifest key.
 #:
-#: THE NUMBER IS THE ONE THE KERNEL'S OWN TOOLCHAIN SHIPS, and it is a measurement rather than a
-#: preference (si#102, command 5). The first cut said `net8.0`, a version this kernel names nowhere else:
-#: `profiles.PROFILES["dotnet"]` runs `mcr.microsoft.com/dotnet/sdk:{version}` and the .NET chapter
-#: pins 9.0. Driven end to end in that image, a `net8.0` project BUILDS - the SDK restores an 8.0
-#: targeting pack from NuGet and reports `Build succeeded` - and then does not run:
-#: `dotnet E2eDemo.dll` answers `You must install or update .NET to run this application ... The
-#: following frameworks were found: 9.0.20`, rc 150. A generated project whose output cannot run in
-#: the image that compiled it is si#102's own failure one level down, so the default is the framework
-#: the SDK image carries rather than one chosen for it.
-TARGET_FRAMEWORK = "net9.0"
+#: THE NUMBER IS READ OFF THE KERNEL'S OWN .NET IMAGE (si#345), so the two cannot differ. They did twice: a project for an
+#: older framework BUILDS in a newer SDK image, which loads the older targeting pack, and then does not run there: `You must
+#: install or update .NET to run this application`, rc 150 (si#102 with net8.0 in 9.0, si#345 with net9.0 in 10.0).
+TARGET_FRAMEWORK = f"net{pins.parts(pins.IMAGES['dotnet'])[2]}"
 
 #: The configurations the solution offers. Sorted, and stated once: these rows are the bulk of a
 #: solution file (24 of them in the two-project measurement the design quotes) and are the reason

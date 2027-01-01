@@ -65,19 +65,21 @@ import shlex
 import textwrap
 import urllib.parse
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, cast
 
 import yaml
 
-from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, treeform, yamlwords
+from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, testlevels, treeform, yamlwords
+from simplon.kernel import log
 from simplon.model import work, workflowschema
 from simplon.adapters import disk, docker, estates, modelstart, pins
 from simplon.model.work import EnvValue, Task, param_value
+from simplon.manifest import environments as environments_mod
 from simplon.manifest.load import Manifest
-from simplon.tasks import buildcopy, cachehandoff, handoff, takeover
+from simplon.tasks import buildcopy, cachehandoff, handoff, hostnative, takeover
 
 #: The manifest section this module owns. A product that declares no section declares no workflows, and
 #: is told so rather than handed an empty report - "nothing declared" and "nothing wrong" are different
@@ -622,6 +624,13 @@ class Step(NamedTuple):
     #: si#916: the hand-off uploads of the step before this one are written after it instead. The PyPI upload
     #: carries it, so the record `release pypi` writes leaves the job only once the upload went through.
     holds_handoff: bool = False
+    #: si#1469: the bash script the command's line stands in, at `COMMAND_LINE`, where a step needs what the command
+    #: prints; "" for a step that is the line alone.
+    script: str = ""
+
+
+#: Where `Step.script` has the command's line.
+COMMAND_LINE = "@LINE@"
 
 
 def emulation_step(platforms: Sequence[str], *, step_id: str | None = None) -> Step:
@@ -1045,6 +1054,8 @@ class Stage(NamedTuple):
 
     to: str
     approval: bool = False
+    #: si#1469: the product's commands that must succeed in the stage's job before it deploys (a snapshot).
+    depends_on: tuple[str, ...] = ()
 
 
 def _stages(body: Mapping[object, object], where: str) -> "tuple[Stage, ...]":
@@ -1055,6 +1066,8 @@ def _stages(body: Mapping[object, object], where: str) -> "tuple[Stage, ...]":
     questions, two places, for the reason `backend:` and `carrier:` are already two: a staging instance
     wants the newest publication and a production one wants a chosen tag, and that is true however the
     rollout is triggered. Putting the version here too would give one truth two homes.
+
+    An environment that declares no `deploys:` is started by hand, with the version typed (si#1469, `stages_by_hand`).
     """
     value = body.get(FLOW_KEY)
     if value is None:
@@ -1081,13 +1094,18 @@ def _stages(body: Mapping[object, object], where: str) -> "tuple[Stage, ...]":
         approval = item.get("approval", False)
         if not isinstance(approval, bool):
             raise ValueError(f"{at}: `approval:` is true or false, got '{approval}'")
-        unknown = sorted(k for k in item if str(k) not in ("to", "approval"))
+        before = item.get("depends_on", ())
+        if "depends_on" in item and (not isinstance(before, Sequence) or isinstance(before, str) or not before
+                                     or not all(isinstance(words, str) and words.strip() for words in before)):
+            raise ValueError(f"{at}: `depends_on:` is a list of this product's commands that must succeed before the "
+                             f"stage deploys, `[deploy snapshot]`. Got {before!r}")
+        unknown = sorted(k for k in item if str(k) not in ("to", "approval", "depends_on"))
         if unknown:
             raise ValueError(
                 f"{at}: declares {', '.join(str(k) for k in unknown)}, which a stage does not take. A "
-                f"stage names `to:` and optionally `approval:`; what the environment RECEIVES is its own "
+                f"stage names `to:` and optionally `approval:` and `depends_on:`; what the environment RECEIVES is its own "
                 f"`deploys:` in the matrix")
-        stages.append(Stage(to=to, approval=approval))
+        stages.append(Stage(to=to, approval=approval, depends_on=tuple(before)))
     return tuple(stages)
 
 
@@ -1527,23 +1545,83 @@ def _parameters(manifest: Manifest, group: str, name: str,
 ROLLOUT_JOB = "deploy-{environment}"
 
 
-def _rollout(workflow: "Workflow", registry: "Mapping[str, object] | None") -> "tuple[Job, ...]":
-    """One job per stage, chained, each deploying the version its environment declares.
+#: si#1469: the two inputs of a rollout with a stage by hand, and what `environment` says when a person chose none and
+#: when the release starts the rollout. No environment can be called that: a name has no space.
+ROLLOUT_ENVIRONMENT_INPUT, ROLLOUT_VERSION_INPUT = "environment", "version"
+ROLLOUT_AUTOMATIC = "every stage with deploys"
+ROLLOUT_VERSION_ENV = "ROLLOUT_VERSION"
+
+ROLLOUT_VERSION_NAME = "The version is a release version"
+ROLLOUT_VERSION_NOTE = """si#1469: what was typed reaches the shell through `env:` alone (si#488), and nothing below reads it
+before it is known to be a version."""
+
+ROLLOUT_VALUES_NAME = "Check the values the deployment needs"
+ROLLOUT_VALUES_NOTE = ("si#1469: the names come from the manifest: the environment's `required:`, its carrier's and its "
+                       "repository's. One that is not set would arrive as an empty text, so every missing one is named here, "
+                       "before anything is deployed, and one it may run without is a notice. The expression `X != ''` hands this step true or false, never the "
+                       "value. Checked here, for {stages}: {names}.")
+
+ROLLOUT_LOGIN_NAME = "Log in to ghcr.io with the run's token for the image this stage deploys"
+#: Not the registry step's own id: `_with_the_start_image` may put that one into the same job.
+ROLLOUT_LOGIN_ID = "rollout_login"
+ROLLOUT_LOGIN_NOTE = """si#1469: `deploy up` asks ghcr.io whether it has the version, and without a login ghcr.io answers for a
+private image as for one that is not there. The login is the run's own token (`packages: read`), it lives under
+RUNNER_TEMP for this job's later steps, and the runner removes it with the job."""
+
+#: The id of the step that asks whether anything runs; its output `runs` is `true` or `false`.
+ROLLOUT_RUNS_ID = "deployed"
+ROLLOUT_RUNS_NAME = "Whether anything runs there yet"
+ROLLOUT_RUNS_NOTE = ("si#1469: {commands} must succeed before this stage deploys. At the very first rollout nothing runs "
+                     "there yet and it is skipped, which takes an answer: a question that failed is red and stops the "
+                     "stage.")
+#: The command the step asks with, and what it prints where nothing runs.
+ROLLOUT_RUNS_COMMAND = "deploy:version"
+ROLLOUT_RUNS_SCRIPT = r"""said="$(@LINE@)" || { rc=$?; printf '%s\n' "$said"; exit "$rc"; }
+printf '%s\n' "$said"
+running="$(printf '%s\n' "$said" | tail -n 1)"
+if [ -z "$running" ]; then
+  echo "::error::whether anything runs in @ENVIRONMENT@ got no answer, so nothing is deployed"
+  exit 1
+fi
+if [ "$running" = none ]; then
+  echo "::notice::nothing runs in @ENVIRONMENT@ yet, so this first rollout skips @COMMANDS@"
+  echo "- **@ENVIRONMENT@**: first rollout, nothing ran there, so @COMMANDS@ was skipped" >> "$GITHUB_STEP_SUMMARY"
+  echo "runs=false" >> "$GITHUB_OUTPUT"
+else
+  echo "runs=true" >> "$GITHUB_OUTPUT"
+fi
+"""
+
+
+def _environments_of(data: "Mapping[str, object]") -> "Mapping[str, environments_mod.Environment]":
+    return environments_mod.parse_data(data, environments_mod.declared_backends(data)).environments
+
+
+def stages_by_hand(workflow: "Workflow", data: "Mapping[str, object]") -> tuple[str, ...]:
+    """si#1469: the environments of `workflow`'s stages that declare no `deploys:`, so a person starts each with a
+    version. One the matrix does not have is `_rollout`'s to refuse."""
+    if not workflow.flow:
+        return ()
+    matrix = _environments_of(data)
+    return tuple(stage.to for stage in workflow.flow if stage.to in matrix and not matrix[stage.to].deploys)
+
+
+def _rollout(workflow: "Workflow", registry: "Mapping[str, object] | None", manifest: Manifest) -> "tuple[Job, ...]":
+    """One job per stage: the ones whose environment declares its version chained, each other one alone and by hand.
 
     THE TWO HALVES MEET HERE and nowhere else. `flow:` said the order and which stage a person releases;
     the matrix said, per environment, what that environment receives. Neither knows the other until this
     function, which is what keeps the version out of the flow and the order out of the matrix.
 
-    WHY THE VERSION IS A LITERAL. It comes from `deploys:` in the manifest, so the run line the kernel
-    writes is `deploy up --version 1.4.0` with a value nobody outside the repository chose. The obvious
-    alternative - a `workflow_dispatch` input interpolated into the command - is the classic Actions
-    script injection, in a job holding deployment credentials, written by the kernel itself. A product
-    that wants a person to choose the version at dispatch can still do it, in a `jobs:` block of its own,
-    where the hazard is visible in its own file rather than emitted on its behalf.
+    A DECLARED VERSION IS A LITERAL. It comes from `deploys:` in the manifest, so the run line the kernel
+    writes is `deploy up --version 1.4.0` with a value nobody outside the repository chose. The version a person
+    types for a stage by hand (si#1469) reaches the command through `env:` alone (si#488), and a step before it
+    checks that it is a version.
 
     `needs:` chains the stages rather than the kernel ordering jobs in the file, because GitHub runs jobs
     in parallel unless told otherwise - a rollout whose order lived only in the emitted order would reach
-    production and staging at the same time and look correct in the file.
+    production and staging at the same time and look correct in the file. A stage by hand waits for none: in its run the
+    others are skipped, and a job that needs a skipped one is skipped too.
     """
     if not workflow.flow:
         # No stages, so nothing to write - and nothing is read either. The early return is the point:
@@ -1552,42 +1630,219 @@ def _rollout(workflow: "Workflow", registry: "Mapping[str, object] | None") -> "
         # demanded a registered ProductContext, which is a coupling nobody asked for.
         return ()
 
-    from simplon.manifest import context, environments as env_mod
-
     data = registry if registry is not None else context.current().manifest_data()
-    matrix = env_mod.parse_data(data, env_mod.declared_backends(data))
+    matrix = _environments_of(data)
+    for stage in workflow.flow:
+        if stage.to not in matrix:
+            raise ValueError(
+                f"workflow '{workflow.key}': stage '{stage.to}' names no declared environment - "
+                + (environments_mod.one_of_its_sites(stage.to, data)
+                   or f"the matrix has: {', '.join(sorted(matrix)) or '(none)'}"))
+    by_hand = stages_by_hand(workflow, data)
+    needs = {stage.to: _stage_needs(f"workflow '{workflow.key}', stage '{stage.to}'", stage, data, manifest)
+             for stage in workflow.flow}
+    # What the release starts is checked as a whole in its first job. A stage with an `approval:` is not: its values may
+    # stand in GitHub's `environment:`, which that stage's job alone can read.
+    together = [stage.to for stage in workflow.flow if stage.to not in by_hand and not stage.approval]
     jobs: list[Job] = []
     previous = ""
     for stage in workflow.flow:
-        env = matrix.environments.get(stage.to)
-        if env is None:
-            raise ValueError(
-                f"workflow '{workflow.key}': stage '{stage.to}' names no declared environment - "
-                + (env_mod.one_of_its_sites(stage.to, data)
-                   or f"the matrix has: {', '.join(sorted(matrix.environments)) or '(none)'}"))
-        if not env.deploys:
-            raise ValueError(
-                f"workflow '{workflow.key}': environment '{stage.to}' does not say what it receives, so "
-                f"this rollout cannot name a version for it. Give it `deploys: latest` or a published "
-                f"tag - the flow says the ORDER, the environment says WHAT")
         name = ROLLOUT_JOB.format(environment=stage.to)
         extras: dict[str, object] = {}
-        if previous:
-            extras["needs"] = previous
+        if stage.to in by_hand:
+            extras["if"] = f"${{{{ inputs.{ROLLOUT_ENVIRONMENT_INPUT} == '{stage.to}' }}}}"
+        else:
+            if previous:
+                extras["needs"] = previous
+            if by_hand:
+                extras["if"] = "${{ " + " && ".join(
+                    f"inputs.{ROLLOUT_ENVIRONMENT_INPUT} != '{other}'" for other in by_hand) + " }}"
+            previous = name
         if stage.approval:
             # GitHub's own environment, which is where an account configures required reviewers, wait
             # timers and the secrets this stage may see. The kernel names it and stops.
             extras["environment"] = stage.to
+        scopes = _stage_scopes(workflow.extras.get("permissions"), needs[stage.to])
+        if scopes:
+            extras["permissions"] = scopes
+        checked = together if stage.to in together[:1] else [] if stage.to in together else [stage.to]
         jobs.append(Job(
             name=name,
             runs_on=workflow.rollout_runs_on,
-            note=_rollout_note(stage, env),
-            steps=(Step(command="deploy up", params={"version": env.deploys},
-                        modifiers={"env": {**workflow.rollout_env,
-                                          context.ENVIRONMENT_ENV: stage.to}}),),
+            note=_rollout_note(stage, matrix[stage.to]),
+            steps=(*((_version_step(),) if stage.to in by_hand else ()),
+                   *_values_step({to: needs[to].required for to in checked}, {to: needs[to].spare for to in checked}),
+                   *_stage_steps(workflow, stage, matrix[stage.to].deploys, needs[stage.to])),
             extras=extras))
-        previous = name
     return tuple(jobs)
+
+
+def _version_step() -> Step:
+    """si#1469: the typed version held against the one rule of what a release version is, the `v` optional as in an
+    image's tag (`deploy._newest`). What was typed is not printed: a line of it could read as a command to the runner."""
+    from simplon.tasks import release
+
+    pattern = "^v?" + release.VERSION.pattern.removeprefix("v") + "$"
+    return Step(note=ROLLOUT_VERSION_NOTE, verbatim={
+        "name": ROLLOUT_VERSION_NAME, "shell": "bash",
+        "env": {ROLLOUT_VERSION_ENV: f"${{{{ inputs.{ROLLOUT_VERSION_INPUT} }}}}"},
+        "run": f'if [[ ! "${ROLLOUT_VERSION_ENV}" =~ {pattern} ]]; then\n'
+               f'  echo "::error::this stage deploys the version typed at the start, and what was typed is none: write a '
+               f'published version, such as 1.4.0 or v1.4.0"\n'
+               f"  exit 1\n"
+               f"fi\n"})
+
+
+def _values_step(required: "Mapping[str, Mapping[str, str]]", spare: "Mapping[str, Mapping[str, str]]") -> tuple[Step, ...]:
+    """si#1469: the step that names every value the stages in `required` need and the repository does not have, in the
+    shape of the release's (si#836); none where they read none. One of `spare` is a notice: the runner's own environment
+    no longer supplies it, so a stack that had it from there would lose it without a word."""
+    from simplon.kernel import secrets
+
+    roles = {name: role for names in required.values() for name, role in names.items()}
+    optional = {name: role for names in spare.values() for name, role in names.items() if name not in roles}
+    if not roles and not optional:
+        return ()
+    kept = {role: [name for name, held in roles.items() if held == role] for role in (secrets.SECRET, secrets.PLAIN)}
+    without = ['without=""', *(f'[ "$SET_{name}" = true ] || without="$without {name}"' for name in optional),
+               '[ -z "$without" ] || echo "::notice::not set under Settings, Secrets and variables, Actions, so the deployment '
+               'runs without:$without"']
+    script = [*(without if optional else ()),
+              'secrets=""', 'variables=""',
+              *(f'[ "$SET_{name}" = true ] || secrets="$secrets {name}"' for name in kept[secrets.SECRET]),
+              *(f'[ "$SET_{name}" = true ] || variables="$variables {name}"' for name in kept[secrets.PLAIN]),
+              'if [ -n "$secrets$variables" ]; then',
+              '  echo "::error::not set for this repository, so nothing is deployed. Under Settings, Secrets and variables, '
+              'Actions, set${secrets:+ the secrets:$secrets}${secrets:+${variables:+ and}}${variables:+ the '
+              'variables:$variables}"',
+              "  exit 1",
+              "fi",
+              f'echo "set: {" ".join(roles)}"']
+    asked = {**roles, **optional}
+    note = ROLLOUT_VALUES_NOTE.format(stages=", ".join(required), names=", ".join(asked))
+    return (Step(note=textwrap.fill(note, 104, break_on_hyphens=False), verbatim={
+        "name": ROLLOUT_VALUES_NAME, "shell": "bash",
+        "env": {f"SET_{name}": f"${{{{ {_kept_in(role)}.{name} != '' }}}}" for name, role in asked.items()},
+        "run": "\n".join(script) + "\n"}),)
+
+
+def _kept_in(role: str) -> str:
+    from simplon.kernel import secrets
+    return "secrets" if role == secrets.SECRET else "vars"
+
+
+class _StageNeeds(NamedTuple):
+    """si#1469: what one stage's commands read, derived from the manifest: per command the names of the stage's own
+    environment, each with its role, and the scopes of the run's token."""
+
+    #: The product's command that says whether anything runs there; "" for a stage that depends on nothing.
+    asks: str
+    #: Per command of the stage, in its order: the name of a value -> its role.
+    roles: "Mapping[str, Mapping[str, str]]"
+    #: The commands handed the run's own token (`token: github`).
+    tokened: frozenset[str]
+    #: Every value the stage cannot do without.
+    required: "Mapping[str, str]"
+    #: Every other value it reads.
+    spare: "Mapping[str, str]"
+    #: What the job's token must be able to do.
+    scopes: tuple[Mapping[str, str], ...]
+    logs_in: bool
+
+
+def _stage_needs(where: str, stage: Stage, data: "Mapping[str, object]", manifest: Manifest) -> _StageNeeds:
+    from simplon.kernel import secrets
+    from simplon.manifest import deployment
+    from simplon.tasks import cipipeline, deploy  # cipipeline builds on this module
+
+    asks = _asks_what_runs(where, stage, data, manifest) if stage.depends_on else ""
+    commands = (*((asks,) if asks else ()), *stage.depends_on, "deploy up")
+    leaves = {command: _leaves(manifest, Step(command=command), where) for command in commands}
+    logs_in = isinstance(data.get("deploy"), Mapping) and cipipeline.on_registry_host(
+        deployment.source_of(dict(data), "the manifest").reference)
+    spare = deploy.may_be_unset(data, stage.to)
+    roles: dict[str, dict[str, str]] = {}
+    required: dict[str, str] = {}
+    for command in commands:
+        roles[command] = {}
+        for words, leaf in leaves[command]:
+            passed = dict.fromkeys(cipipeline.passed_secrets(leaf, words, where), secrets.SECRET)
+            for name, role in {**deploy.variable_roles(data, leaf.command, stage.to), **passed}.items():
+                if name.upper().startswith("GITHUB_"):
+                    raise ValueError(
+                        f"{where}: '{words}' reads {name}, and GitHub refuses a secret or a variable whose name begins with "
+                        f"GITHUB_, so nothing could be set. Give the `credential_from:` or `url_from:` it comes from another "
+                        f"prefix")
+                roles[command][name] = secrets.SECRET if roles[command].get(name) == secrets.SECRET else role
+                if name in passed or name not in spare:
+                    required[name] = roles[command][name]
+    return _StageNeeds(
+        asks=asks, roles=roles, required=required, logs_in=logs_in,
+        spare={name: role for names in roles.values() for name, role in names.items() if name not in required},
+        tokened=frozenset(command for command in commands if any(leaf.token == "github" for _, leaf in leaves[command])),
+        scopes=(*(cipipeline.scopes_of(leaf) for command in commands for _, leaf in leaves[command]),
+                *(({"packages": "read"},) if logs_in else ())))
+
+
+def _asks_what_runs(where: str, stage: Stage, data: "Mapping[str, object]", manifest: Manifest) -> str:
+    """The product's command that says whether anything runs in the stage's environment, or a refusal: skipping
+    what must come first is right only where somebody can say that nothing runs."""
+    from simplon.adapters import portainer
+
+    backend = _environments_of(data)[stage.to].backend
+    if backend != portainer.BACKEND:
+        raise ValueError(
+            f"{where}: declares `depends_on:`, and simplon cannot ask backend '{backend}' whether anything runs in "
+            f"'{stage.to}' yet, so it could not tell the first rollout from a later one. That works for an environment "
+            f"with `backend: {portainer.BACKEND}`")
+    placed = _placed(manifest, work.class_ref(ROLLOUT_RUNS_COMMAND))
+    if not placed:
+        raise ValueError(
+            f"{where}: declares `depends_on:`, and no command of this product says whether anything runs in '{stage.to}' "
+            f"yet. Add one under `cd: deploy: tasks:`: `version: {{ {yamlwords.RUNS}: \"{ROLLOUT_RUNS_COMMAND}\" }}`")
+    return placed
+
+
+def _stage_steps(workflow: "Workflow", stage: Stage, deploys: str, needs: _StageNeeds) -> tuple[Step, ...]:
+    """The login, whether anything runs, what must come first, and the deployment."""
+    from simplon.tasks import cipipeline
+
+    def env(command: str) -> dict[str, object]:
+        token = {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"} if command in needs.tokened else {}
+        return {**workflow.rollout_env, context.ENVIRONMENT_ENV: stage.to, **token,
+                **{name: f"${{{{ {_kept_in(role)}.{name} }}}}" for name, role in needs.roles[command].items()}}
+
+    out: list[Step] = []
+    if needs.logs_in:
+        login = cipipeline._registry_login_step(())
+        out.append(login._replace(note=ROLLOUT_LOGIN_NOTE, verbatim={
+            **(login.verbatim or {}), "name": ROLLOUT_LOGIN_NAME, "id": ROLLOUT_LOGIN_ID}))
+    if stage.depends_on:
+        said = ", ".join(stage.depends_on)
+        out.append(Step(
+            command=needs.asks, params={"or_none": "true"},
+            note=textwrap.fill(ROLLOUT_RUNS_NOTE.format(commands=said), 104, break_on_hyphens=False),
+            script=ROLLOUT_RUNS_SCRIPT.replace("@ENVIRONMENT@", stage.to).replace("@COMMANDS@", said),
+            modifiers={"name": ROLLOUT_RUNS_NAME, "id": ROLLOUT_RUNS_ID, "shell": "bash", "env": env(needs.asks)}))
+        out += [Step(command=command, modifiers={
+            "if": f"${{{{ steps.{ROLLOUT_RUNS_ID}.outputs.runs == 'true' }}}}", "env": env(command)})
+            for command in stage.depends_on]
+    typed = {} if deploys else {ROLLOUT_VERSION_ENV: f"${{{{ inputs.{ROLLOUT_VERSION_INPUT} }}}}"}
+    out.append(Step(command="deploy up", params={"version": deploys or EnvValue(ROLLOUT_VERSION_ENV)},
+                    modifiers={"env": {**env("deploy up"), **typed}}))
+    return tuple(out)
+
+
+def _stage_scopes(declared: object, needs: _StageNeeds) -> dict[str, str]:
+    """The job's `permissions:`: the workflow's own, raised to what its commands and the login read. {} where they need
+    nothing beside it, or where the workflow says `read-all` or `write-all`."""
+    from simplon.tasks import releasepipeline
+
+    if not any(needs.scopes) or not isinstance(declared, (Mapping, type(None))):
+        return {}
+    base = ({str(scope): str(access) for scope, access in declared.items()} if declared is not None
+            else _WORKFLOW_DEFAULT_PERMISSIONS)
+    return releasepipeline._raised(base, *needs.scopes)
 
 
 #: si#490: the two scripts the release job runs before the plan (`releasepipeline` places them). The cut deletes a
@@ -1625,8 +1880,8 @@ RELEASE_ON_ORIGIN = ('tagged="$(git rev-parse -q --verify "refs/tags/$RELEASE_VE
 def secret_prefix(repository: str) -> str:
     """The prefix of the two secrets a `token: app` leaf's token is minted with: the repository's NAME,
     every character a secret name cannot carry (outside `[A-Za-z0-9]`) written as `_`, upper-cased.
-    `marcozwyssig/homebrew-tap` gives `HOMEBREW_TAP`, so the secrets are `HOMEBREW_TAP_CLIENT_ID` and
-    `HOMEBREW_TAP_APP_KEY`; `owner/owner.github.io` gives `OWNER_GITHUB_IO`. An owner-wide token (si#1026)
+    `marcozwyssig/homebrew-public` gives `HOMEBREW_PUBLIC`, so the secrets are `HOMEBREW_PUBLIC_CLIENT_ID` and
+    `HOMEBREW_PUBLIC_APP_KEY`; `owner/owner.github.io` gives `OWNER_GITHUB_IO`. An owner-wide token (si#1026)
     passes the bare owner, `marcozwyssig`, which gives `MARCOZWYSSIG` (its suffixes are its own, `_app_secrets`)."""
     return re.sub(r"[^A-Za-z0-9]", "_", repository.rpartition("/")[2]).upper()
 
@@ -1968,7 +2223,9 @@ def _rollout_note(stage: "Stage", env: object) -> str:
     head = (f"GENERATED STAGE. This job deploys `{receives}` to '{stage.to}'. The order comes from the "
             f"workflow's `flow:`; the version comes from that environment's `deploys:` in the matrix - "
             f"two declarations, because a staging instance and a production one want different things "
-            f"however the rollout is triggered.")
+            f"however the rollout is triggered.") if receives else (
+            f"GENERATED STAGE, BY HAND (si#1469). '{stage.to}' declares no `deploys:`, so a person starts this job with "
+            f"a version, on its own: Actions, this workflow, Run workflow. The release never starts it.")
     if stage.approval:
         head = (f"{head} It carries GitHub's `environment: {stage.to}`, so required reviewers, wait "
                 f"timers and the secrets this stage may see are account settings rather than manifest "
@@ -2289,7 +2546,7 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
         lines += _key_and_value(key, value, "")
     lines.append("")
     lines.append("jobs:")
-    jobs = (*_rollout(workflow, environments), *workflow.jobs)
+    jobs = (*_rollout(workflow, environments, manifest), *workflow.jobs)
     expanded = {job.name: _expanded(job, manifest, f"workflow '{workflow.key}', job '{job.name}'") for job in jobs}
     handed: dict[str, Handed] = {}
     if workflow.start_image:
@@ -2341,7 +2598,7 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
                              rehearsing=rehearses(workflow.on), feeds=job.name in feeding, cached=workflow.cached,
                              makers=makers, handed=handed.get(job.name))
     if workflow.cached and _saves(jobs, handoffs):
-        lines += _render_job(_cleanup_job(jobs, workflow.key), expanded=(Step(verbatim=cleanup.body),),
+        lines += _render_job(_cleanup_job(jobs, workflow.key, _advisory(jobs, handoffs, handed)), expanded=(Step(verbatim=cleanup.body),),
                              crossing=handoff.Handoff((), {}, {}, {}), artifacts={}, manifest=manifest,
                              product=product, workflow=workflow.key, workflow_extras=workflow.extras, conditions={})
     text = _scripts_once("\n".join(lines).rstrip("\n") + "\n")
@@ -2453,10 +2710,15 @@ would install docker, or turn a job red that needs none."""
 
 def needs_docker(manifest: Manifest, specs: Iterable[object]) -> bool:
     """Whether a job that runs `specs` starts with the docker probe: where the product placed the probe itself, or one
-    of them names an image it runs in (`with: image:`), makes or takes. What a product's own body does cannot be seen
-    here, so a product whose bodies start containers without saying so places the probe itself."""
+    of them runs Python in an image (si#848), names an image it runs in (`with: image:`), makes or takes, or a toolchain the
+    kernel has an image for (`toolchain:`, si#345; `build:compile` with one of `hostnative.CONTAINED`, si#1285). What a
+    product's own body does cannot be seen here, so a product whose bodies start containers without saying so places the
+    probe itself."""
     return manifest.asks_for_the_probe or any(
-        isinstance(spec, Task) and ("image" in spec.with_ or any(port.accepts == "image" for port in spec.ports))
+        isinstance(spec, Task) and (testlevels.in_an_image(spec) or spec.with_.get("image", testlevels.HOST) != testlevels.HOST
+                                    or "toolchain" in spec.with_
+                                    or spec.command == hostnative.BUILD and spec.with_.get("tool") in hostnative.CONTAINED
+                                    or any(port.accepts == "image" for port in spec.ports))
         for spec in specs)
 
 
@@ -2765,7 +3027,15 @@ def _saves(jobs: Sequence[Job], handoffs: "Mapping[str, handoff.Handoff]") -> bo
             cachehandoff.KEY_PREFIX) for job in jobs for step in job.steps)
 
 
-def _cleanup_job(jobs: Sequence[Job], workflow: str) -> Job:
+def _advisory(jobs: Sequence[Job], handoffs: "Mapping[str, handoff.Handoff]", handed: Mapping[str, Handed]) -> set[str]:
+    """si#1471: the jobs that only report: red is no verdict of theirs, no job waits for them, and they need no hand-off (one
+    they read where it is there does not count). What they did keeps no hand-off for a re-run."""
+    waited = {need for job in jobs for need in _declared_needs(job.extras)}
+    return {job.name for job in jobs if job.extras.get("continue-on-error") is True and job.name not in waited
+            and job.name not in handed and not handoffs[job.name].downloads}
+
+
+def _cleanup_job(jobs: Sequence[Job], workflow: str, advisory: Collection[str] = ()) -> Job:
     """si#1389: the last job of a workflow whose hand-offs cross through the cache. On a GitHub-hosted Linux machine where
     a job of this workflow runs on one, so that the product's own is not kept for it; else where its first job runs."""
     if cachehandoff.CLEANUP_JOB in {job.name for job in jobs}:
@@ -2775,7 +3045,8 @@ def _cleanup_job(jobs: Sequence[Job], workflow: str) -> Job:
     return Job(name=cachehandoff.CLEANUP_JOB, runs_on=machine, steps=(), checkout=False, reap=False, prepared=True,
                note=cachehandoff.CLEANUP_NOTE,
                on_takeover=takeover.SKIPPED if any(job.on_takeover for job in jobs) else "",
-               extras={"needs": [job.name for job in jobs], "if": cachehandoff.CLEANUP_IF, "continue-on-error": True,
+               extras={"needs": [job.name for job in jobs], "if": cachehandoff.cleanup_if([job.name for job in jobs], advisory),
+                       "continue-on-error": True,
                        "permissions": {"actions": "write"}, "timeout-minutes": CLEANUP_TIMEOUT_MINUTES})
 
 
@@ -2848,6 +3119,53 @@ def _is_a_start(step: Step, product: str) -> bool:
     script that reaches it through another file is not seen."""
     script = str((step.verbatim or {}).get("run", ""))
     return bool(step.command) or any(name in script for name in (f"{product}.sh", f"{product}.cmd", "matrix.entry"))
+
+
+#: si#1464: the id of the checkout, among those of the preparation steps (`cipipeline.PREPARE`), which all come after it.
+CHECKOUT_ID = "prepare_checkout"
+#: What lets a step run although one before it was red, so also although the checkout was not done.
+_REGARDLESS = re.compile(r"(?:\b(?:always|cancelled|failure)|!\s*success)\s*\(\s*\)", re.IGNORECASE)
+#: A preparation step and a leaf before this one are green only after a green checkout, so a condition that asks for one
+#: of them asks for that too.
+_AFTER_CHECKOUT = re.compile(r"\bsteps\.(?:prepare|leaf)_\w+\.outcome == 'success'")
+OWN_CHECKOUT_NOTE = """si#1464: read by each step below that starts the launcher whatever ran before it: it runs on this
+run's checkout or not at all."""
+
+
+def _own_checkout(job: Job, steps: Sequence[Step], product: str) -> tuple[list[Step], bool]:
+    """`steps`, each start of the launcher among them held to this run's checkout, and whether one now names it (si#1464).
+    A condition that holds after a red step gets `steps.<checkout>.outcome == 'success'`, a product's own included. The
+    checkout is the generated one or, under `checkout: false`, the one the job writes itself, which gets an id where it
+    has none. A job with no checkout, with several, or with one that has a condition or a path of its own, stays."""
+    out, ident = list(steps), CHECKOUT_ID
+    if not job.checkout:
+        own = [at for at, step in enumerate(steps) if str((step.verbatim or {}).get("uses", "")).partition("@")[0]
+               == CHECKOUT_ACTION.partition("@")[0]]
+        body = dict(steps[own[0]].verbatim or {}) if len(own) == 1 else {}
+        if not body or "if" in body or "path" in cast("Mapping[str, object]", body.get("with") or {}):
+            return out, False
+        ident = str(body.setdefault("id", CHECKOUT_ID))
+        named = steps[own[0]]._replace(verbatim=body)
+    held = False
+    for at, step in enumerate(steps):
+        body = dict(step.modifiers if step.command else step.verbatim or {})
+        said = str(body.get("if", "")).strip()
+        if said.startswith("${{") and said.endswith("}}") and said.count("${{") == 1:
+            said = said[3:-2].strip()
+        if not (_REGARDLESS.search(said) and _is_a_start(step, product)):
+            continue
+        if "${{" in said:
+            log.warn(f"job '{job.name}': the condition `{said}` has text beside its `${{{{ }}}}`, which GitHub reads as always "
+                     f"true. Write the whole condition inside one; until then this step is not held to the checkout")
+            continue
+        if _AFTER_CHECKOUT.search(said) and "||" not in said:
+            continue
+        body["if"] = f"${{{{ {f'({said})' if '||' in said else said} && steps.{ident}.outcome == 'success' }}}}"
+        out[at] = step._replace(modifiers=body) if step.command else step._replace(verbatim=body)
+        held = True
+    if held and not job.checkout:
+        out[own[0]] = named
+    return out, held
 
 
 def _starts_the_launcher(job: Job, steps: Sequence[Step], specs: Sequence[object], manifest: Manifest, product: str,
@@ -3155,6 +3473,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         # and therefore arguable; a defaulted-away one would not be.
         lines += _comment(CHECKOUT_NOTE, "      ", manifest)
         lines.append(f"      - uses: {CHECKOUT_ACTION} # {pins.version_of(CHECKOUT_ACTION)}")
+        checked_out = len(lines)
         lines.append("        with:")
         lines.append(f"          fetch-depth: {FETCH_DEPTH}")
         if job.checkout_ref:
@@ -3203,6 +3522,9 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     if handed:
         # si#1458: in the same place, and for the same reason.
         steps[0:0] = _taking_the_model(handed, cached=cached, first=not any(UNPACK_NOTE == each.note for each in steps))
+    steps, held = _own_checkout(job, steps, product)
+    if held and job.checkout:
+        lines[checked_out:checked_out] = [*_comment(OWN_CHECKOUT_NOTE, "        ", manifest), f"        id: {CHECKOUT_ID}"]
 
     for index, step in enumerate(steps):
         lines += _comment(step.note, "      ", manifest)
@@ -3238,9 +3560,10 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
             # where `cli.consume_estate` takes it off; a collapsed or default command ends on that path.
             path, words = tuple(group.split(".")), manifest.cli_words(group, name)
             head, tail = (path, f" {name}") if words == (*path, name) else (words, "")
-            line = (f"{'exec ' if _execs(shell) else ''}"
+            line = (f"{'exec ' if _execs(shell) and not step.script else ''}"
                     f"{job.entry or launcher(product)} {' '.join(head)}{option}{tail}")
-            body = {**step.modifiers, "run": line + parameters}
+            line += parameters
+            body = {**step.modifiers, "run": step.script.replace(COMMAND_LINE, line) if step.script else line}
             lines += _dumped_step(body, "      ")
         else:
             lines += _dumped_step(step.verbatim or {}, "      ")

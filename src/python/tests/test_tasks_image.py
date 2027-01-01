@@ -112,6 +112,9 @@ class _Cli:
 
     def run(self, argv, **kwargs) -> Result:
         self.calls.append(list(argv))
+        if (tuple(argv[:4]) == ("oras", "manifest", "fetch", "--descriptor") and re.search(r":v\d+\.\d+\.\d+$", argv[-1])
+                and not any(self.argv_starting(*push) for push in (("docker", "push"), ("docker", "buildx", "bake"), ("oras", "cp")))):
+            return Result(rc=1, out="", err=f"{argv[-1]}: not found")   # si#1460: no version is there before its push
         return Result(rc=self._rc(argv), out=self._out(argv), err="")
 
     def stream(self, argv, **kwargs) -> int:
@@ -3302,9 +3305,13 @@ def test_a_multi_platform_release_bakes_the_push_and_reads_back_the_index(monkey
     assert rc == 0
     assert logins == ["ghcr.io/owner"]
     assert fake.argv_starting("docker", "push") == []
-    assert fake.argv_starting("docker", "buildx", "bake") == [[
-        "docker", "buildx", "bake", "--builder", "simplon", "--file",
-        str(_multi / "build" / "docker" / "bake-multi.json"), "multi"]]
+    bake = ["docker", "buildx", "bake", "--builder", "simplon", "--file", str(_multi / "build" / "docker" / "bake-multi.json")]
+    assert fake.argv_starting("docker", "buildx", "bake") == [
+        [*bake, "--provenance=false", "--set", "multi__linux_amd64.output=type=image,push=false",
+         "--set", "multi__linux_arm64.output=type=image,push=false",
+         "--metadata-file", str(_multi / "build" / "docker" / "bake-multi.push.metadata.json"),
+         "multi__linux_amd64", "multi__linux_arm64"],
+        [*bake, "multi"]]
     assert fake.argv_starting("oras") == [["oras", "manifest", "fetch", "ghcr.io/owner/demo-multi:1.0"]]
 
 
@@ -3316,6 +3323,7 @@ def test_a_multi_platform_release_bakes_the_push_with_the_version_the_build_stam
     fake = _fake(monkeypatch, outputs={("oras", "manifest", "fetch"): _INDEX_BOTH})
     assert image.build(name="multi", tag="v1.3.0") == 0
     built = {name: target["args"]["VERSION"] for name, target in _baked(_multi).items()}
+    fake.calls.clear()
 
     # act
     rc = image.release(name="multi", tag="v1.3.0")
@@ -5134,3 +5142,177 @@ def test_a_docker_push_and_a_copy_of_an_archive_have_the_limit_of_their_size(mon
 
     # assert
     assert given == [image.limits.upload(500_000_000)] * 2
+
+
+def test_the_push_for_several_platforms_has_the_limit_of_its_size_and_the_build_before_it_has_none(monkeypatch, logins,
+                                                                                                    _no_provenance, _recorded):
+    """si#1448: buildx says nothing between the first byte of a layer and its last, so silence is no sign of a push that hangs."""
+    # arrange
+    fake = _fake(monkeypatch, outputs={("oras", "manifest", "fetch"): _INDEX_BOTH, ("docker", "image", "inspect"): "500000000\n"})
+    given: list = []
+
+    def stream(argv, **kwargs):
+        given.append((argv[-1], kwargs.get("timeout")))
+        return fake.stream(argv, **kwargs)
+    monkeypatch.setattr(image, "stream", stream)
+
+    # act / assert
+    assert image.release(name="multi", tag="1.0") == 0
+    assert given == [("multi__linux_arm64", None), ("multi", image.limits.upload(2 * 500_000_000))]
+
+
+@pytest.mark.parametrize("reported", [{"linux/amd64": "sha256:4e89", "linux/arm64": "sha256:cold"}, {"linux/amd64": "sha256:4e89"}])
+def test_a_builder_that_lost_the_tested_images_pushes_nothing(monkeypatch, logins, _no_provenance, _recorded, capsys, reported):
+    """The cache was pruned after the build, so the builder made linux/arm64 again, and nothing ever ran that one."""
+    # arrange
+    fake = _fake(monkeypatch, loaded=reported, outputs={("oras", "manifest", "fetch"): _INDEX_BOTH})
+
+    # act / assert
+    assert image.release(name="multi", tag="1.0") == 1
+    assert [call[-1] for call in fake.argv_starting("docker", "buildx", "bake")] == ["multi__linux_arm64"]
+    said = capsys.readouterr().err
+    assert "linux/arm64: the builder holds" in said and "linux/amd64:" not in said and "nothing was pushed" in said
+
+
+# --- si#1460: a version's tag stays on the image it was first pushed with --------------------------------
+
+
+class _Registry(_Cli):
+    """The daemon and a registry: `serves` holds each reference it has with what it answers for it."""
+
+    def __init__(self, serves, **more):
+        super().__init__(**more)
+        self.serves, self.down = serves, ""
+
+    def run(self, argv, **kwargs) -> Result:
+        if tuple(argv[:3]) != ("oras", "manifest", "fetch"):
+            return super().run(argv, **kwargs)
+        self.calls.append(list(argv))
+        if self.down:
+            return Result(rc=1, out="", err=self.down)
+        there = self.serves.get(argv[-1])
+        if there is None:       # oras 1.3.4 against a registry:2, word for word, for a tag and for a repository it lacks
+            return Result(rc=1, out="", err=f'Error response from registry: failed to find "{argv[-1]}": {argv[-1]}: not found\n')
+        digest, body = there
+        return Result(rc=0, out=_descriptor(digest) if "--descriptor" in argv else body, err="")
+
+
+def _registry(monkeypatch, serves=None, **more) -> _Registry:
+    fake = _Registry(serves or {}, **more)
+    for name in ("run", "stream", "run_stream"):
+        monkeypatch.setattr(image, name, getattr(fake, name))
+    return fake
+
+
+_APP = "ghcr.io/owner/demo-app"
+_FIRST = json.dumps({"config": {"digest": "sha256:c0"}})
+
+
+@pytest.mark.parametrize("id_", ["sha256:c0", "sha256:d0"], ids=["the config's digest", "the manifest's digest"])
+def test_a_version_the_registry_has_already_is_not_pushed_again(monkeypatch, logins, capsys, id_):
+    """The daemon's id is the one or the other, by its image store."""
+    # arrange
+    fake = _registry(monkeypatch, {f"{_APP}:v1.0.0": ("sha256:d0", ""), f"{_APP}@sha256:d0": ("sha256:d0", _FIRST)},
+                     outputs={("docker", "image", "inspect", "--format", "{{.Id}}"): id_})
+
+    # act
+    rc = image.release(name="app", tag="v1.0.0")
+
+    # assert
+    assert rc == 0 and fake.argv_starting("docker", "push") == []
+    assert f"{_APP}:v1.0.0 is in the registry already as sha256:d0" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_another_image_under_a_version_the_registry_has_is_refused_with_both_and_the_way_out(monkeypatch, logins, capsys, dry_run):
+    # arrange
+    fake = _registry(monkeypatch, {f"{_APP}:v1.0.0": ("sha256:d0", ""), f"{_APP}@sha256:d0": ("sha256:d0", _FIRST)},
+                     outputs={("docker", "image", "inspect", "--format", "{{.Id}}"): "sha256:e1"})
+
+    # act
+    rc = image.release(name="app", tag="v1.0.0", dry_run=dry_run)
+
+    # assert
+    said = capsys.readouterr().err
+    assert rc == 1 and fake.argv_starting("docker", "push") == []
+    assert "sha256:d0" in said and "sha256:e1" in said
+    assert "failed jobs" in said and "next version" in said
+
+
+def test_a_version_the_registry_does_not_have_is_pushed(monkeypatch, logins):
+    # arrange: the push puts it there
+    fake = _registry(monkeypatch)
+    fake.effects[("docker", "push")] = lambda argv: fake.serves.update({argv[-1]: ("sha256:d0", _FIRST)})
+
+    # act / assert
+    assert image.release(name="app", tag="v1.0.0") == 0
+    assert fake.argv_starting("docker", "push") == [["docker", "push", f"{_APP}:v1.0.0"]]
+
+
+@pytest.mark.parametrize("tag", ["latest", "sha-1234567", "1.0"])
+def test_a_tag_that_is_no_version_goes_on_moving(monkeypatch, logins, tag):
+    # arrange
+    fake = _registry(monkeypatch, {f"{_APP}:{tag}": ("sha256:d0", _FIRST)})
+
+    # act / assert
+    assert image.release(name="app", tag=tag) == 0
+    assert fake.argv_starting("docker", "push")
+
+
+@pytest.mark.parametrize(("dry_run", "rc"), [(False, 1), (True, 0)])
+def test_a_registry_that_does_not_say_whether_it_has_the_version_stops_the_push_and_not_the_rehearsal(monkeypatch, logins, capsys,
+                                                                                                      dry_run, rc):
+    """A rehearsal is logged in nowhere, so a private package has no answer for it."""
+    # arrange
+    fake = _registry(monkeypatch)
+    fake.down = "Error response from registry: denied: denied"
+
+    # act / assert
+    assert image.release(name="app", tag="v1.0.0", dry_run=dry_run) == rc
+    assert fake.argv_starting("docker", "push") == []
+    said = capsys.readouterr()
+    assert "has no answer" in said.out + said.err and "denied: denied" in said.out + said.err
+
+
+def test_a_rehearsal_says_that_the_version_would_be_pushed(monkeypatch, logins, capsys):
+    # arrange
+    _registry(monkeypatch)
+
+    # act / assert
+    assert image.release(name="app", tag="v1.0.0", dry_run=True) == 0
+    assert "not in the registry yet, so the release pushes it" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("there", "rc"), [(_INDEX_BOTH, 0), (_INDEX_BOTH.replace("sha256:f674", "sha256:other"), 1), (_INDEX_AMD64_ONLY, 1),
+                                          (_INDEX_BOTH.replace('"manifests": [', '"manifests": [{"digest": "sha256:7", "platform": '
+                                                               '{"os": "linux", "architecture": "arm", "variant": "v7"}},'), 1)])
+def test_a_version_of_several_platforms_is_held_by_each_platforms_image(monkeypatch, logins, _no_provenance, _recorded, capsys, there, rc):
+    """The index's own digest is another one after every bake: it names when the bake ran."""
+    # arrange
+    ref = "ghcr.io/owner/demo-multi:v1.0.0"
+    _recorded.write_text(json.dumps({"reference": ref, "platforms": _LOADED}), encoding="utf-8")
+    fake = _registry(monkeypatch, {ref: ("sha256:1dx", there), "ghcr.io/owner/demo-multi@sha256:1dx": ("sha256:1dx", there)})
+
+    # act / assert
+    assert image.release(name="multi", tag="v1.0.0") == rc
+    assert fake.argv_starting("docker", "buildx", "bake") == []
+    said = capsys.readouterr()
+    assert "sha256:1dx" in said.out + said.err
+    assert (rc == 0) or re.search("linux/arm(64|/v7): the registry holds", said.err)
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_a_version_from_an_archive_is_held_by_its_index(monkeypatch, oras_logins, _no_provenance, _multi, capsys, same):
+    # arrange
+    written = _oci_archive(_multi / "build" / "image")
+    ref = "ghcr.io/owner/demo-multi:v1.0.0"
+    monkeypatch.setattr(image, "_untested_in_archive", lambda *_: False)
+    fake = _registry(monkeypatch, {ref: (written["index"] if same else "sha256:first", "")})
+
+    # act
+    rc = image.release(name="multi", tag="v1.0.0", archive="multi-oci")
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == (0 if same else 1) and fake.argv_starting("oras", "cp") == []
+    assert written["index"] in said.out + said.err and (same or "sha256:first" in said.err)

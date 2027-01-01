@@ -344,17 +344,17 @@ jobs:
       # expression `secrets.X != ''` hands this step true or false, never the value; it runs on a dry run too.
       - name: 'Check the secrets every `token: app` step needs'
         env:
-          SET_HOMEBREW_TAP_CLIENT_ID: ${{ secrets.HOMEBREW_TAP_CLIENT_ID != '' }}
-          SET_HOMEBREW_TAP_APP_KEY: ${{ secrets.HOMEBREW_TAP_APP_KEY != '' }}
+          SET_HOMEBREW_PUBLIC_CLIENT_ID: ${{ secrets.HOMEBREW_PUBLIC_CLIENT_ID != '' }}
+          SET_HOMEBREW_PUBLIC_APP_KEY: ${{ secrets.HOMEBREW_PUBLIC_APP_KEY != '' }}
         run: |
           missing=""
-          [ "$SET_HOMEBREW_TAP_CLIENT_ID" = true ] || missing="$missing HOMEBREW_TAP_CLIENT_ID"
-          [ "$SET_HOMEBREW_TAP_APP_KEY" = true ] || missing="$missing HOMEBREW_TAP_APP_KEY"
+          [ "$SET_HOMEBREW_PUBLIC_CLIENT_ID" = true ] || missing="$missing HOMEBREW_PUBLIC_CLIENT_ID"
+          [ "$SET_HOMEBREW_PUBLIC_APP_KEY" = true ] || missing="$missing HOMEBREW_PUBLIC_APP_KEY"
           if [ -n "$missing" ]; then
             echo "::error::not set in this repository's Actions secrets:$missing - a \`token: app\` step mints its GitHub App token from them (si#574); store them before releasing"
             exit 1
           fi
-          echo "set: HOMEBREW_TAP_CLIENT_ID HOMEBREW_TAP_APP_KEY"
+          echo "set: HOMEBREW_PUBLIC_CLIENT_ID HOMEBREW_PUBLIC_APP_KEY"
       # si#570: the release aggregate's `ci: emulates:`, registered before anything in the job runs.
       - name: Register emulation for linux/arm64
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -670,15 +670,27 @@ jobs:
           echo "dry run: no draft, no tag pushed, nothing published. The notes for $RELEASE_VERSION:"
           cat build/release/notes.md
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
-      # makes. A failed upload is named there and never changes this job's verdict.
+      # makes. They cross as one archive (si#1479). A failed upload is named there and never changes
+      # this job's verdict.
+      - name: Pack the test results
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: build/reports/levels
+          ARCHIVE: build/reports/levels.tar.gz
+        run: |
+          rm -f -- "$ARCHIVE"
+          if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
       - name: Hand the test results to the report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results-release-release-${{ github.run_attempt }}
-          path: build/reports/levels/
+          path: build/reports/levels.tar.gz
           if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
 
   # si#789: the release's producers, run once more on the tag after `release` cut it (design 4.3):
@@ -1093,15 +1105,27 @@ jobs:
           retention-days: ${{ inputs.dry_run && 1 || 7 }}
           overwrite: true
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
-      # makes. A failed upload is named there and never changes this job's verdict.
+      # makes. They cross as one archive (si#1479). A failed upload is named there and never changes
+      # this job's verdict.
+      - name: Pack the test results
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: build/reports/levels
+          ARCHIVE: build/reports/levels.tar.gz
+        run: |
+          rm -f -- "$ARCHIVE"
+          if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
       - name: Hand the test results to the report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results-release-artifacts-${{ github.run_attempt }}
-          path: build/reports/levels/
+          path: build/reports/levels.tar.gz
           if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
 
   # si#916: `release pypi` promotes what this run built, in a job of its own: a publishing command of the
@@ -3127,8 +3151,8 @@ jobs:
       - if: ${{ !inputs.dry_run }}
         run: exec ./simplon.sh test homebrew-formula --online true
       # v3.2.0: si#534 - 'release homebrew-tap' declares `token: app`, so this step mints a GitHub App
-      # token for marcozwyssig/homebrew-tap and nothing else, with contents: write, from the secrets HOMEBREW_TAP_CLIENT_ID
-      # and HOMEBREW_TAP_APP_KEY. The leaf below reads it as $GH_APP_TOKEN from its own `env:`; no `run:` line
+      # token for marcozwyssig/homebrew-public and nothing else, with contents: write, from the secrets HOMEBREW_PUBLIC_CLIENT_ID
+      # and HOMEBREW_PUBLIC_APP_KEY. The leaf below reads it as $GH_APP_TOKEN from its own `env:`; no `run:` line
       # carries the token or a secret.
       # This step carries the leaf's `if:`, so a run that skips the leaf mints nothing and needs
       # neither secret.
@@ -3136,25 +3160,37 @@ jobs:
         if: ${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          client-id: ${{ secrets.HOMEBREW_TAP_CLIENT_ID }}
-          private-key: ${{ secrets.HOMEBREW_TAP_APP_KEY }}
+          client-id: ${{ secrets.HOMEBREW_PUBLIC_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_PUBLIC_APP_KEY }}
           owner: marcozwyssig
-          repositories: homebrew-tap
+          repositories: homebrew-public
           permission-contents: write
       - if: ${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}
         env:
           GH_APP_TOKEN: ${{ steps.app-token-8.outputs.token }}
         run: exec ./simplon.sh release homebrew-tap
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
-      # makes. A failed upload is named there and never changes this job's verdict.
+      # makes. They cross as one archive (si#1479). A failed upload is named there and never changes
+      # this job's verdict.
+      - name: Pack the test results
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: build/reports/levels
+          ARCHIVE: build/reports/levels.tar.gz
+        run: |
+          rm -f -- "$ARCHIVE"
+          if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
       - name: Hand the test results to the report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-results-release-homebrew-tap-${{ github.run_attempt }}
-          path: build/reports/levels/
+          path: build/reports/levels.tar.gz
           if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
 
   # The website, built by `build docs` (`website: by:`) and uploaded into the run for the `pages` job. It
@@ -3879,6 +3915,9 @@ jobs:
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # si#1464: read by each step below that starts the launcher whatever ran before it: it runs on this
+        # run's checkout or not at all.
+        id: prepare_checkout
         with:
           fetch-depth: 0
           ref: '${{ needs.release.outputs.commit }}'
@@ -3951,7 +3990,7 @@ jobs:
         with:
           pattern: test-results-release-*
           path: build/reports/jobs
-      - if: always()
+      - if: ${{ always() && steps.prepare_checkout.outcome == 'success' }}
         run: exec ./simplon.sh test report
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         id: upload_report

@@ -77,8 +77,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import simplon
+from simplon.adapters import pypi
 from simplon.manifest import context, launcherenv, layout, modelfiles, starter
-from simplon.tasks import gitops
+from simplon.tasks import gitops, pythonlock
 # si#690: the launchers' renderer lives one layer down, so `support launchers` can reach it; the
 # scaffold and `--launchers-only` use it from there, under the names they always had.
 from simplon.tasks.launchers import (DEFAULT_ORCH_DIR, LF, TEMPLATE_ORCH_DIR, USERBASE_CHECK,  # noqa: F401
@@ -334,9 +335,10 @@ _REQUIREMENTS = """\
 # Host-Python deps for the @@PRODUCT@@ orchestrator.
 #
 # The kernel is an ordinary dependency now. Bump the pin to move to a new
-# kernel, then run `./@@PRODUCT@@.sh support launchers`: it writes the launchers
-# for it and requirements.lock beside this file, which holds every package
-# with its sha256 and is what the launcher installs. Declaring the
+# kernel, or add a package of your own below, then run
+# `./@@PRODUCT@@.sh support launchers`: it writes the launchers for it and
+# requirements.lock beside this file, which holds every package with its
+# sha256 and is what the launcher installs. Commit both. Declaring the
 # `test:typecheck-python` gate? Its mypy is an optional extra, so write
 # `simplon[typecheck]==...` here instead.
 #
@@ -670,6 +672,36 @@ def image_pin(reference: str, kernel_version: str) -> str:
             f"{reference}\n")
 
 
+#: How the one-line installer names simplon's own wheel to `init`, as pip's `simplon==<version> --hash=sha256:<sum>` (si#1459).
+WHEEL_ENV = "SIMPLON_WHEEL"
+
+
+class NoFirstLock(Exception):
+    """The new product gets no requirements.lock, for the reason this gives."""
+
+
+def simplon_wheel(kernel_version: str) -> str:
+    """`simplon==<version> --hash=sha256:<sum>` for the version a new product pins: what the installer said, or else what
+    PyPI says. PyPI is asked once and briefly, since a product without a lock works, too."""
+    pin = released_pin(kernel_version)
+    if pin != kernel_version:
+        raise NoFirstLock(f"this simplon is {kernel_version} and no release, and it does not know what {pin}, which the product pins, needs")
+    named = os.environ.get(WHEEL_ENV, "")
+    if named:
+        if not re.fullmatch(rf"simplon=={re.escape(pin)} --hash=sha256:[0-9a-f]{{64}}", named):
+            raise ValueError(f"simplon init: {WHEEL_ENV} is {named!r}, and it has to be `simplon=={pin} --hash=sha256:<64 digits>`, "
+                             f"the version the product pins. Without it, PyPI is asked")
+        return named
+    try:
+        listed = pypi.files("simplon", pin, timeout=10.0, once=True)
+    except pypi.PyPIError as failed:
+        raise NoFirstLock(f"the checksum of simplon {pin} is not known. {failed}") from failed
+    sums = [each.sha256 for each in listed if each.packagetype == "bdist_wheel"]
+    if len(sums) != 1:
+        raise NoFirstLock(f"PyPI lists {'no wheel' if not sums else 'several wheels'} of simplon {pin}")
+    return f"simplon=={pin} --hash=sha256:{sums[0]}"
+
+
 def model_of(name: str, target: Path) -> Path | None:
     """The firn model that is the manifest of the product `name` at `target`, or None (si#1346). A product with a
     model AND a YAML is refused, as every start refuses it."""
@@ -715,7 +747,7 @@ def whole_or_nothing(target: Path, files: Iterable[str]) -> Iterator[None]:
 
 
 def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAULT_ORCH_DIR,
-          templated: bool = True, kernel_image: str = "") -> list[Path]:
+          templated: bool = True, kernel_image: str = "", wheel: str = "") -> list[Path]:
     """Render the skeleton and write it under ``target``, returning the written paths (sorted). Creates parent
     dirs; sets the shim executable (0o755). Refuses to overwrite an existing file unless ``force`` - a fresh
     scaffold must never silently clobber a hand-edited manifest or shim - raising FileExistsError listing the
@@ -725,7 +757,8 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
     Line endings come from `newline_for`, so what is written is decided by the host the file will RUN on and
     not by the one it was scaffolded on (si#57).
 
-    A product with a firn model gets no YAML, forced or not (`_beside_a_model`)."""
+    A product with a firn model gets no YAML, forced or not (`_beside_a_model`). `wheel` is `simplon_wheel`'s; without it there is no
+    requirements.lock."""
     product = validate_product_name(name)
     modelled = model_of(product, target) is not None
     # render() validates `orch_dir`, and it does so before any directory is created: a refused path must
@@ -740,6 +773,10 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
     # any existing repository refuses everything over a file the scaffold is not entitled to anyway.
     ignore_block = files.pop(GITIGNORE)
     shim = shim_relpath(product)
+
+    lock = f"{validate_orch_dir(orch_dir)}/{pythonlock.LOCK}"
+    if wheel and not (force and (target / lock).exists()):  # one that is there is the product's, and may hold more by now
+        files[lock] = ""    # its head has a digest of requirements.txt, so it is made when that is there
 
     existing = sorted(rel for rel in files if (target / rel).exists())
     if existing and not force:
@@ -763,6 +800,8 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
         for rel, content in files.items():
             path = target / rel
             path.parent.mkdir(parents=True, exist_ok=True)
+            if rel == lock:
+                content = pythonlock.first(product, path.parent, wheel)
             if rel not in existing:  # what is there already holds these very bytes
                 path.write_text(content, encoding="utf-8", newline=newline_for(rel))
             path.chmod(0o755 if rel == shim else 0o644)
@@ -894,6 +933,9 @@ def main(argv: list[str] | None = None) -> int:
     # typo. The old call pattern stays valid, so `python -m simplon.cli.bootstrap <name>` keeps working.
     if argv is None:
         argv = sys.argv[1:]
+    if argv == ["--version"]:
+        print(f"simplon {simplon.__version__}")
+        return 0
     if argv[:1] == ["manifest"]:
         # A NAMESPACE, whatever follows it. Falling through to `init` on anything but `migrate` read
         # `manifest` as a product name and scaffolded one - a typo answered by writing a skeleton.
@@ -1051,7 +1093,11 @@ def main(argv: list[str] | None = None) -> int:
     # it there. A scaffolder that touches a file the product maintains has to say which of those it did.
     had_ignore = (target / GITIGNORE).exists()
     try:
-        written = write(product, target, force=args.force, orch_dir=orch_dir, kernel_image=args.image_pin)
+        try:
+            wheel, without_lock = simplon_wheel(simplon.__version__), ""
+        except NoFirstLock as reason:
+            wheel, without_lock = "", str(reason).rstrip(".")
+        written = write(product, target, force=args.force, orch_dir=orch_dir, kernel_image=args.image_pin, wheel=wheel)
     except (FileExistsError, ValueError) as exc:
         # ValueError as well as FileExistsError, and it is not a formality: `write` -> `render` ->
         # `released_pin` raises one when this kernel's version cannot be reduced to something a
@@ -1081,6 +1127,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(f"simplon init: the {GITIGNORE} already carries simplon's block, so it was left untouched",
               file=sys.stderr)
+    if without_lock and not (target / orch_dir / pythonlock.LOCK).exists():
+        print(f"simplon init: no {orch_dir}/{pythonlock.LOCK} was written, so the launcher installs by version and not by checksum: "
+              f"{without_lock}. `./{product}.sh support launchers` writes it", file=sys.stderr)
     print(next_steps(product, target, orch_dir=orch_dir))
     return 0
 

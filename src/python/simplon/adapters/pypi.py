@@ -42,8 +42,9 @@ class File(NamedTuple):
 
 
 def files(name: str, version: str, *, index: str = "https://pypi.org", timeout: float = 30.0,
-          uploaded: bool = False) -> tuple[File, ...]:
-    """`uploaded`: this run uploaded the version, so a 404 is PyPI's delay for the first minutes and is asked again."""
+          uploaded: bool = False, once: bool = False) -> tuple[File, ...]:
+    """`uploaded`: this run uploaded the version, so a 404 is PyPI's delay for the first minutes and is asked again. `once`: for
+    a caller that goes on without an answer, so nothing is asked again."""
     for _ in range(LAG_ASKS - 1 if uploaded else 0):
         try:
             return _files(name, version, index, timeout)
@@ -51,10 +52,10 @@ def files(name: str, version: str, *, index: str = "https://pypi.org", timeout: 
             log.info(f"waiting for {index} to list {name} {version}, which was just uploaded: asked again in {LAG_PAUSE:g} s, "
                      f"for {LAG_PAUSE * (LAG_ASKS - 1) / 60:g} minutes at most")
             time.sleep(LAG_PAUSE)
-    return _files(name, version, index, timeout)
+    return _files(name, version, index, timeout, once)
 
 
-def _files(name: str, version: str, index: str, timeout: float) -> tuple[File, ...]:
+def _files(name: str, version: str, index: str, timeout: float, once: bool = False) -> tuple[File, ...]:
     url = f"{index.rstrip('/')}/pypi/{name}/{version}/json"
     patience = askagain.Patience()
 
@@ -63,7 +64,7 @@ def _files(name: str, version: str, index: str, timeout: float) -> tuple[File, .
             return bytes(response.read())
 
     try:
-        body = patience.ask_urllib(url, question)
+        body = question() if once else patience.ask_urllib(url, question)
     except urllib.error.HTTPError as e:
         if e.code == 404:
             raise NotListed(f"{name} {version} is not listed on {index} (GET {url} answered 404). PyPI can lag "

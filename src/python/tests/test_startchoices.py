@@ -190,7 +190,7 @@ def test_a_simplon_newer_than_the_image_was_tried_with_is_said_and_goes_on():
 
     # act / assert
     assert startchoices.held_against(choices, "0.101.0") == ""
-    assert "tried with simplon 0.101.0, and this is 0.102.0" in startchoices.held_against(choices, "0.102.0")
+    assert "tried with simplon 0.101.0, and this is the newer 0.102.0" in startchoices.held_against(choices, "0.102.0")
 
 
 def test_the_questions_are_shown_as_a_person_types_the_answers():

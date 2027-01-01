@@ -195,7 +195,7 @@ commands:
       enabled_env: { help: "the environment variable that switches the guard off with 0 (normally pinned with `with:`)", metavar: "NAME" }
       min_free_env: { help: "the environment variable with the free percentage below which it prunes (default 15)", metavar: "NAME" }
   test:suite:
-    help: "Run a declared suite, or the tests in given directories\n\nWith name: an entry of suites: runs:. With paths: and requirements: these directories, in a venv simplon provisions."
+    help: "Run a declared suite, or the tests in given directories\n\nWith name: an entry of suites: runs:. With paths: and requirements: these directories, in a venv in simplon's image."
     unattended: true
     passthrough_args: true
     params:
@@ -204,9 +204,11 @@ commands:
       requirements: { help: "with `paths`: the requirements file installed into the venv, relative to the product root; pytest is added only when it does not bring it" }
       config: { help: "with `paths`: optional pytest configuration, relative to the product root, passed as `-c`" }
       timeout: { help: "with `paths`: seconds the pytest run may take (default 1800); a run past it is red" }
+      image: { help: "with `paths`: the image the tests run in (default: simplon's own); `host` runs them with this machine's python3" }
+      network: { help: "with `paths`: the docker network the tests reach (default: none)" }
       binary: { help: "the `binary` artifact the suite runs against, exported as SIMPLON_BINARY (normally bound with `consumes:`)" }
   test:typecheck-python:
-    help: "Type-check the product's Python sources with mypy\n\nRuns in the host venv: no Docker, no lab."
+    help: "Type-check the product's Python sources with mypy\n\nRuns in the host venv: no Docker, no lab. With requirements: in a venv of that file in simplon's image. A uv project uses toolchain:run."
     unattended: true
     level: [unit]
     type: [maintainability]
@@ -214,6 +216,8 @@ commands:
       config: { help: "path to the mypy configuration, relative to `workdir` (default mypy.ini)" }
       workdir: { help: "directory mypy runs in, relative to the product root (default: the root)" }
       python: { help: "interpreter to run mypy with, relative to `workdir` (default: the host venv the CLI runs in)" }
+      requirements: { help: "instead of `python`: the requirements file, relative to the product root, of the venv mypy runs in" }
+      image: { help: "with `requirements`: the image mypy runs in (default: simplon's own); `host` for this machine's python3" }
   test:generated:
     help: "Check that every generated file is up to date\n\nRuns the command of each generated: entry. Fails if that changes the entry's files, or leaves a file git does not track. A firn output no entry names is test:model-verify's to find."
     unattended: true
@@ -431,6 +435,11 @@ commands:
     params:
       check: { help: "report what would change and change nothing (the default)" }
       force: { help: "rename on GitHub and fix this clone" }
+  support:fork-approval:
+    help: "Check that pull requests from outside wait for approval\n\nFor a public GitHub repository, before any workflow runs. Needs an administrator's login, so run it on your machine. --force sets it."
+    unattended: true
+    params:
+      force: { help: "set it on GitHub" }
   build:documents:
     help: "Render the project docs with docToolchain in Docker\n\nRuns generateHTML and generatePDF."
     unattended: true
@@ -631,14 +640,14 @@ commands:
     params:
       name: { help: "the file to fetch, a `kind: file` entry (normally pinned per command with `with:`)" }
   build:compile:
-    help: "Build one binary from the source for this host's platform\n\nWith the toolchain `tool:` names, the host's or pinned in `toolchains:`; the binary is checked against its entry's `platform:`."
+    help: "Build one binary from the source for this host's platform\n\nWith the toolchain `tool:` names: Gradle on the host, its own or pinned in `toolchains:`, cmake and dotnet in the kernel's image; the binary is checked against its entry's `platform:`."
     unattended: true
     params:
       name: { help: "the binary artifact to write, whose `path:` is where the toolchain writes it and whose `platform:` is this host's (normally bound with `produces:`)" }
-      tool: { help: "the toolchain that compiles: `gradle` (the build's own ./gradlew when there is one, else gradle on the PATH)" }
-      target: { help: "what the toolchain builds: for gradle the task, e.g. `:cli:nativeCompile`" }
-      args: { help: "further arguments for the toolchain, after the target, e.g. [-PnativeStatic=true, --no-daemon]" }
-      toolchains: { help: "the `kind: file` archives (url and sha256 each) to fetch, unpack and put first on PATH, e.g. GraalVM and Gradle for this host; absent means the host's toolchain" }
+      tool: { help: "the toolchain that compiles: `gradle` (the build's own ./gradlew when there is one, else gradle on the PATH), or `cmake` and `dotnet` in the kernel's container, for linux/amd64 and linux/arm64" }
+      target: { help: "what the toolchain builds: for gradle the task, e.g. `:cli:nativeCompile`, for cmake the target, for dotnet the project file" }
+      args: { help: "further arguments for the toolchain, after the target, e.g. [-PnativeStatic=true, --no-daemon]; for cmake they go to the configure step" }
+      toolchains: { help: "the `kind: file` archives (url and sha256 each) to fetch, unpack and put first on PATH, e.g. GraalVM and Gradle for this host; absent means the host's toolchain; for gradle only" }
       cwd: { help: "the directory under the root the build runs in (a plain relative path); absent means the root" }
       timeout: { help: "seconds the compile may take (default 3600); a compile past it is stopped and red" }
       tag: { help: "the tag `{tag}` stands for in `args:`, when it is not the version the checkout derives" }
@@ -741,6 +750,8 @@ commands:
   deploy:version:
     help: "Print the version the environment's stack runs\n\nRead from the Portainer stack's SIMPLON_VERSION."
     unattended: true
+    params:
+      or_none: { help: "print `none` instead of failing when the environment has no stack yet" }
   deploy:run:
     help: "Run a one-off command in a new service container\n\nThe container has the service's image at the running version, its env and mounts, and is removed afterwards."
     unattended: true
@@ -1010,13 +1021,15 @@ commands:
       dry_run: { help: "Run every check the attach needs and say each asset it would upload and delete; change nothing on GitHub.", short: "-n" }
       assets: { help: "the release-assets artifact the attach is recorded in (normally bound with `produces:`)" }
   release:github-publish:
-    help: "Publish the tag's draft GitHub Release\n\nOnce origin carries the tag."
+    help: "Publish the tag's draft GitHub Release\n\nOnce origin carries the tag. First it attaches the product's PDFs and the run's test report."
     unattended: true
     publishes: true
     token: github
     params:
       tag: { help: "the tag exactly as it exists or will exist (e.g. v1.4.0)", metavar: "TAG" }
       dry_run: { help: "Run every check the publish needs and say the release it would publish; change nothing on GitHub.", short: "-n" }
+      documents: { help: "attach the PDFs of `build:documents` first, each with the version in its name; `documents: false` under `with:` says no" }
+      report: { help: "attach the run's Allure report first, in any repository; `report: false` under `with:` is never (default: in a private repository only)" }
   tasks:generate:
     help: "Regenerate the CLI module from the manifest"
     unattended: true
@@ -1050,12 +1063,13 @@ commands:
     unattended: true
     params:
       language: { help: "java | cpp | dotnet | python | firn | firn-binary | claude | gh | brew | uv | node", argument: true }
-      version: { help: "the toolchain version the image is pinned to (e.g. 25, 19, 9.0, 3.12); the host toolchains claude, gh, brew, uv and node take none (node's version goes in the manifest's `node:`)", argument: true }
+      version: { help: "the version of firn, which needs one, or of a language the product pins an image of its own for (e.g. 25, 21, 10.0, 3.14; without one the kernel chooses); the host toolchains claude, gh, brew, uv and node take none (node's version goes in the manifest's `node:`)", argument: true }
   toolchain:run:
     help: "Run a pinned toolchain image over the product tree\n\nAs the calling user."
     unattended: true
     passthrough_args: true
     params:
+      toolchain: { help: "the kernel's toolchain the command runs in, its image and its settings: cpp, dotnet, java, node or python; an `image:` beside it replaces the image alone" }
       extra: { help: "appended to the manifest's argv, verbatim", argument: true }
       network: { help: "the docker network the container joins ('none' for no networking); pin it with `with:` on a command whose verdict depends on what it can or cannot reach" }
       cwd: { help: "the directory under the mount the command starts in (a plain relative path); absent means the mount itself" }
@@ -1063,4 +1077,4 @@ commands:
       inputs: { help: "files and directories the output is made from: nothing runs when they, the image and the line are as at the last green run and the declared output is there" }
       prepare: { help: "`{ argv: [...], inputs: [...], makes: [...] }`: a line for the same container that runs first when its inputs changed or what it makes is not there" }
       tools: { help: "programs the image has to have; without one the command is refused by name before it starts" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,4a5ef385e2747032]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,863199928ad29a20]

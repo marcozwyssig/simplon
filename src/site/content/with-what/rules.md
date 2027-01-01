@@ -71,9 +71,16 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 762 | nothing - the declaration had no working meaning |
+| diagnosis | 768 | nothing - the declaration had no working meaning |
 | expression rule | 111 | something it could otherwise have said |
-| **all load-time refusals** | **873** | |
+| **all load-time refusals** | **879** | |
+
+si#848 added two diagnoses: `ci: python:` on a command whose Python comes from an image, and on an aggregate with such a member. Every
+cell would test with the image's one Python, under the names of several.
+
+si#1469 added five diagnoses around `flow:` and struck one. A stage without a version is no longer refused: it is started by hand. The new
+ones: a `depends_on:` that names no command, one where nobody can say whether anything runs there yet, a product without the command that asks
+it, a value whose name GitHub does not take, and an input of the product by the name of one the kernel writes.
 
 si#1296 added two diagnoses: `test:denylist` over an artifact that `artifacts:` does not declare, and over one that has nothing on this
 machine to read.
@@ -807,7 +814,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **127** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **128** coordinates and its own tree places
 **23** of them; those 23 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 23 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

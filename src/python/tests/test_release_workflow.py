@@ -230,7 +230,8 @@ def test_simplons_release_yml_is_derived():
                              "DELIVERY_TEST_ATTEMPT": "${{ format('{0}.{1}', github.run_id, github.run_attempt) }}"}
     # si#450: it hands the result of its one test to the report of the whole release
     old["release"]["outputs"]["attempt"] = "${{ format('{0}.{1}', github.run_id, github.run_attempt) }}"
-    old["release"]["steps"].append(next(step for step in new if step.get("name") == "Hand the test results to the report"))
+    old["release"]["steps"].extend(
+        step for step in new if step.get("name") in ("Pack the test results", "Hand the test results to the report"))
     assert {name: jobs[name] for name in UNMOVED_JOBS} == {name: old[name] for name in UNMOVED_JOBS}
     assert len(expected_docs["steps"]) == len(old["docs"]["steps"]) - 1
     # si#1170: `docs` checks out the commit the release job fixed, not the run's own
@@ -876,8 +877,8 @@ def test_the_tap_step_has_its_app_token(workflow):
 
     # Assert
     assert token["uses"] == workflowgen.APP_TOKEN_ACTION
-    assert token["with"]["client-id"] == "${{ secrets.HOMEBREW_TAP_CLIENT_ID }}"
-    assert token["with"]["private-key"] == "${{ secrets.HOMEBREW_TAP_APP_KEY }}"
+    assert token["with"]["client-id"] == "${{ secrets.HOMEBREW_PUBLIC_CLIENT_ID }}"
+    assert token["with"]["private-key"] == "${{ secrets.HOMEBREW_PUBLIC_APP_KEY }}"
     assert token.get("if") == steps[_tap_step(steps)]["if"]
     assert token["if"] == "${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}"
 

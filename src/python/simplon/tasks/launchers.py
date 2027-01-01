@@ -195,12 +195,12 @@ VENV_CHECK = (
 )
 
 
-#: get-pip.py FOR A HOST WITHOUT ensurepip, from the address and with the sha256 `simplon.adapters.pyvenv` pins
-#: (si#1399). It writes the file only when the sum agrees and says why otherwise. Same constraints as USERBASE_CHECK; `T`
+#: THE PINNED pip FOR A HOST WITHOUT ensurepip, from the address and with the sha256 `simplon.adapters.pyvenv` names
+#: (si#1399, si#1459). It writes the file only when the sum agrees and says why otherwise. Same constraints as USERBASE_CHECK; `T`
 #: runs the download so that its exception is a value, since one line has no `except`. argv: product, where to write.
 GET_PIP = (
     "import hashlib,pathlib,sys,urllib.request as r; from concurrent.futures import ThreadPoolExecutor as T; "
-    f"prod,to=sys.argv[1:3]; url='{pyvenv.GET_PIP_URL}'; want='{pyvenv.GET_PIP_SHA256}'; "
+    f"prod,to=sys.argv[1:3]; url='{pyvenv.PIP_URL}'; want='{pyvenv.PIP_SHA256}'; "
     "got=T(1).submit(lambda: r.urlopen(url,timeout=60).read()); bad=got.exception(); "
     "bad and sys.exit(prod+': could not load '+url+': '+str(bad)); "
     "have=hashlib.sha256(got.result()).hexdigest(); "
@@ -442,7 +442,7 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
                .replace("{{ userbase_check }}", USERBASE_CHECK)
                .replace("{{ venv_check }}", VENV_CHECK)
                .replace("{{ get_pip }}", GET_PIP)
-               .replace("{{ bad_address }}", str(BAD_ADDRESS))
+               .replace("{{ pip_wheel }}", pyvenv.PIP_WHEEL)
                .replace("{{ locked }}", LOCKED)
                .replace("{{ hashed }}", str(HASHED))
                .replace("{{ installing }}", INSTALLING)

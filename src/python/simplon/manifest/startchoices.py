@@ -248,7 +248,8 @@ def held_against(choices: Choices, version: str) -> str:
         raise StartRefused(f"the image needs simplon {choices.oldest} or newer, and a product made here would run {version}: take "
                            f"simplon {choices.tested}")
     if _order(version) > _order(choices.tested):
-        return f"the image was tried with simplon {choices.tested}, and this is {version}: what does not fit ends the run"
+        return (f"the image was last tried with simplon {choices.tested}, and this is the newer {version}. Nothing to do: should "
+                f"something not fit, the run ends and your folder stays as it is")
     return ""
 
 

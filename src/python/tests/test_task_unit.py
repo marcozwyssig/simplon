@@ -77,7 +77,7 @@ def product(shared: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_a_passing_root_is_green(product: Path, capfd: pytest.CaptureFixture[str]) -> None:
     _write(product, "green/test_green.py", PASSING)
 
-    rc = unittests.run(paths=["green"], requirements="requirements.txt")
+    rc = unittests.run(image="host", paths=["green"], requirements="requirements.txt")
 
     assert rc == 0
     assert "1 passed" in capfd.readouterr().out
@@ -87,7 +87,7 @@ def test_a_run_that_only_collects_does_not_say_passed(product: Path, capfd: pyte
     """pytest ends 0 having run nothing, and "OK ... passed" stood under it."""
     _write(product, "looked/test_red.py", "def test_fails():\n    assert False\n")
 
-    rc = unittests.run(paths=["looked"], requirements="requirements.txt", extra=["--collect-only"])
+    rc = unittests.run(image="host", paths=["looked"], requirements="requirements.txt", extra=["--collect-only"])
 
     said = capfd.readouterr()
     ours = [line for line in (said.out + said.err).splitlines() if "test:suite" in line]
@@ -98,7 +98,7 @@ def test_a_run_that_only_collects_does_not_say_passed(product: Path, capfd: pyte
 def test_a_failing_test_is_red(product: Path) -> None:
     _write(product, "red/test_red.py", "def test_fails():\n    assert False\n")
 
-    rc = unittests.run(paths=["red"], requirements="requirements.txt")
+    rc = unittests.run(image="host", paths=["red"], requirements="requirements.txt")
 
     assert rc != 0
 
@@ -107,7 +107,7 @@ def test_two_roots_run_in_one_invocation(product: Path, capfd: pytest.CaptureFix
     _write(product, "one/test_one.py", PASSING)
     _write(product, "two/test_two.py", PASSING)
 
-    rc = unittests.run(paths=["one", "two"], requirements="requirements.txt")
+    rc = unittests.run(image="host", paths=["one", "two"], requirements="requirements.txt")
 
     assert rc == 0
     assert "2 passed" in capfd.readouterr().out
@@ -119,7 +119,7 @@ def test_an_empty_collection_is_red_and_names_the_paths(product: Path,
     # precisely because the suite it guards is gone.
     _write(product, "hollow/helpers.py", "VALUE = 1\n")
 
-    rc = unittests.run(paths=["hollow"], requirements="requirements.txt")
+    rc = unittests.run(image="host", paths=["hollow"], requirements="requirements.txt")
 
     assert rc != 0
     err = capfd.readouterr().err
@@ -133,7 +133,7 @@ def test_a_missing_path_is_refused_before_pytest(tmp_path: Path, monkeypatch: py
     _write(root, "here/test_here.py", PASSING)
 
     with pytest.raises(context.TaskRefused, match="not/there"):
-        unittests.run(paths=["here", "not/there"], requirements="requirements.txt")
+        unittests.run(image="host", paths=["here", "not/there"], requirements="requirements.txt")
 
     # Refused before anything was provisioned, not only before pytest.
     assert not (root / "build").exists()
@@ -143,7 +143,7 @@ def test_no_paths_is_refused_with_the_form_to_write(tmp_path: Path, monkeypatch:
     _as_current(monkeypatch, _product(tmp_path))
 
     with pytest.raises(context.TaskRefused, match="paths"):
-        unittests.run(paths=[], requirements="requirements.txt")
+        unittests.run(image="host", paths=[], requirements="requirements.txt")
 
 
 def test_paths_that_are_not_a_list_are_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -151,7 +151,7 @@ def test_paths_that_are_not_a_list_are_refused(tmp_path: Path, monkeypatch: pyte
     _as_current(monkeypatch, _product(tmp_path))
 
     with pytest.raises(context.TaskRefused, match="list"):
-        unittests.run(paths="tests", requirements="requirements.txt")  # type: ignore[arg-type]
+        unittests.run(image="host", paths="tests", requirements="requirements.txt")  # type: ignore[arg-type]
 
 
 def test_no_requirements_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,7 +160,7 @@ def test_no_requirements_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     _write(root, "t/test_t.py", PASSING)
 
     with pytest.raises(context.TaskRefused, match="requirements"):
-        unittests.run(paths=["t"], requirements="")
+        unittests.run(image="host", paths=["t"], requirements="")
 
 
 def test_a_missing_requirements_file_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,7 +169,7 @@ def test_a_missing_requirements_file_is_refused(tmp_path: Path, monkeypatch: pyt
     _write(root, "t/test_t.py", PASSING)
 
     with pytest.raises(context.TaskRefused, match="nope.txt"):
-        unittests.run(paths=["t"], requirements="nope.txt")
+        unittests.run(image="host", paths=["t"], requirements="nope.txt")
 
 
 def test_a_missing_config_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -178,7 +178,7 @@ def test_a_missing_config_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyP
     _write(root, "t/test_t.py", PASSING)
 
     with pytest.raises(context.TaskRefused, match="absent.ini"):
-        unittests.run(paths=["t"], requirements="requirements.txt", config="absent.ini")
+        unittests.run(image="host", paths=["t"], requirements="requirements.txt", config="absent.ini")
 
 
 def test_pytest_is_installed_only_when_the_requirements_lack_it(tmp_path: Path,
@@ -189,7 +189,7 @@ def test_pytest_is_installed_only_when_the_requirements_lack_it(tmp_path: Path,
     bare = _product(tmp_path / "bare")
     _write(bare, "t/test_t.py", PASSING)
     _as_current(monkeypatch, bare)
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
     out = capfd.readouterr().out
     added = [line for line in out.splitlines() if "added" in line]
     assert len(added) == 1 and "added pytest" in added[0] and "pytest==" not in added[0]
@@ -203,7 +203,7 @@ def test_pytest_is_installed_only_when_the_requirements_lack_it(tmp_path: Path,
     pinned = _product(tmp_path / "pinned", f"pytest=={pinned_version}\n")
     _write(pinned, "t/test_t.py", PASSING)
     _as_current(monkeypatch, pinned)
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
     out = capfd.readouterr().out
     assert "added" not in out
     assert f"pytest-{pinned_version}" in out
@@ -218,13 +218,13 @@ def test_a_changed_requirements_file_rebuilds_the_venv(tmp_path: Path, monkeypat
            "import importlib.util\n\ndef test_six_is_there():\n"
            "    assert importlib.util.find_spec('six') is not None\n")
 
-    assert unittests.run(paths=["t"], requirements="requirements.txt") != 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") != 0
 
     (root / "requirements.txt").write_text("six==1.17.0\n")
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
 
     (root / "requirements.txt").write_text("# six dropped again\n")
-    assert unittests.run(paths=["t"], requirements="requirements.txt") != 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") != 0
 
 
 def test_the_venv_lives_in_the_kernel_cache_and_not_in_the_product_tree(tmp_path: Path, cache: Path,
@@ -238,7 +238,7 @@ def test_the_venv_lives_in_the_kernel_cache_and_not_in_the_product_tree(tmp_path
     unit = cache / "demo" / "venvs" / "unit"
     before = set(unit.iterdir()) if unit.is_dir() else set()
 
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
 
     assert not (root / "build").exists(), "the unit venv must not be built inside the product tree"
     built = [path for path in set(unit.iterdir()) - before if (path / unittests.STAMP).is_file()]
@@ -256,7 +256,7 @@ def test_a_cache_root_the_venv_cannot_be_held_in_is_red_and_named(tmp_path: Path
     loose.chmod(0o777)
     monkeypatch.setenv(cachedir.CACHE_ENV, str(loose))
 
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 1
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 1
 
     err = capfd.readouterr().err
     assert "test:suite needs the cache root" in err and "The unit venv lives there" in err, err
@@ -277,10 +277,10 @@ def test_a_changed_requirements_file_replaces_its_old_venv(tmp_path: Path, cache
     unit = cache / "demo" / "venvs" / "unit"
     before = _venvs(unit)
 
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
     first = _venvs(unit) - before
     (root / "requirements.txt").write_text("# changed\n")
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
 
     now = _venvs(unit) - before
     assert len(first) == 1 and len(now) == 1 and now != first, (first, now)
@@ -296,7 +296,7 @@ def test_another_checkouts_venv_is_not_pruned(tmp_path: Path, cache: Path, monke
     for root in (one, two):
         _write(root, "t/test_t.py", PASSING)
         _as_current(monkeypatch, root)
-        assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+        assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
 
     assert len(_venvs(unit) - before) == 2
 
@@ -310,14 +310,14 @@ def test_a_venv_a_running_suite_holds_is_not_pruned(tmp_path: Path, cache: Path,
     _write(root, "t/test_t.py", PASSING)
     unit = cache / "demo" / "venvs" / "unit"
     before = _venvs(unit)
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
     (old,) = _venvs(unit) - before
     hold = os.open(f"{old}.lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(hold, fcntl.LOCK_SH)
         (root / "requirements.txt").write_text("# changed while the old one runs\n")
 
-        assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+        assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
 
         assert old.is_dir() and (old / unittests.STAMP).is_file(), "a venv in use was pruned"
     finally:
@@ -331,7 +331,7 @@ from simplon.manifest import context
 from simplon.tasks import unittests
 root = Path(sys.argv[1])
 context.set_current(context.ProductContext("demo", root, root / "demo.yaml"))
-sys.exit(unittests.run(paths=["t"], requirements="requirements.txt"))
+sys.exit(unittests.run(image="host", paths=["t"], requirements="requirements.txt"))
 """
 
 
@@ -360,11 +360,11 @@ def test_on_a_ci_run_a_valid_stamp_is_not_trusted_and_the_venv_is_rebuilt(
     root = _product(tmp_path / variable)
     _as_current(monkeypatch, root)
     _write(root, "t/test_t.py", PASSING)
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
     capfd.readouterr()
     monkeypatch.setenv(variable, "true")
 
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
 
     out = capfd.readouterr().out
     assert "reused" not in out and "building the venv" in out, out
@@ -376,10 +376,10 @@ def test_an_unchanged_requirements_file_reuses_the_venv(tmp_path: Path, monkeypa
     root = _product(tmp_path)
     _as_current(monkeypatch, root)
     _write(root, "t/test_t.py", PASSING)
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
     capfd.readouterr()
 
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
 
     out = capfd.readouterr().out
     assert "added" not in out
@@ -393,7 +393,7 @@ def test_a_requirement_that_does_not_install_is_red_quoting_pip(tmp_path: Path,
     _as_current(monkeypatch, root)
     _write(root, "t/test_t.py", PASSING)
 
-    rc = unittests.run(paths=["t"], requirements="requirements.txt")
+    rc = unittests.run(image="host", paths=["t"], requirements="requirements.txt")
 
     assert rc != 0
     captured = capfd.readouterr()
@@ -404,13 +404,13 @@ def test_a_requirement_that_does_not_install_is_red_quoting_pip(tmp_path: Path,
 
     # And the half-built venv is not taken for a finished one on the next run: the same file fails the
     # same way, quoting pip again, rather than reaching pytest.
-    assert unittests.run(paths=["t"], requirements="requirements.txt") != 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") != 0
     captured = capfd.readouterr()
     assert "No matching distribution" in captured.err
     assert "test session starts" not in captured.out
 
     (root / "requirements.txt").write_text("# fixed\n")
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
 
 
 @pytest.mark.parametrize("rc, files, config, said", [
@@ -433,7 +433,7 @@ def test_a_red_pytest_that_is_not_a_failing_test_says_why(product: Path, capfd: 
         _write(product, rel, text)
     root = next(iter(files)).split("/")[0]
 
-    result = unittests.run(paths=[root], requirements="requirements.txt", config=config)
+    result = unittests.run(image="host", paths=[root], requirements="requirements.txt", config=config)
 
     assert result == rc
     assert f"test:suite: {said}" in capfd.readouterr().err
@@ -447,8 +447,8 @@ def test_config_is_passed_as_c(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     _write(root, "ci/unit.ini", "[pytest]\npython_files = check_*.py\n")
     _write(root, "t/check_thing.py", PASSING)
 
-    assert unittests.run(paths=["t"], requirements="requirements.txt") != 0
-    assert unittests.run(paths=["t"], requirements="requirements.txt", config="ci/unit.ini") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") != 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt", config="ci/unit.ini") == 0
 
 
 def test_conftest_sys_path_inserts_resolve_from_the_product_root(tmp_path: Path,
@@ -464,7 +464,7 @@ def test_conftest_sys_path_inserts_resolve_from_the_product_root(tmp_path: Path,
     _write(root, "block/tests/test_lib.py",
            "import mylib\n\ndef test_answer():\n    assert mylib.ANSWER == 42\n")
 
-    assert unittests.run(paths=["block/tests"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["block/tests"], requirements="requirements.txt") == 0
 
 
 
@@ -475,7 +475,7 @@ def test_a_root_with_no_tests_beside_one_with_tests_is_red(product: Path,
     _write(product, "full/test_full.py", PASSING)
     _write(product, "void/helpers.py", "VALUE = 1\n")
 
-    rc = unittests.run(paths=["full", "void"], requirements="requirements.txt")
+    rc = unittests.run(image="host", paths=["full", "void"], requirements="requirements.txt")
 
     assert rc != 0
     err = capfd.readouterr().err
@@ -485,7 +485,7 @@ def test_a_root_with_no_tests_beside_one_with_tests_is_red(product: Path,
 def test_a_run_past_its_timeout_is_red_and_says_so(product: Path, capfd: pytest.CaptureFixture[str]) -> None:
     _write(product, "slow/test_slow.py", "import time\n\ndef test_sleeps():\n    time.sleep(30)\n")
 
-    rc = unittests.run(paths=["slow"], requirements="requirements.txt", timeout=3)
+    rc = unittests.run(image="host", paths=["slow"], requirements="requirements.txt", timeout=3)
 
     assert rc != 0
     err = capfd.readouterr().err
@@ -500,7 +500,7 @@ def test_a_timeout_that_is_no_limit_is_refused(tmp_path: Path, monkeypatch: pyte
     _write(root, "t/test_t.py", PASSING)
 
     with pytest.raises(context.TaskRefused, match="timeout"):
-        unittests.run(paths=["t"], requirements="requirements.txt", timeout=timeout)
+        unittests.run(image="host", paths=["t"], requirements="requirements.txt", timeout=timeout)
 
 
 def test_the_default_timeout_is_named() -> None:
@@ -517,17 +517,17 @@ def test_a_changed_included_requirements_file_rebuilds_the_venv(tmp_path: Path,
     _write(root, "t/test_six.py",
            "import importlib.util\n\ndef test_six_is_there():\n"
            "    assert importlib.util.find_spec('six') is not None\n")
-    assert unittests.run(paths=["t"], requirements="requirements.txt") != 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") != 0
 
     (root / "deps/base.txt").write_text("-c pins.txt\nsix\n")
     (root / "deps/pins.txt").write_text("six==1.17.0\n")
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
 
     # Only the constraint two levels down changes: the venv is rebuilt against it.
     (root / "deps/pins.txt").write_text("six==1.16.0\n")
     _write(root, "t/test_six.py",
            "import six\n\ndef test_six_version():\n    assert six.__version__ == '1.16.0'\n")
-    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    assert unittests.run(image="host", paths=["t"], requirements="requirements.txt") == 0
 
 
 @pytest.mark.parametrize("field", ["requirements", "config", "paths"])

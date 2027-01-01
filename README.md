@@ -17,7 +17,7 @@ written down in `simplon.cli.surface`.
 
 or, on macOS and Linux, through Homebrew:
 
-    brew install marcozwyssig/tap/simplon
+    brew install marcozwyssig/public/simplon
 
 The runtime dependencies are ranges, not exact pins: a product's own
 `requirements.txt` is where exact versions belong, and a published package's
@@ -89,7 +89,9 @@ flag on a later refresh: `--force` overwrites the launchers, so an edit made by
 hand does not survive one.
 
 It writes ten files, and with `--image-pin <image>` (the installer's docker way)
-`deploy/image/image.pin`, which names the kernel's image:
+`deploy/image/image.pin`, which names the kernel's image. Where the checksum of
+simplon itself is known, `requirements.lock` stands beside `requirements.txt`, and
+the launcher installs by checksum from its first run on:
 
     myctl.sh                                               the entry point (bash)
     myctl.cmd                                              the same entry point for cmd.exe
@@ -233,7 +235,7 @@ image's test, whose arm64 half no `main` run covers: if it goes red, the tag sta
 published; rerun the failed job (only while the hand-off still holds what it
 built, the `retention-days` of its upload steps in `release.yml`; after that the
 whole run reruns and rebuilds) or cut the next patch version. After the tag, the wheel goes to PyPI via Trusted Publishing, and
-then the Homebrew formula in `marcozwyssig/homebrew-tap`, the website and the
+then the Homebrew formula in `marcozwyssig/homebrew-public`, the website and the
 kernel image go up. A dry run builds and checks all of it, and publishes
 nothing: no tag, no wheel, no formula, no site, no image, no pin.
 

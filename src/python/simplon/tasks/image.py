@@ -1568,6 +1568,9 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     index and its digests into: the release then publishes that archive as it is (`_release_archive`), with no
     daemon and no second bake, so it can run in a job of its own on a machine that built nothing.
 
+    THE TAG OF A RELEASE VERSION STAYS (si#1460, `_kept`): `vX.Y.Z` that the registry has already is not pushed again, and is red
+    when what is here is another image. Every other tag moves.
+
     `dry_run` runs every check a push needs, and pushes nothing and logs in nowhere.
 
     `also` (si#994, Marco 2026-12-08, sub-choice ii) names further tags of the SAME bytes: once the push under
@@ -1632,6 +1635,8 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
         return 1
 
     if dry_run:
+        if _kept(ref, lambda there: _other_in_the_daemon(cfg, name, ref, there), rehearsal=True):
+            return 1
         log.ok(f"dry run: {ref} is built, recorded and tested as a push needs it; nothing was pushed"
                + _also_said(cfg, aliases))
         return _recorded(out, ref, "", rehearsal=True)
@@ -1712,7 +1717,11 @@ def _read_back_digest(ref: str) -> str:
     """The digest the registry serves for `ref`, asked with oras (provisioned before the push); "" when it could
     not be read, which `_recorded` refuses rather than writing a record without one (si#916) and `set_aliases` refuses
     rather than setting an alias by tag (si#994)."""
-    fetched = run(["oras", "manifest", "fetch", "--descriptor", ref], timeout=limits.ORAS, terminal=False)
+    return _descriptor_digest(run(["oras", "manifest", "fetch", "--descriptor", ref], timeout=limits.ORAS, terminal=False))
+
+
+def _descriptor_digest(fetched: Result) -> str:
+    """The digest in what `oras manifest fetch --descriptor` answered; "" when there is none to read."""
     try:
         return str(json.loads(fetched.out).get("digest") or "") if fetched.ok else ""
     except (ValueError, AttributeError):
@@ -1897,6 +1906,62 @@ def _untested(name: str, refs: Sequence[str]) -> bool:
         "run `test image` with the same --tag, then release again")
 
 
+def _kept(ref: str, other: Callable[[str], str | None], *, rehearsal: bool = False) -> int | None:
+    """si#1460: the tag of a release version stays on the image it was first pushed with, as PyPI keeps a version's first
+    wheel. None when `ref` is to be pushed: the registry does not have it, or it is no release version (`latest`, `sha-<7>`)
+    and goes on moving. 0 when the registry has it with this very image, so nothing is pushed; 1, after saying why, when it
+    has another one, or when it does not say.
+
+    `other` is asked with the digest the registry names: "" when that is the image at hand, what is at hand when it is
+    another, None when that could not be found out. A `rehearsal` is logged in nowhere, so an answer it does not get
+    is said and is not red: the release asks again."""
+    if not release_task.VERSION.fullmatch(ref.rpartition(":")[2]):
+        return None
+    asked = run(["oras", "manifest", "fetch", "--descriptor", ref], timeout=limits.ORAS, terminal=False)
+    if not asked.ok and not asked.timed_out and asked.err.strip().endswith(f"{ref}: not found"):
+        if rehearsal:
+            log.info(f"{ref} is not in the registry yet, so the release pushes it")
+        return None
+    digest = _descriptor_digest(asked)
+    here = other(digest) if digest else None
+    if here is None:
+        said = f"whether the registry has another image under {ref} already has no answer ({asked.err.strip() or 'nothing readable'})"
+        if rehearsal:
+            log.warn(f"{said}. A rehearsal is logged in nowhere; the release asks again, logged in")
+            return None
+        log.error(f"{said}, so nothing was pushed: the tag of a version stays on the image it was first pushed with")
+        return 1
+    if not here:
+        log.ok(f"{ref} is in the registry already as {digest}, with the image that is here, so "
+               f"{'the release pushes nothing' if rehearsal else 'nothing is pushed'} and the tag stays")
+        return 0
+    log.error(f"{ref} is in the registry already as {digest}, and what is here is another image: {here}.\n"
+              f"  The tag of a version stays on the image it was first pushed with, so "
+              f"{'the release would push nothing' if rehearsal else 'nothing was pushed'}. A build gives other bytes each time: "
+              f"re-run the failed jobs only of the run that pushed it, where the build is a job of its own and is not made again, or "
+              f"release the next version")
+    return 1
+
+
+def _other_in_the_daemon(cfg: Image, name: str, ref: str, digest: str) -> str | None:
+    """`_kept`'s question about an image in the daemon. The daemon's id is the digest of its config or of its manifest, by
+    image store. Of several platforms each one's manifest is compared and not the index, which names when it was baked."""
+    fetched = run(["oras", "manifest", "fetch", f"{ref.rpartition(':')[0]}@{digest}"], timeout=limits.ORAS, terminal=False)
+    if not fetched.ok:
+        return None
+    if cfg.platforms:
+        there = index_manifests(fetched.out) or {}
+        return "; ".join([*digest_mismatches(cfg.platforms, there, read_built(name, ref)),
+                          *(f"{each}: the registry holds it, and it is not declared here" for each in sorted(there)
+                            if not any(each == own or each.startswith(own + "/") for own in cfg.platforms))])
+    try:
+        config = json.loads(fetched.out).get("config") or {}
+    except (ValueError, AttributeError):
+        return None
+    here = local_id(ref)
+    return "" if here and here in (digest, config.get("digest")) else here or "one whose id the daemon does not say"
+
+
 def _size(ref: str) -> int:
     """The bytes of a local image, more than a push of it sends. Where the daemon does not say, those of a large one: the push says why."""
     said = run(["docker", "image", "inspect", "--format", "{{.Size}}", ref], timeout=60.0, terminal=False)
@@ -1905,6 +1970,9 @@ def _size(ref: str) -> int:
 
 def _push(cfg: Image, name: str, root: Path, ref: str, derived: Mapping[str, str]) -> int:
     """`release`'s push and its read-back, run inside whatever credential scope the caller opened."""
+    kept = _kept(ref, lambda there: _other_in_the_daemon(cfg, name, ref, there))
+    if kept is not None:
+        return kept
     if cfg.platforms:
         return _push_platforms(cfg, name, root, ref, derived)
 
@@ -2914,6 +2982,8 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
                   f"pushed: {failure}")
         return 1
     if dry_run:
+        if _kept(ref, lambda there: "" if there == index else index, rehearsal=True):
+            return 1
         log.ok(f"dry run: {tar} holds {index} for {', '.join(cfg.platforms)}, as recorded and as "
                f"tested, and oras is here to push it; nothing was pushed to {ref}" + _also_said(cfg, aliases))
         return _recorded(out, ref, "", rehearsal=True)
@@ -2973,6 +3043,9 @@ def _copy_archive(argv: list[str], ref: str, manifests: int, size: int) -> tuple
 
 
 def _push_archive(cfg: Image, ref: str, tar: Path, index: str) -> int:
+    kept = _kept(ref, lambda there: "" if there == index else index)
+    if kept is not None:
+        return kept
     log.info(f"pushing {ref} from {tar}, {index}")
     # Each platform's manifest, buildx's attestation manifest beside it, and the index.
     rc, unsettled = _copy_archive(["oras", "cp", "--to-distribution-spec", "v1.1-referrers-api", "--from-oci-layout",
@@ -3138,8 +3211,8 @@ def index_manifests(text: str) -> dict[str, str] | None:
 
 
 def digest_mismatches(declared: Iterable[str], published: Mapping[str, str],
-                      built: Mapping[str, str]) -> list[str]:
-    """One line per declared platform whose published manifest is not the one the build loaded. Pure.
+                      built: Mapping[str, str], where: str = "the registry") -> list[str]:
+    """One line per declared platform whose published manifest is not the one the build loaded. Pure. `where` holds it.
 
     A published `linux/arm64/v8` answers for a declared `linux/arm64`, as in `missing_platforms`.
     """
@@ -3148,7 +3221,7 @@ def digest_mismatches(declared: Iterable[str], published: Mapping[str, str],
         there = next((digest for found, digest in published.items()
                       if found == platform or found.startswith(platform + "/")), "")
         if there != built.get(platform, ""):
-            lines.append(f"{platform}: the registry holds {there or 'nothing'}, the build loaded "
+            lines.append(f"{platform}: {where} holds {there or 'nothing'}, the build loaded "
                          f"{built.get(platform) or 'nothing recorded'}")
     return lines
 
@@ -3161,6 +3234,13 @@ def _push_platforms(cfg: Image, name: str, root: Path, ref: str, derived: Mappin
     The single-platform probe asks only whether a tag resolves, and for a manifest list that is the wrong
     question: an index that lost a platform still resolves. So this fetches the index itself - with oras,
     for the reasons the module head gives - and reads which platforms it carries.
+
+    BUILT FIRST, PUSHED APART (si#1448), so that the push has the limit of its size like every upload and a build never runs
+    into it. The first bake has the builder make each platform's image without sending it: out of the cache, or again where
+    that is gone. It reports the digests, and other ones than the build recorded are images nobody tested: nothing is pushed.
+    NO LIMIT ON SILENCE: measured with buildx 0.39.1, neither the plain output nor `rawjson` has a line between the start of
+    "pushing layers" and its end, so a large layer on a slow line looks like a push that hangs. Without provenance the
+    digest of a one-platform target is its image's, as in the build's own targets; with it, that of an index around it.
     """
     ready, unrunnable = prepare_builder(cfg.platforms)
     if not ready:
@@ -3171,10 +3251,28 @@ def _push_platforms(cfg: Image, name: str, root: Path, ref: str, derived: Mappin
     path = write_bake(bake_definition(cfg, name, ref, derived, root, staging=staging), name)
     if path is None:
         return 1
+    bake = ["docker", "buildx", "bake", "--builder", BUILDER, "--file", str(path)]
+    targets = [platform_target(name, each) for each in cfg.platforms]
+    metadata = path.parent / f"bake-{name}.push.metadata.json"
+    metadata.unlink(missing_ok=True)
+    size = sum(_size(platform_reference(ref, each)) for each in cfg.platforms)
     log.info(f"pushing {ref} for {', '.join(cfg.platforms)}")
     try:
         with build_secrets([cfg, *(dep for _, dep in dependencies(cfg))]):
-            rc = stream(["docker", "buildx", "bake", "--builder", BUILDER, "--file", str(path), name], cwd=str(root))
+            rc = stream([*bake, "--provenance=false",
+                         *(part for each in targets for part in ("--set", f"{each}.output=type=image,push=false")),
+                         "--metadata-file", str(metadata), *targets], cwd=str(root))
+            if rc == 0:
+                try:
+                    made = built_digests(metadata.read_text(encoding="utf-8"), name, cfg.platforms)
+                except OSError:
+                    made = {}
+                if other := digest_mismatches(cfg.platforms, made, read_built(name, ref), "the builder"):
+                    log.error(f"the builder no longer has {ref} as it was built and tested, so nothing was pushed:\n  "
+                              + "\n  ".join(other) + "\n  run `build image` (without `platform:`) and the smoke checks again, "
+                                                     "then release again")
+                    return 1
+                rc = stream([*bake, name], cwd=str(root), timeout=limits.upload(size))
     except BuildSecretMissing as missing_secret:
         log.error(f"{missing_secret}. The push takes the build out of the builder's cache, and builds again what is "
                   f"gone from it")
@@ -3218,8 +3316,10 @@ def _push_platforms(cfg: Image, name: str, root: Path, ref: str, derived: Mappin
         log.error(f"{ref} is published, but not as built: the push rebuilt what the builder's cache no "
                   f"longer held, so the registry now serves images `test:image` never ran.\n  "
                   + "\n  ".join(mismatched)
-                  + "\n  run `build image` (without `platform:`) and the smoke checks again, then release "
-                    "again - the same tag is overwritten with the images that were checked")
+                  + ("\n  the tag of a version stays on what it was first pushed with (si#1460), so release the next version"
+                     if release_task.VERSION.fullmatch(ref.rpartition(":")[2]) else
+                     "\n  run `build image` (without `platform:`) and the smoke checks again, then release "
+                     "again - the same tag is overwritten with the images that were checked"))
         return 1
     log.ok(f"published {ref} for {', '.join(cfg.platforms)}, each found in the registry's index as the "
            f"image the build loaded")

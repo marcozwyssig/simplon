@@ -24,6 +24,7 @@ import starterimage
 import typed
 from conftest import docker_is_usable
 import simplon
+from simplon.adapters import pyvenv
 from simplon.cli import bootstrap
 from simplon.manifest import context
 from simplon.tasks import homebrewformula
@@ -163,6 +164,16 @@ def test_with_python_alone_the_line_sets_up_a_product_whose_launcher_runs(on, ma
     assert "\nnothing left\n" in done.stdout
     assert "?? myctl.sh" in done.stdout and "deploy/" not in done.stdout
     assert "Usage: ./myctl.sh [OPTIONS] COMMAND" in done.stdout
+    assert "?? src/" in done.stdout and "by version" not in done.stdout + done.stderr
+
+
+def test_without_any_pip_the_first_run_takes_the_pinned_one_and_installs_by_checksum(on):
+    done = on("debian-python", f'{NEW} && $LINE | sh && rm "$(command -v apt-get)" && ./myctl.sh help; echo "rc=$?"; '
+                               'ls -A src/python/orchestrator/.venv; src/python/orchestrator/.venv/bin/pip --version')
+
+    assert "\nrc=0\n" in done.stdout and "loading a pinned pip" in done.stderr, done.stdout + done.stderr
+    assert "\n.deps-hashed\n" in done.stdout and ".whl" not in done.stdout
+    assert f"\npip {pyvenv.PIP_WHEEL.split('-')[1]} " in done.stdout
 
 
 def _on_the_daemons_machine(tmp_path: Path, name: str) -> tuple[Path, list[str]]:

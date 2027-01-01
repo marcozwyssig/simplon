@@ -988,6 +988,9 @@ tasks_code typeOf ComponentCode {
   module m_tasks_defaultbranch typeOf Module {
     path = "tasks.defaultbranch"
   }
+  module m_tasks_forkapproval typeOf Module {
+    path = "tasks.forkapproval"
+  }
   module m_tasks_librarycode typeOf Module {
     path = "tasks.librarycode"
   }
@@ -1075,6 +1078,9 @@ tasks_code typeOf ComponentCode {
   module m_tasks_githubrelease typeOf Module {
     path = "tasks.githubrelease"
   }
+  module m_tasks_releasefiles typeOf Module {
+    path = "tasks.releasefiles"
+  }
   module m_tasks_homebrewformula typeOf Module {
     path = "tasks.homebrewformula"
   }
@@ -1146,6 +1152,9 @@ tasks_code typeOf ComponentCode {
   }
   module m_tasks_typecheck typeOf Module {
     path = "tasks.typecheck"
+  }
+  module m_tasks_suiteimage typeOf Module {
+    path = "tasks.suiteimage"
   }
   module m_tasks_unittests typeOf Module {
     path = "tasks.unittests"

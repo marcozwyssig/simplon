@@ -56,7 +56,7 @@ import typer
 import yaml
 
 from simplon.cli import bootstrap
-from simplon.adapters import docker, labinstance
+from simplon.adapters import docker, labinstance, pins
 from simplon.manifest import catalogue as catalogue_mod
 from simplon import cli as simplon_cli
 from simplon.manifest import load as manifest_mod
@@ -597,27 +597,20 @@ def test_the_missing_instance_refusal_the_chapter_quotes_is_the_kernels_own():
         f"{sorted(set(labinstance.InstanceSpec._fields) - set(section))}")
 
 
-def test_the_scaffolder_failure_the_chapter_quotes_is_the_one_the_profile_raises():
-    """`support toolchain <language>` takes one parameter, and every profile's image is a template with a
-    `{version}` nothing can fill. The chapter shows the resulting KeyError; it is raised here, and by
-    every language rather than only this one - which is what makes the row's claim ("it is not a .NET
-    quirk") a measurement instead of an assumption."""
+def test_the_scaffolder_without_a_version_failed_then_and_writes_the_kernels_toolchain_now():
+    """The chapter keeps the failure it met, a template nothing could fill. Since si#345 a language without a version takes the
+    kernel's own image, and the page says so; firn, whose version is the product's alone, still has nothing to fill in."""
     # arrange
     body = _text()
 
-    # act / assert: this chapter's own language
+    # act / assert: the quoted failure, where the template is still all there is
     with pytest.raises(KeyError) as raised:
-        profiles.profile(LANGUAGE)
-    assert f"KeyError: {raised.value}" in body, (
-        f"the chapter does not quote the failure the scaffolder raises ({raised.value})")
+        profiles.profile("firn")
+    assert f"KeyError: {raised.value}" in body
 
-    # assert: and it really is every language the kernel carries, which the page says in as many words
-    ruled = 0
-    for language in profiles.PROFILES:
-        with pytest.raises(KeyError):
-            profiles.profile(language)
-        ruled += 1
-    assert ruled == len(profiles.PROFILES) >= 4
+    # assert: this chapter's language
+    assert profiles.profile(LANGUAGE).image == pins.IMAGES[LANGUAGE]
+    assert f"`support toolchain {LANGUAGE}` without one writes `toolchain: {LANGUAGE}`" in body
     word = sitepages.number_word(len(profiles.PROFILES))
     assert f"all {word} profiles" in body, (
         f"the kernel carries {len(profiles.PROFILES)} profiles: {sorted(profiles.PROFILES)}")

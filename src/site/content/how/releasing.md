@@ -234,8 +234,8 @@ So: documentation changes go out with the next release, and if a documentation f
 to ship it is to cut a release. The kernel derives no workflow that publishes a commit of `main` between
 releases: there is no publish.yml (si#1180), and its manifest form, `ci: { publish: }`, is refused at load.
 
-**The Homebrew formula follows PyPI, and only after it.** `brew install marcozwyssig/tap/simplon` installs
-the kernel on macOS and Linux from the tap `marcozwyssig/homebrew-tap`. Every release job is derived
+**The Homebrew formula follows PyPI, and only after it.** `brew install marcozwyssig/public/simplon` installs
+the kernel on macOS and Linux from the tap `marcozwyssig/homebrew-public`. Every release job is derived
 (si#916): the `pypi` job runs `./simplon.sh release pypi`, which checks that each file in `dist/` was built
 as the tag's version and is the one `test wheel` installed and ran, then uploads it to PyPI by Trusted
 Publishing (`skip-existing: true`) and hands on the `published` record. The `homebrew-tap` job waits for
@@ -273,8 +273,8 @@ digest in them are the released ones. They and the
 pages are one upload, after PyPI has the wheel; a release that is not the newest moves neither.
 
 Before `build docs` writes them, it asks PyPI for the wheel's checksum and ghcr.io for the digest of the tag, and another
-one stops the site: a second whole run of a release builds other files, and PyPI keeps the first wheel, while `release image` moves the tag to the
-new image. So a release that broke off is finished with "Re-run failed jobs".
+one stops the site: a second whole run of a release builds other files, and PyPI keeps the first wheel, as ghcr.io keeps
+[the first image](../manifest/#a-versions-tag-stays). So a release that broke off is finished with "Re-run failed jobs".
 
 A dry run therefore carries the placeholder URL `https://pypi.invalid/dry-run/<wheel>` in the formula, and
 the test is `brew audit --strict` and `brew style` only. Nothing goes to PyPI or the tap. The build (for the
@@ -284,10 +284,10 @@ minutes per release.
 
 The tap is a different repository, so the workflow's own token cannot write to it. `release homebrew-tap`
 declares `token: app`, and the workflow derives a step before it that mints a GitHub App token for
-`marcozwyssig/homebrew-tap` and nothing else. The App is created once by the maintainer: contents
-read/write on `marcozwyssig/homebrew-tap` only, installed on that repository. Its Client ID and private key
-are stored as the repository secrets `HOMEBREW_TAP_CLIENT_ID` and `HOMEBREW_TAP_APP_KEY` in `simplon`; the
-`HOMEBREW_TAP` prefix comes from the repository name. A dry run skips the mint step, but not the check
+`marcozwyssig/homebrew-public` and nothing else. The App is created once by the maintainer: contents
+read/write on `marcozwyssig/homebrew-public` only, installed on that repository. Its Client ID and private key
+are stored as the repository secrets `HOMEBREW_PUBLIC_CLIENT_ID` and `HOMEBREW_PUBLIC_APP_KEY` in `simplon`; the
+`HOMEBREW_PUBLIC` prefix comes from the repository name. A dry run skips the mint step, but not the check
 the derived `release` job runs before the cut (si#574): it is red when either secret is not set, so a dry
 run that is green has both, and the real run cannot stop at the tap after PyPI for want of them.
 
@@ -309,7 +309,7 @@ $ rm -rf dist
 $ pip download simplon==X.Y.Z --no-deps --only-binary :all: -d dist
 $ ./simplon.sh build homebrew-formula --source pypi
 $ ./simplon.sh test homebrew-formula --online true
-$ export GH_APP_TOKEN=...                     # an App token for marcozwyssig/homebrew-tap
+$ export GH_APP_TOKEN=...                     # an App token for marcozwyssig/homebrew-public
 $ ./simplon.sh release homebrew-tap
 ```
 
@@ -319,7 +319,8 @@ its digest back and records it (a `pushed` record). ghcr.io sometimes answers `n
 just sent; the push then copies again, up to a bound for each manifest, and logs every attempt. A refused push
 is red at once. Then the `pin-pr` job runs `./simplon.sh release pin-pr`
 on that record: it runs `src/shell/image/repin.sh` on a branch off `main`, and when the tree changed it pushes
-the branch, dispatches CI on it and opens a pull request that moves `deploy/image/image.pin` to that image
+the branch, dispatches CI on it and opens a pull request that moves `deploy/image/image.pin` to that image, and with
+it the image in which a product's Python tests run (`simplon` in `adapters/pins.py`), which goes out with the next release
 (a tree that already pins it is green and opens nothing). Merge it: until you do, a machine with no python3
 still runs the previous image. The tagged commit cannot pin its own image, because the image does not exist
 yet when the tag is cut.
@@ -460,10 +461,10 @@ What this rests on, measured and assumed apart:
 
 - Measured (by the maintainer, 2026-12-19): the API serves a draft's asset to a Bearer token (200, sha256
   equal) and refuses it without one (404). The token was the maintainer's own.
-- **Assumed:** the release job's `GITHUB_TOKEN` (`contents: write`) reads the draft's asset the same way.
-  The download on the host answers it in the first release. If it cannot, an image check that stands before the publish refuses for lack of an answer and is never green.
-- **Assumed:** publishing the draft keeps the asset's id, so the formula's url keeps working. GitHub
-  documents the id as the asset's identity; nobody has watched it across a publish.
+- Measured (in a release of firn, 2027-01-01): the release job's `GITHUB_TOKEN` (`contents: write`) reads the draft's
+  asset the same way. Where it cannot, an image check that stands before the publish refuses for lack of an answer and is never green.
+- Measured (the same release of firn): publishing the draft keeps the asset's id, so the formula's url keeps
+  working. The published release served the binary under the id the draft had, with the same sha256.
 - **Assumed:** the GitHub App can write to a private tap. This is reasoned from the token the workflow mints
   (one repository, contents: write) and the contents API; it has not been measured on a private repository.
 
@@ -474,7 +475,7 @@ Each order has its own risk:
 
 | `build` and `test` stand | A red formula | Mind |
 | --- | --- | --- |
-| before `release:tag` | stops the release while nothing is public and origin has no tag; a re-run starts clean | Homebrew can stop a release, and the check reads a draft's asset (assumed above) |
+| before `release:tag` | stops the release while nothing is public and origin has no tag; a re-run starts clean | Homebrew can stop a release, and the check reads a draft's asset |
 | between the tag and `release:github-publish` | stops the publish; the tag, and whatever was published before the leaves, is out already | as above; a re-run uploads the assets again under new API urls, and renders the formula again |
 | after `release:github-publish` | the release is out | where the leaves decide, the `release` job is red, the jobs that need it are skipped, and **re-running it is refused**, because the version is published: at `release:github-unpublished`, or at `release:github-draft` where the plan has no such check. So make them `advisory: true` there: a red one is a warning in the run. A tap cannot consume what an advisory leaf made |
 | outside the aggregate, both with `ci: { skip: <why>, cadence: tag }`, and a tap outside it consumes the result | is found after the publish, in the `artifacts` job; `release` stays green | the leaves may decide, and the red job is re-run alone. The jobs that need `artifacts` are skipped with it, the tap among them, so a product that builds other things there holds those back too |
@@ -498,6 +499,49 @@ none. `where: host` needs no asset, so `--dry-run` changes nothing there: it rea
 and says so.
 
 Notice what is not on that list: editing a version number. There is nowhere to edit one.
+
+## The documents and the test report of a release
+
+A GitHub Release that `release:github-publish` publishes carries more than what you attach (si#1476). You find it on the release's page, under
+**Assets**:
+
+| File | What it is | When it is there |
+| --- | --- | --- |
+| `<document>-v1.4.0.pdf` | each PDF `build:documents` rendered, as a file of its own. A PDF in a folder below `pdf/` has the folder in its name: `de-handbook-v1.4.0.pdf` | always, once the product has `build:documents` |
+| `allure-report-v1.4.0.html` | the Allure report of the release's own run, one file that opens in a browser | in a private repository. In any other one only when you ask |
+
+**The report holds what your tests printed.** The redaction knows registered secrets only, and a release shows the file for good. So a public
+repository has to ask for it. When GitHub does not say that the repository is private, it counts as public, and the log says so.
+
+You say yes or no on the command that publishes:
+
+```yaml
+release:
+  tasks:
+    publish:
+      command: "release:github-publish"
+      with: { documents: false, report: true }   # no PDFs; the report in a public repository too. `report: false` is never
+```
+
+In the derived `release.yml`, with nothing written by you:
+
+- **The documents are rendered in the job that publishes, right after the tag is cut in the checkout**, unless your release aggregate has
+  `build documents` itself. In the `release` job nothing is public by then, so a render that fails stops the release early. Documents that
+  need files another command writes go into the aggregate, after that command. With `ci: { skip: <why> }` on `build documents` they are not
+  rendered there.
+- **The report is made right before the publish**, because a published release may take no file later. It covers the tests of that job and of
+  every job before it. A test that runs later, in `artifacts` or a nightly, is named in it as not run before the release was published; the run's own
+  artifact `allure-report` has those of the release's later jobs.
+- **The report stops nothing.** It has a time limit of 20 minutes, or `ci: timeout_minutes:` of your `test:report` if that is longer. Without it the
+  release goes out, and a warning on the run's page says that it is missing. Two things do stop the publish, and the release stays a draft: a PDF that GitHub does not take, and a report
+  of an earlier attempt that may be on the draft and cannot be taken off.
+- **A re-run attaches each file once.** What an earlier attempt left on the draft under the same name is replaced.
+- **A dry run attaches nothing** and names each file it would attach. Where `release:github-publish` stands outside the aggregate its job has no token on a
+  dry run, so there only the documents are rendered.
+
+By hand, the documents are attached when they were rendered in the same start of the launcher, and there is no report. A PDF that an `artifacts:` entry
+with an `asset_name:` already names is not attached twice. The HTML of docToolchain is not attached, and nothing goes to GitHub Pages. A release that
+`release:asset` makes carries what `assets:` names and nothing of this.
 
 ## The commit a release is cut from
 
@@ -715,8 +759,10 @@ deploys what this run's `docs` built, and does not ask. Leave it red: the newer 
 - **The tag was pushed, then the complete test went red** (si#1167). Nothing was published. Re-run the
   failed jobs if the cause was the environment; for a defect, fix it and release the next patch version.
 - **The tag was pushed, then `release:image` failed.** Re-run.
-- **The image was pushed, then the publish failed.** Re-run: the image is rebuilt and pushed again,
-  which costs a full release's runner time. Running only the publish command by hand avoids that.
+- **The image was pushed, then the publish failed.** Where a job of its own builds the image, re-run the failed jobs: they
+  take the same image, and the push finds it there. Where one job builds and pushes, a re-run builds another image, and
+  `release:image` refuses it, because [the version's tag stays](../manifest/#a-versions-tag-stays) (si#1460). Run the publish command
+  alone by hand there, or release the next version.
 - **The jars were uploaded (`release:maven`), then a later step failed.** Re-run: files already in the registry with
   the tested bytes count as done, and only missing ones are uploaded (si#1284).
 - **The default branch moved after the tag was pushed.** Nothing to do about it: the run is on the commit
@@ -760,7 +806,8 @@ nothing:
   with `release/vX.Y`). The push is the claim, and a rehearsal makes none, so origin is asked: a tag
   taken at another commit, or a line branch elsewhere, is red; a tag origin carries at this commit
   already is a push that would change nothing;
-- `release:github-publish`: the draft it would publish, and whether it would mark it "Latest".
+- `release:github-publish`: the draft it would publish, whether it would mark it "Latest", and
+  [the documents and the report](#the-documents-and-the-test-report-of-a-release) it would attach first.
 
 **`release:maven` takes `dry_run` too** (si#1239). Its rehearsal runs every check the upload makes - the
 staged files, and every one of them but the checksums against the bound `test:maven` record - and asks GitHub

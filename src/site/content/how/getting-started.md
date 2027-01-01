@@ -67,8 +67,9 @@ runs `simplon init` in the published image of the same version, by its digest, w
 because the launcher runs in it. pip is the one Python brings; where `python3` on Linux or macOS brings none, the script loads one pip and checks it, too.
 A script that arrived only in part does nothing.
 
-**The launcher of the new product** installs simplon by version at first. `./myctl.sh support launchers` writes the
-[lock](../what-init-wrote/#the-python-packages-by-checksum), and from then on it, too, goes by checksum. Commit it with the rest.
+**The launcher of the new product** goes by the same checksums from its first run on: `init` writes them into the product's
+[lock](../what-init-wrote/#the-python-packages-by-checksum). Commit it with the rest. After a change to `requirements.txt`, a package of
+your own for example, run `./myctl.sh support launchers`, which writes it again.
 
 **Tested** with Python on Linux, macOS and Windows, there with PowerShell 5.1 and 7, and with docker on Linux. Answering questions with `--ask` is tested on Linux, in sh and in PowerShell 7.
 
@@ -89,8 +90,11 @@ With pipx, or with `pip install simplon` in any environment:
 
 With Homebrew, on macOS and Linux:
 
-    brew install marcozwyssig/tap/simplon
+    brew install marcozwyssig/public/simplon
     simplon init myctl --dir .
+
+These ask PyPI for the checksum of simplon itself, which the lock needs. Where PyPI does not answer, `init` writes the product without
+a lock and says so, and `./myctl.sh support launchers` writes it later.
 
 ## 2. The name
 
@@ -125,10 +129,11 @@ setup installs simplon's Claude Code plugin set, and `./myctl.sh support claude 
 with the central working agreements and a region of your own. Remove `claude` from the list to turn
 that off.
 
-Ten files, none of them Python (with docker and no Python there is an eleventh, `deploy/image/image.pin`, which names the
-kernel's image), and one is yours to edit day to day: `myctl.yaml`. The kernel runs the
+Ten files, none of them Python, and one is yours to edit day to day: `myctl.yaml`. The kernel runs the
 product from it; a body of your own is a module you add when you need one ([Growing
-it](../what-init-wrote/#growing-it)). The orchestrator block is a parameter rather than a decree - a product that owns its repository root writes
+it](../what-init-wrote/#growing-it)). Beside the ten stands `src/python/orchestrator/requirements.lock`, the
+checksums of the Python packages, unless `init` said that it could not write it; and with docker and no Python
+`deploy/image/image.pin`, which names the kernel's image. The orchestrator block is a parameter rather than a decree - a product that owns its repository root writes
 `simplon init myctl --dir . --orch-dir orchestrator` instead, and [What `init`
 wrote](../what-init-wrote/#the-orchestrator-block-is-a-parameter) says what moves with it.
 

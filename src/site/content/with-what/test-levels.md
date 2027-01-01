@@ -180,7 +180,8 @@ A pytest suite is the case where the kernel knows the runner. It builds the argv
 directory as the working directory so that its `conftest.py` loads, and writes into the shared results
 tree that the report step later merges and renders.
 
-**That runner is the kernel's own pytest, in a venv on the host**, which is the one thing to know before
+**That runner is the kernel's own pytest, in a venv on the host** (a `test:suite` with `paths:` is the one that runs in
+[simplon's image](../phases/#test)), which is the one thing to know before
 reaching for `suite:` for a level you want in a container. A containerised suite cannot be a `suite:`
 suite at all; it is a `command:` suite, and the section below is what that looks like. The host venv is
 built by the kernel and needs a `python3` that can create one - the suite says so by name when there is
@@ -276,16 +277,17 @@ What is refused, and only when the suite actually runs, because deciding it need
 
 > 'suites.runs.unit.command': 'build unit' pins imag with `with:`, which
 > simplon.tasks.toolchain_run:ToolchainRun does not take (it takes: argv, caches, cwd, env, extra,
-> image, inputs, mounts, network, prepare, tools, workdir)
+> image, inputs, mounts, network, prepare, toolchain, tools, workdir)
 
 That last one is the calling convention in a refusal, and it is the one `simplon.cli._bound` already
 makes: a suite runs a command with what the manifest pinned and nothing else, so a `with:` key naming no
 parameter is refused by name rather than arriving as a `TypeError` three frames down. A parameter the
 body *requires* and no `with:` key pins is refused the same way, pointing at the block to edit -
-`toolchain:run` has none, because every one of its parameters carries a default, so what an unpinned
-`image:` gets instead is the toolchain's own diagnosis:
+`toolchain:run` has none, because every one of its parameters carries a default, so what a command with
+neither `toolchain:` nor `image:` gets instead is the toolchain's own diagnosis:
 
-> build unit: no `image:` - a toolchain command names the image it runs in
+> build unit: no `toolchain:` and no `image:` - a toolchain command names the kernel's toolchain it runs in (cpp, dotnet, java,
+> node, python), or an image
 
 **Read the first two words.** The message names the command a person types, not the coordinate behind
 it, and that is what the suite hands the body: a `toolchain:run` command reads exactly one thing off a CLI
@@ -785,7 +787,7 @@ runs of their own, each with its own report: it holds what ran in that workflow 
 another workflow runs is named with "not in this workflow".
 
 - **All tests in one job:** `test report` is that job's last step, and the artifact is `allure-report`.
-- **Tests in several jobs or matrix cells:** each test job hands its results on as an artifact, also when it is red, and
+- **Tests in several jobs or matrix cells:** each test job hands its results on as one archive, also when it is red, and
   a last job `test-report` makes the one report. It runs also when others failed, on a GitHub-hosted machine if the
   workflow uses one already, else on the product's own. In the release it waits for the jobs that run a test, and no
   job waits for it.
@@ -803,7 +805,7 @@ another workflow runs is named with "not in this workflow".
 **A workflow you write by hand** makes the report with two steps at the end of the job that runs the tests:
 
 ```yaml
-- if: always()
+- if: ${{ always() && steps.checkout.outcome == 'success' }}   # `id: checkout` on the checkout step
   run: ./myproduct.sh test report
 - if: always()
   uses: actions/upload-artifact@v4
@@ -903,6 +905,10 @@ Each suite gets one of:
 - **NO VERDICT** - no report to read: the file is missing, unreadable, or holds no test case, whatever the
   cause (a cancelled run, a killed pytest, a preamble that stopped the suite). Or the report is there and the
   suite's own record beside it is not, or cannot be read.
+- **NOT IN THIS JOB** - a derived workflow tells this step which suites its job runs (`DELIVERY_TEST_HERE`), and this
+  one is not among them and left nothing here: the lab workflow runs it, say, while this is ci.yml. It is named and is no
+  red. A suite the job does run and that left no report stays NO VERDICT, one that left anything is read like any other,
+  and one that no task of the product runs is asked for in every job.
 - **NOT READ** - the suite leaves nothing this command reads: an `impl:` or `command:` suite without
   `results_from:`, or one whose results are in another format (a TRX). Not red, even when every suite is
   one: nothing is missing, and the overall line says NOT READ rather than PASSED.
@@ -928,7 +934,7 @@ GitHub's Checks API, named after the suite (`system`, `acceptance-dataplane`), w
 `GITHUB_TOKEN`: the catalogue gives the command `token: github` and `checks: write`, and the derived job that
 runs it, and no other, carries that scope. PASSED is `success`, FAILED `failure` with the suite's lines of
 the list, INCOMPLETE `failure` as well: tests were not started, and GitHub counts a `neutral` check as passing
-where the check is required. A suite with NO VERDICT or NOT READ gets no check run, and the log says
+where the check is required. A suite with NO VERDICT, NOT IN THIS JOB or NOT READ gets no check run, and the log says
 why: a check run for a suite that never ran would be a verdict without a subject, and the
 third-party reporter this replaces published exactly that, green. A check run GitHub refuses (a token
 without the scope, a fork's pull request) is red: the verdict did not reach the pull request. Without the
@@ -940,14 +946,23 @@ that printed nothing for it would read as "0 failures". The catalogue marks it `
 job runs it last and `if: always()`, beside the report step. It has no cutoff: on a workstation, a report
 an earlier run left is read as this run's.
 
+**A suite it could never read is named before a run** ([simplon#1467](https://github.com/marcozwyssig/simplon/issues/1467)).
+Only `test:suite` writes the record of how a suite ended (and `test:accept`, which runs every suite that way). A product
+that places `test:failures` and runs an entry of `suites: runs:` by a command of its own gets NO VERDICT for it however its
+tests end. `support github workflows` names such an entry, with and without `--check`, and the task to write:
+`{ command: "test:suite", with: { name: "<the entry's name>" } }`. It is a notice, not a refusal: without `test:failures`
+such an entry is a normal one.
+
 **There is no switch that makes a missing report exit 0**, though one was asked for: a product whose own
 reporter always exited 0, because *the verdict belongs to the suite step*. Where that step is red, this red
 is a second one on a run that is red anyway, and costs nothing. Where it is not - the reports never reached
 this step, a suite never ran in this job - this exit code is the only red there is, and a 0 would give "no
 report" and "no failures" one value to everything that reads the exit code. That product had measured the
 text half of the same defect itself: a run cut by its job timeout mid-suite, the suite's report never
-written, and its failure list still saying GREEN because the suites after it were green. It reopens when a
-product measures a run in which NO VERDICT is red for a suite that run was never meant to execute.
+written, and its failure list still saying GREEN because the suites after it were green. A suite the run was never
+meant to execute is another matter, and only a derived workflow can tell it: NOT IN THIS JOB, above
+([simplon#1462](https://github.com/marcozwyssig/simplon/issues/1462)). In a workflow written by hand nothing says which
+suites it runs, so every missing report is red there.
 
 ### A suite whose runner is not pytest: `results_from:`
 

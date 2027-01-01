@@ -136,9 +136,9 @@ rather than compiling a language, and since si#568 `firn-binary`, which builds a
 chapter was measured:
 
 {{< callout type="info" >}}
-The run recorded here predates si#238, which gave every profile a fifth command, `proto` -
-`protoc` and its plugin in an image of its own, generating gRPC stubs into `build/proto/`. The
-scaffolder writes it alongside the ones below; nothing above changes.
+The run recorded here named its version and its image. Since si#345 `support toolchain cpp` needs no version: the commands
+name the kernel's toolchain, `toolchain: cpp`, and a version writes an image of the product's own beside that name. The
+`proto` command of si#238 is gone again.
 {{< /callout >}}
 
 
@@ -210,6 +210,7 @@ scaffolder does its job and writes four commands in the design's own shape:
       compile:
         command: toolchain:run
         with:
+          toolchain: cpp
           image: silkeh/clang:19
           workdir: /src
           argv:

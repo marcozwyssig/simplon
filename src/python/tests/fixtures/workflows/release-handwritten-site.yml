@@ -132,17 +132,17 @@ jobs:
       # expression `secrets.X != ''` hands this step true or false, never the value; it runs on a dry run too.
       - name: 'Check the secrets every `token: app` step needs'
         env:
-          SET_HOMEBREW_TAP_CLIENT_ID: ${{ secrets.HOMEBREW_TAP_CLIENT_ID != '' }}
-          SET_HOMEBREW_TAP_APP_KEY: ${{ secrets.HOMEBREW_TAP_APP_KEY != '' }}
+          SET_HOMEBREW_PUBLIC_CLIENT_ID: ${{ secrets.HOMEBREW_PUBLIC_CLIENT_ID != '' }}
+          SET_HOMEBREW_PUBLIC_APP_KEY: ${{ secrets.HOMEBREW_PUBLIC_APP_KEY != '' }}
         run: |
           missing=""
-          [ "$SET_HOMEBREW_TAP_CLIENT_ID" = true ] || missing="$missing HOMEBREW_TAP_CLIENT_ID"
-          [ "$SET_HOMEBREW_TAP_APP_KEY" = true ] || missing="$missing HOMEBREW_TAP_APP_KEY"
+          [ "$SET_HOMEBREW_PUBLIC_CLIENT_ID" = true ] || missing="$missing HOMEBREW_PUBLIC_CLIENT_ID"
+          [ "$SET_HOMEBREW_PUBLIC_APP_KEY" = true ] || missing="$missing HOMEBREW_PUBLIC_APP_KEY"
           if [ -n "$missing" ]; then
             echo "::error::not set in this repository's Actions secrets:$missing - a \`token: app\` step mints its GitHub App token from them (si#574); store them before releasing"
             exit 1
           fi
-          echo "set: HOMEBREW_TAP_CLIENT_ID HOMEBREW_TAP_APP_KEY"
+          echo "set: HOMEBREW_PUBLIC_CLIENT_ID HOMEBREW_PUBLIC_APP_KEY"
       # si#570: the release aggregate's `ci: emulates:`, registered before anything in the job runs.
       - name: Register emulation for linux/arm64
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
@@ -518,8 +518,8 @@ jobs:
           path: ${{ runner.temp }}
       - run: tar -xf "${{ runner.temp }}/simplon-handoff-simplon-formula-checked.tar"
       # v3.2.0: si#534 - 'release homebrew-tap' declares `token: app`, so this step mints a GitHub App
-      # token for marcozwyssig/homebrew-tap and nothing else, with contents: write, from the secrets HOMEBREW_TAP_CLIENT_ID
-      # and HOMEBREW_TAP_APP_KEY. The leaf below reads it as $GH_APP_TOKEN from its own `env:`; no `run:` line
+      # token for marcozwyssig/homebrew-public and nothing else, with contents: write, from the secrets HOMEBREW_PUBLIC_CLIENT_ID
+      # and HOMEBREW_PUBLIC_APP_KEY. The leaf below reads it as $GH_APP_TOKEN from its own `env:`; no `run:` line
       # carries the token or a secret.
       # This step carries the leaf's `if:`, so a run that skips the leaf mints nothing and needs
       # neither secret.
@@ -527,10 +527,10 @@ jobs:
         if: ${{ !inputs.dry_run }}
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
         with:
-          client-id: ${{ secrets.HOMEBREW_TAP_CLIENT_ID }}
-          private-key: ${{ secrets.HOMEBREW_TAP_APP_KEY }}
+          client-id: ${{ secrets.HOMEBREW_PUBLIC_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_PUBLIC_APP_KEY }}
           owner: marcozwyssig
-          repositories: homebrew-tap
+          repositories: homebrew-public
           permission-contents: write
       - if: ${{ !inputs.dry_run }}
         env:

@@ -789,6 +789,9 @@ def _refuse_chain_member(member: Leaf, chain: str, axis: str) -> None:
                 f"Take `ci: {key}:` off '{member.words}', or take it out of `{chain}`")
     if not member.spec.after_all:  # such a member runs in the main job, never in a cell (`chains`)
         _refuse_publishing_in_cells(member, axis, chain)
+        if axis == "python" and testlevels.in_an_image(member.spec):
+            raise ValueError(f"{said}, and {testlevels.ONE_PYTHON}. Write `image: host` in the `with:` of '{member.words}', or "
+                             f"take it out of `{chain}`")
     if axis == "routes" and ROUTE_VARIABLE in member.spec.ci.env:
         raise ValueError(
             f"{said}, and sets {ROUTE_VARIABLE} in `ci: env:` - a member's env is its own step's and wins over the "
@@ -1862,7 +1865,7 @@ REPORT_JOB_NOTE = (
     "Re-running one failed job runs this one again: it takes that job's new results and the other jobs' old ones, "
     f"which are kept {workflowgen.HANDOFF_RETENTION_DAYS} days.")
 RESULTS_NOTE = ("si#1368: the results of the test levels of this job, for the one report the job `test-report` makes. "
-                "A failed upload is named there and never changes this job's verdict.")
+                "They cross as one archive (si#1479). A failed upload is named there and never changes this job's verdict.")
 
 
 def _levels_of(manifest: Manifest, data: Mapping[str, object], words: Collection[str]) -> tuple[str, ...]:
@@ -1873,6 +1876,17 @@ def _levels_of(manifest: Manifest, data: Mapping[str, object], words: Collection
     gates = {gate.name for gate in cfg.runs} if cfg and everything else set()
     return tuple(entry.slug for entry in runreport.entries(manifest, cfg)
                  if entry.slug in gates or set(entry.words) & set(words))
+
+
+def suites_here(manifest: Manifest, data: Mapping[str, object], words: Collection[str]) -> str:
+    """The entries of `suites:` a job that runs the commands `words` answers for, as `test:failures` is told them (si#1462).
+    One that no task runs is among them everywhere: no other workflow answers for it, so its missing report stays red."""
+    cfg = runreport.suites_of(data)
+    here = _levels_of(manifest, data, words)
+    accepted = any(isinstance(spec, Task) and spec.command == ACCEPT_COMMAND
+                   for members in manifest.tasks.values() for spec in members.values())
+    unrun = {entry.slug for entry in runreport.entries(manifest, cfg) if not entry.words and not accepted}
+    return json.dumps([run.name for run in (cfg.runs if cfg else ()) if run.name in here or run.name in unrun])
 
 
 def reporter(manifest: Manifest) -> "Leaf | None":
@@ -2094,7 +2108,7 @@ def _results_cached(job: workflowschema.Job) -> str:
 
 
 def _results_into_cache(job: workflowschema.Job, key: str, reports: str) -> list[workflowgen.Step]:
-    """`_results_step` for `handoffs: cache`: a failure is a warning, as the upload's is."""
+    """`_results_steps` for `handoffs: cache`: a failure is a warning, as the upload's is."""
     axis = _cell_values(job)[0]
     return workflowgen._steps_of(cachehandoff.send(
         _results_cached(job), f"{reports}/{runreport.HANDINS}", workflow=key, tolerant=True,
@@ -2109,17 +2123,28 @@ def _results_from_cache(jobs: Sequence[workflowschema.Job], reports: str) -> lis
                 cell=cell, into=f"{reports}/{runreport.JOBS}/{job.key}{f'-{cell}' if cell else ''}", tolerant=True))]
 
 
-def _results_step(job: workflowschema.Job, key: str, reports: str) -> workflowgen.Step:
-    """The upload of a test job's hand-ins. The attempt is in the name: an artifact of the attempt before stays, and
-    its name cannot be written twice."""
+PACK_RESULTS_SCRIPT = r"""rm -f -- "$ARCHIVE"
+if [ -d "$RESULTS" ]; then COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$(dirname -- "$RESULTS")" -- "$(basename -- "$RESULTS")"; fi
+"""
+
+
+def _results_steps(job: workflowschema.Job, key: str, reports: str) -> list[workflowgen.Step]:
+    """The upload of a test job's hand-ins, as one archive: a large suite leaves over 100000 files, and
+    actions/upload-artifact ends with `Maximum call stack size exceeded` while it lists that many (si#1479). The attempt
+    is in the name: an artifact of the attempt before stays, and its name cannot be written twice."""
     cell = _cell_values(job)[0]
     name = "-".join((RESULTS_ARTIFACT, key, job.key, *((f"${{{{ matrix.{cell} }}}}",) if cell else ()),
                      "${{ github.run_attempt }}"))
-    return workflowgen.Step(note=textwrap.fill(RESULTS_NOTE, width=95), verbatim={
-        "name": "Hand the test results to the report", "if": "always()", "continue-on-error": True,
-        "uses": workflowgen.UPLOAD_ACTION,
-        "with": {"name": name, "path": f"{reports}/{runreport.HANDINS}/", "if-no-files-found": "warn",
-                 "retention-days": workflowgen.HANDOFF_RETENTION_DAYS}})
+    archive = f"{reports}/{runreport.HANDINS_ARCHIVE}"
+    return [
+        workflowgen.Step(note=textwrap.fill(RESULTS_NOTE, width=95), verbatim={
+            "name": "Pack the test results", "if": "always()", "continue-on-error": True, "shell": "bash",
+            "env": {"RESULTS": f"{reports}/{runreport.HANDINS}", "ARCHIVE": archive}, "run": PACK_RESULTS_SCRIPT}),
+        workflowgen.Step(verbatim={
+            "name": "Hand the test results to the report", "if": "always()", "continue-on-error": True,
+            "uses": workflowgen.UPLOAD_ACTION,
+            "with": {"name": name, "path": archive, "if-no-files-found": "warn", "compression-level": 0,
+                     "retention-days": workflowgen.HANDOFF_RETENTION_DAYS}})]
 
 
 def _download_step(key: str, reports: str) -> workflowgen.Step:
@@ -2545,7 +2570,8 @@ exit "$refused"
 """
 REGISTRY_LOGIN_NOTE = """si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
 ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
-anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository
+anything pulls, and asks ghcr.io for each image named below: those its own commands run, or every pinned one where a
+command of it does not say which it runs (si#1447). So a package that does not grant this repository
 Read is red here, named, with the way out. The token is handed to docker by a credential helper, a script
 of mode 0700 under RUNNER_TEMP on the job's PATH, named in a docker config under RUNNER_TEMP that
 DOCKER_CONFIG points at for the job's later steps only; the runner empties RUNNER_TEMP for every job,
@@ -2751,12 +2777,33 @@ def _registry_login_step(pins: Sequence[str], *, start: bool = False) -> workflo
         "run": REGISTRY_LOGIN_SCRIPT})
 
 
+#: si#1447: the commands that run containers of the image `with: image:` names alone, and give them no docker of their own.
+#: The type gate starts its container without docker's socket (`suiteimage.Box.docker`). `test:typecheck-python` without one runs the kernel's own image or none (si#323), and that one needs no login.
+IN_ITS_IMAGE = frozenset({
+    "toolchain:run", "build:model", "build:model-binary", "build:model-decorate", "build:model-projects", "build:m2-library",
+    "build:editor-binary", "test:asciidoc", "test:manifest-model", "test:model", "test:model-format", "test:model-projects",
+    "test:model-verify", "test:plantuml", "test:typecheck-python", "support:firn-fmt", "support:firn-regions-move", "support:model-migrate"})
+#: And those that start no container with an image of the manifest: they read files, or the machine.
+IN_NO_IMAGE = frozenset({
+    "test:report", "test:failures", "test:kernel-pins", "test:release-notes", "test:stale-branch",
+    "build:acceptance-page", "build:cli-reference", "support:install", "support:sources", "runner:docker-preflight",
+    "runner:disk-preflight", "runner:disk-cleanup"})
+
+
+def _names_its_images(spec: object) -> bool:
+    """Whether the manifest says which images the command `spec` runs (si#1447). Not for a body of the product's own, a
+    suite, and a command that reads a file of the product's naming images (a Dockerfile, a compose file)."""
+    return isinstance(spec, Task) and spec.command in IN_ITS_IMAGE | IN_NO_IMAGE
+
+
 def _login_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job) -> tuple[str, ...]:
     """The images `job`'s registry login asks for (`_logged_in`): `job_pins`, and only the named ones on a platform
-    cell (si#1257) - a runner kind that is one, or a `ci: platforms:` cell (si#1247)."""
+    cell (si#1257) - a runner kind that is one, or a `ci: platforms:` cell (si#1247) - and in a job of which every command
+    says its images (si#1447)."""
     kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
     platform = bool(runners.TABLE[kind].platform or (job.matrix is not None and job.matrix.platform))
-    return job_pins(manifest, data, job, named=platform or job.key == REPORT_JOB)
+    return job_pins(manifest, data, job, named=platform or job.key == REPORT_JOB
+                    or all(_names_its_images(spec) for spec in _specs_of(manifest, job)))
 
 
 def _is_handed_the_model(job: workflowschema.Job) -> bool:
@@ -2810,6 +2857,10 @@ def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, ob
     names (si#1130). No platform cell of a reachable manifest runs such a suite (measured over the ten, 2026-12-17:
     firn's two host aggregates name no image, asbundle's `ci: platforms:` cells pin nothing on ghcr.io); the first
     that pulls a private ghcr.io image none of its leaves names reopens this.
+
+    si#1447: so does a job of which every command says its images: one image that cannot be read is red in the jobs that
+    run it, and says nothing in the others. Where one command does not say (a suite, the product's own body), the job asks
+    for every pin, as si#1130 has it.
 
     si#1334: with a `start_image` every such job has the step (`_registry_step`)."""
     steps = {job.key: None if job.gate is not None or job.merge is not None or job.take_over is not None
@@ -3517,7 +3568,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                 steps += workflowgen.evidence_upload(archive, also)
         elif step.kernel_step == RESULTS_UPLOAD:
             steps += (_results_into_cache(job, key, _reports(data)) if handoffs.declared(data)
-                      else [_results_step(job, key, _reports(data))])
+                      else _results_steps(job, key, _reports(data)))
         elif step.kernel_step == RESULTS_DOWNLOAD:
             steps += (_results_from_cache(testing, _reports(data)) if handoffs.declared(data)
                       else [_download_step(key, _reports(data))])
@@ -3563,6 +3614,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             told = {env.env_name: env.env_value for env in step.env}
             if spec.command == workflowgen.REPORT_COMMAND and not testing:
                 told[runreport.HERE_ENV] = json.dumps(_levels_of(manifest, data, [leaf.words for leaf in leaves]))
+            elif spec.command == FAILURES_COMMAND:
+                told[runreport.HERE_ENV] = suites_here(manifest, data, [leaf.words for leaf in leaves])
             if told:
                 # si#1017: a `token: github` leaf's token and its `env: pass:` secrets; si#1018: its `ci: env:`
                 # literals - all on its own step. `_parameters` reads them too, so a `{ env: }` param may name one.
@@ -3806,8 +3859,13 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     workflow. The derived file stands where the entry stood, or after the declared ones."""
     from simplon.tasks import releasecells, releasepipeline  # they write their trigger with this module's `_on`
     entry = next((workflow for workflow in declared if workflow.key == workflowgen.RELEASE_KEY), None)
-    # si#786: the rollouts a derived release dispatches once it has published.
-    rollouts = [workflow for workflow in declared if workflow.generated and workflow.flow]
+    # An entry of the derived release with a `flow:` is that derivation's to refuse, so it is none of these.
+    flows = [workflow.key for workflow in declared if workflow.generated and workflow.flow
+             and not (workflow is entry and releasepipeline.release_tasks(manifest))]
+    declared = [releasepipeline.started_by_hand(workflow, data) if workflow.key in flows else workflow for workflow in declared]
+    # si#786: the rollouts a derived release dispatches once it has published; not one a person starts whole (si#1469).
+    rollouts = [workflow for workflow in declared if workflow.key in flows
+                and len(workflow.flow) > len(workflowgen.stages_by_hand(workflow, data))]
     # si#1286: or the release per platform, which owns release.yml the same way.
     cells = releasecells.declared(manifest)
     if not releasepipeline.release_tasks(manifest):

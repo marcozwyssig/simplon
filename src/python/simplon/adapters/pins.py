@@ -3,11 +3,13 @@
 A TAG CAN BE MOVED, A COMMIT AND A DIGEST CANNOT. So an action is named by its commit with the version beside it, and an image by
 its digest with the tag beside it. `BY_TAG` names the images that are not, each with its reason.
 
-NOTHING MOVES BY ITSELF. The command `support:pins` (`tasks.pinreport`) says what is newer and changes nothing; a person writes the new
+NOTHING MOVES BY ITSELF, but `simplon`, the kernel's own image: the pull request after a release moves it with
+`deploy/image/image.pin` (`src/shell/image/repin.sh`). The command `support:pins` (`tasks.pinreport`) says what is newer and changes nothing; a person writes the new
 line here. What an action's commit leads to is that action's: `actions/upload-pages-artifact` v3 starts upload-artifact by
 its tag v4, and `pypa/gh-action-pypi-publish` starts its image by a tag that is this commit.
 
-WHAT A PRODUCT NAMES (the image of a toolchain, `site:`, the version of docToolchain) is not here: those are its pins.
+WHAT A PRODUCT NAMES (`image:` of a toolchain, `site:`, the version of docToolchain) is not here: those are its pins. The images
+behind `toolchain: java` and its like are here (si#345): `tasks.profiles.SETTINGS` has the names.
 """
 from __future__ import annotations
 
@@ -50,14 +52,21 @@ IMAGES: Mapping[str, str] = {
     "brew": "ghcr.io/homebrew/brew:7.0.9@sha256:00b643d72ab0ee27c64e3e552d08c66e1bb5272bdf4ed28964e27aa5764f2503",
     "buildkit": "moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea",
     "busybox": "busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092",
+    "cpp": "silkeh/clang:21@sha256:b1c84a041b1816d344bf3b58624e2daffaf3594374c0de2e11ab2f64d1076191",
     "curl": "curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c",
+    "dotnet": "mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60",
     "fedora": "fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5",
     "firn": "ghcr.io/marcozwyssig/firn:v0.32.0",
+    "java": "gradle:9.7.1-jdk25@sha256:e06837018d077ee7f1218e53499425ca7615702ad58856d980c154caa17eb093",
     "mermaid": "minlag/mermaid-cli:11.17.0@sha256:a6fb0574dded4086888b5e38476899c9aff8963196f689f11a0f8fceee588ce1",
     "nexus": "sonatype/nexus3:3.99.2@sha256:a42004464801b1d873efade58fc8b9a974bd2855362b0fd034eed9102a92c94b",
+    "node": "node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216",
     "portainer": "portainer/portainer-ce:2.45.0",
     "postgres": "postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
     "pulumi": "pulumi/pulumi-python:3.284.0@sha256:1f59439005161ae8db0872a199a21674566398d594fc2fe347da949f22df6994",
+    "python": "ghcr.io/astral-sh/uv:0.14.0-python3.14-trixie-slim"
+              "@sha256:e77ac878fd4efce2e1def4c187ce5c96b81ad57ef7a744adb29e668650479e02",
+    "simplon": "ghcr.io/marcozwyssig/simplon:v0.102.0@sha256:38c2a4230c1397712c30a1fafd67bea06c7b740d94b9a5fadd9b0e22c87724ce",
     "traefik": "traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09",
 }
 

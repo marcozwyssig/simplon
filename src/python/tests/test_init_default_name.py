@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+import simplon
+
 from simplon.cli import bootstrap
 from simplon.kernel.run import Result
 
@@ -427,6 +429,8 @@ def test_a_named_run_says_nothing_extra(tmp_path, monkeypatch, capsys):
     # arrange: nothing was defaulted, so there is nothing to announce - a note on every run is noise
     repo = _repo(tmp_path / "labctl")
     monkeypatch.chdir(repo)
+    monkeypatch.setattr(bootstrap.simplon, "__version__", "9.0")  # a release, whose checksum the installer names
+    monkeypatch.setenv(bootstrap.WHEEL_ENV, f"simplon==9.0 --hash=sha256:{'c' * 64}")
 
     # act
     bootstrap.main(["init", "fooctl"])
@@ -515,3 +519,10 @@ def test_os_getcwd_is_what_the_default_reads(tmp_path, monkeypatch):
 
     # act / assert
     assert bootstrap.repository_default(Path(os.getcwd())).name == "labctl"
+
+
+def test_the_version_is_said_and_nothing_is_made(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert bootstrap.main(["--version"]) == 0
+    assert capsys.readouterr().out.strip() == f"simplon {simplon.__version__}"
+    assert list(tmp_path.iterdir()) == []

@@ -183,7 +183,7 @@ def test_a_rollout_to_the_environment_hears_its_sites():
     document["workflows"]["rollout"]["flow"] = [{"to": "prod"}]
     # act / assert
     with pytest.raises(ValueError, match="'prod' has sites, and a command runs on one of them: prod-north, prod-south"):
-        workflowgen._rollout(workflowgen.parse(document)[0], document)
+        workflowgen._rollout(workflowgen.parse(document)[0], document, None)
 
 
 # --- what a site loses by stating a key itself ---------------------------------------------------------------------

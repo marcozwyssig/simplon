@@ -224,7 +224,8 @@ def test_on_windows_the_launcher_is_the_cmd_file_and_the_version_reaches_it_as_c
 
 def test_the_binaries_and_their_smoke_records_cross_into_the_release_and_nothing_host_runs_there(release):
     job = release["jobs"]["release"]
-    fetched = [step["with"]["name"] for step in job["steps"] if "download-artifact" in step.get("uses", "")]
+    fetched = [step["with"]["name"] for step in job["steps"]
+               if "download-artifact" in step.get("uses", "") and "name" in step["with"]]      # si#1476: the results go by a pattern
 
     assert sorted(fetched) == ["app-darwin-arm64", "app-darwin-version", "app-windows-amd64", "app-windows-version"]
     assert not any("native-" in run for run in _runs(job))
@@ -697,6 +698,7 @@ def test_the_comparison_job_runs_after_every_host_job_whatever_they_did_and_noth
 
     assert _needs(job) == ["test-native-macos", "test-native-windows"]
     assert job["if"] == "always()"
+    assert job["continue-on-error"] is True  # si#1471: red where GitHub never starts it, and that says nothing of the release
     assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] == 10
     assert job["permissions"] == {"contents": "read"}
     # No checkout, no launcher, no container to reap: python reads the records and nothing else.

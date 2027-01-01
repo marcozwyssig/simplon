@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Move deploy/image/image.pin to an image that has ALREADY been published and read back (si#313's order:
 # publish first, pin afterwards). Run by `release pin-pr` (the kernel's `release:pin-pr`, si#916) after
-# `release push-image`, and by a person by hand the same way. It edits two lines and nothing else: the
-# reference, and the digest record the file keeps as the second source for that reference.
+# `release push-image`, and by a person by hand the same way. It edits three lines and nothing else: the
+# reference, the digest record the file keeps as the second source for that reference, and the kernel's own
+# name for the same image, `simplon` in adapters/pins.py (si#848: a product's Python tests run in it).
 #
-#   src/shell/image/repin.sh <reference> <digest> [<pin file>]
+#   src/shell/image/repin.sh <reference> <digest> [<pin file> <pins module>]
 #   src/shell/image/repin.sh ghcr.io/marcozwyssig/simplon:v0.27.0 sha256:0123...
 #
 # Exit 0 when the file names <reference>: having changed it, or because it ALREADY named it and nothing
@@ -16,6 +17,7 @@ set -euo pipefail
 ref="${1:-}"
 digest="${2:-}"
 pin="${3:-$(dirname "$0")/../../../deploy/image/image.pin}"
+pins="${4:-$(dirname "$0")/../../python/simplon/adapters/pins.py}"
 
 case "$ref" in
     *:v[0-9]*) ;;
@@ -26,9 +28,19 @@ case "$digest" in
     *) echo "repin: '$digest' is not a sha256 digest" >&2; exit 2 ;;
 esac
 [ -r "$pin" ] || { echo "repin: cannot read $pin" >&2; exit 2; }
+[ "$(grep -c '^    "simplon": "[^"]*",$' "$pins")" = 1 ] || { echo "repin: $pins has no one line for the image \`simplon\`" >&2; exit 2; }
 
 current="$(grep -v '^[[:space:]]*#' "$pin" | grep -v '^[[:space:]]*$' | head -n1 || true)"
+moved="s|^    \"simplon\": \".*|    \"simplon\": \"$ref@$digest\",|"
 if [ "$current" = "$ref" ]; then
+    if ! grep -qF "    \"simplon\": \"$ref@" "$pins"; then
+        tmp="$(mktemp)"
+        sed "$moved" "$pins" > "$tmp"
+        cat "$tmp" > "$pins"
+        rm -f "$tmp"
+        echo "repin: $pin already pins $ref; $pins now names it too"
+        exit 0
+    fi
     echo "repin: $pin already pins $ref; nothing written"
     exit 0
 fi
@@ -54,5 +66,7 @@ awk -v cur="$current" -v ref="$ref" -v rec="#   ${tag}: digest ${digest}" '
         }
     }' "$pin" > "$tmp"
 cat "$tmp" > "$pin"
+sed "$moved" "$pins" > "$tmp"
+cat "$tmp" > "$pins"
 rm -f "$tmp"
 echo "repin: $pin now pins $ref ($digest)"

@@ -179,7 +179,7 @@ def _route(lines: list[str]) -> list[str]:
 def test_the_cmd_launcher_runs_the_probe_on_an_existing_venv_with_a_time_limit(tmp_path):
     # arrange
     lines = _route(_cmd(tmp_path))
-    probe = f'python -c "{bootstrap.VENV_CHECK}" "%VENV%" "%VPY%" "demo" %VENV_CHECK_SECONDS%'
+    probe = f'"%HOST_PYTHON%" -c "{bootstrap.VENV_CHECK}" "%VENV%" "%VPY%" "demo" %VENV_CHECK_SECONDS%'
     # assert: the probe is the rendered constant, it runs twice (before and after the one rebuild),
     # and the first-run gate (no pip.exe yet) still goes straight to the silent build
     assert lines.count(probe) == 2
@@ -190,7 +190,7 @@ def test_the_cmd_launcher_runs_the_probe_on_an_existing_venv_with_a_time_limit(t
 def test_the_cmd_launcher_maps_the_probes_values_without_merging_them(tmp_path):
     # arrange: `if errorlevel N` is "N or more", so the order is the meaning
     lines = _route(_cmd(tmp_path))
-    first = lines.index(f'python -c "{bootstrap.VENV_CHECK}" "%VENV%" "%VPY%" "demo" %VENV_CHECK_SECONDS%')
+    first = lines.index(f'"%HOST_PYTHON%" -c "{bootstrap.VENV_CHECK}" "%VENV%" "%VPY%" "demo" %VENV_CHECK_SECONDS%')
     # assert: 3 (broken) rebuilds; 4 and up, and 1-2 (no verdict, or the probe itself failed) do not
     assert lines[first + 1:first + 5] == ["if errorlevel 4 goto :venv_undecided",
                                           "if errorlevel 3 goto :venv_broken",
@@ -201,7 +201,7 @@ def test_the_cmd_launcher_maps_the_probes_values_without_merging_them(tmp_path):
 def test_the_cmd_launcher_stops_after_one_rebuild_that_did_not_help(tmp_path):
     # arrange
     lines = _route(_cmd(tmp_path))
-    probe = f'python -c "{bootstrap.VENV_CHECK}" "%VENV%" "%VPY%" "demo" %VENV_CHECK_SECONDS%'
+    probe = f'"%HOST_PYTHON%" -c "{bootstrap.VENV_CHECK}" "%VENV%" "%VPY%" "demo" %VENV_CHECK_SECONDS%'
     second = [i for i, line in enumerate(lines) if line == probe][1]
     # assert: after the rebuild there is no way back to the build, only out
     assert lines[second + 1] == "if errorlevel 1 ("
@@ -278,6 +278,22 @@ def test_a_directory_that_could_not_be_removed_ends_the_run(tmp_path):
         assert lines[at + 3:at + 5] == ["exit /b 1", ")"]
 
 
+def test_the_python_of_the_venv_makes_no_venv():
+    """Text only: there is no Windows here. `test_python_lock_e2e` drives the same rule in the shell launcher (si#1430)."""
+    # arrange
+    lines = _route(_cmd(Path()))
+    found = lines.index("for /f \"usebackq delims=\" %%P in (`where python.exe 2^>nul`) do (")
+
+    # assert: every call after it goes to the python found outside, and before each removal the run stops when there is none
+    assert lines[found + 1].startswith('if /i "%%~dpP"=="%VENV%\\Scripts\\" (')
+    assert not [line for line in lines[found:] if line.startswith("python ")]
+    assert len([line for line in lines if line.startswith('"%HOST_PYTHON%" ')]) == 8
+    removed = [i for i, line in enumerate(lines) if line.startswith('del /q "%VENV%')]
+    assert len(removed) == 2
+    for at in removed:
+        assert lines[at - 5] == "if defined ONLY_OWN_PYTHON (" and lines[at - 2:at] == ["exit /b 1", ")"]
+
+
 def test_the_stamp_goes_before_the_directory_on_every_route():
     # act
     lines = [line.strip() for line in bootstrap._render_launcher("demo", "launch.sh.j2", "deploy/orchestrator").splitlines()]
@@ -341,7 +357,8 @@ def test_no_line_of_the_batch_launcher_grows_past_what_cmd_takes():
     # arrange
     own = tuple(f"DEMO_A_RATHER_LONG_NAME_{n}" for n in range(8))
     text = bootstrap._render_launcher("a-product-with-a-long-name", "launch.cmd.j2", "deploy/provision/orchestrator", own)
-    values = {"LAUNCH_ROOT": "C:\\" + "d" * 177, "KERNEL_IMAGE": "ghcr.io/" + "i" * 60 + "@sha256:" + "0" * 64}
+    values = {"LAUNCH_ROOT": "C:\\" + "d" * 177, "KERNEL_IMAGE": "ghcr.io/" + "i" * 60 + "@sha256:" + "0" * 64,
+              "HOST_PYTHON": "C:\\" + "p" * 247 + "\\python.exe"}
 
     def filled(line: str) -> str:
         return re.sub(r"%(\w+)%", lambda name: values.get(name[1], ""), line)
@@ -357,7 +374,7 @@ def test_no_line_of_the_batch_launcher_grows_past_what_cmd_takes():
             to = {"forward": "DOCKER_ENV", "pass": "DOCKER_PASS"}[called[2]]
             values[to] += "".join(f" -e {name}" for name in filled(called[1]).split())
         said = re.fullmatch(r'(?:if .*? )?set "(\w+)=(.*)"', line)
-        if said and "%~" not in line and said[1] not in ("LAUNCH_ROOT", "KERNEL_IMAGE"):
+        if said and "%~" not in line and said[1] not in ("LAUNCH_ROOT", "KERNEL_IMAGE", "HOST_PYTHON"):
             values[said[1]] = filled(said[2])
 
     # assert: the variables were filled in, and there is room left

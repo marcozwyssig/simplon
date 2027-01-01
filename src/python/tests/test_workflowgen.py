@@ -1298,7 +1298,7 @@ def test_the_trigger_is_not_mistaken_for_a_carried_key(manifest):
 
 @pytest.mark.parametrize("key, value", [
     ("name", "Run every test"),
-    ("if", "always()"),
+    ("if", "github.ref == 'refs/heads/main'"),
     ("env", {"CI": "1"}),
     ("continue-on-error", True),
     ("timeout-minutes", 45),
@@ -1658,7 +1658,7 @@ def test_a_product_may_declare_the_nightly_agile_cockpit_actually_has(manifest):
     assert doc["defaults"] == {"run": {"shell": "bash"}}
     assert doc["concurrency"] == {"group": "nightly", "cancel-in-progress": False}
     by_name = {s.get("name"): s for s in doc["jobs"]["system"]["steps"]}
-    assert by_name["Publish the report"]["if"] == "always()"
+    assert by_name["Publish the report"]["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     assert by_name["Publish the report"]["run"] == "exec ./sample.sh test all"
 
     # and the rest of the shape it really has
@@ -2073,7 +2073,7 @@ def test_a_stage_becomes_a_job_that_deploys_what_its_environment_declares(rollou
     Neither declaration carries the other's answer."""
     doc = yaml.safe_load(_rolled(rollout_manifest))
 
-    runs = {name: [s["run"] for s in job["steps"] if "run" in s and not _reaps(s)]
+    runs = {name: [s["run"] for s in job["steps"] if s.get("run", "").startswith("exec ")]
             for name, job in doc["jobs"].items()}
 
     assert runs == {"deploy-test": ["exec ./app.sh deploy up --version latest"],
@@ -2103,16 +2103,15 @@ def test_a_stage_that_needs_a_person_carries_githubs_own_environment(rollout_man
 def test_each_job_names_the_environment_it_deploys_to(rollout_manifest):
     doc = yaml.safe_load(_rolled(rollout_manifest))
 
-    envs = {name: [s["env"] for s in job["steps"] if "env" in s][0] for name, job in doc["jobs"].items()}
+    envs = {name: [s["env"] for s in job["steps"] if "env" in s][-1] for name, job in doc["jobs"].items()}
 
     assert envs["deploy-test"]["DELIVERY_ENVIRONMENT"] == "test"
     assert envs["deploy-prod"]["DELIVERY_ENVIRONMENT"] == "prod"
 
 
 def test_the_version_is_a_literal_and_never_an_interpolated_input(rollout_manifest):
-    """THE REASON THE VERSION LIVES IN THE MATRIX. The obvious alternative is a `workflow_dispatch` input
-    interpolated into the command, which is the classic Actions script injection - in a job holding
-    deployment credentials, written by the kernel itself. Nothing the kernel emits may contain a GitHub
+    """A version declared in the matrix is written out, and one typed for a stage by hand travels through `env:`
+    (si#1469, `test_rollout_stages.py`), since the job holds deployment credentials. Nothing the kernel emits may contain a GitHub
     expression in a `run:` line."""
     text = _rolled(rollout_manifest)
 
@@ -2138,14 +2137,12 @@ def test_a_stage_naming_no_declared_environment_is_refused(rollout_manifest):
     assert "test" in str(exc.value)
 
 
-def test_an_environment_that_does_not_say_what_it_receives_is_refused(rollout_manifest):
-    """The two halves again, from the missing side: the flow said prod is a stage, the matrix said
-    nothing about what prod gets, and the kernel will not pick a version on a product's behalf."""
-    with pytest.raises(ValueError) as exc:
-        _rolled(rollout_manifest, _ROLLOUT_SECTION.replace('deploys: "1.4.0"', 'description: prod'))
+def test_an_environment_that_does_not_say_what_it_receives_is_never_deployed_on_its_own(rollout_manifest):
+    """The two halves again, from the missing side: the flow said prod is a stage, the matrix said nothing about
+    what prod gets, and the kernel will not pick a version on a product's behalf: a person does (si#1469)."""
+    doc = yaml.safe_load(_rolled(rollout_manifest, _ROLLOUT_SECTION.replace('deploys: "1.4.0"', 'description: prod')))
 
-    assert "prod" in str(exc.value)
-    assert "deploys" in str(exc.value)
+    assert doc["jobs"]["deploy-prod"]["if"] == "${{ inputs.environment == 'prod' }}"
 
 
 def test_a_products_own_job_stands_beside_the_rollout(rollout_manifest):
@@ -2268,7 +2265,7 @@ def test_the_cleanup_step_runs_whatever_the_job_decided_and_cannot_turn_it_red(d
     # the product's code, so it must not be able to fail a run that passed
     last = steps[-1]
     assert last["run"] == "exec ./sample.sh support runner disk-cleanup"
-    assert last["if"] == "always()"
+    assert last["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     assert last["continue-on-error"] is True
 
 
@@ -2701,7 +2698,7 @@ def test_every_catalogue_parameter_renders_the_way_the_cli_reads_it(coordinate, 
     reads = _cli_reads_positionally(spec)
     # si#789: a bool is a flag, handed `true` rather than a value
     flags = {p.name for p in signatures.bindable(work.body_of(spec, where="sweep"))
-             if signatures.annotation(p) == "bool"}
+             if signatures.is_flag(p)}
     # si#450: the options of the form a `test:suite` task does not have are on no command line
     assert set(spec.params) - set(reads) == set(testlevels.left_out(spec))
     for key in reads:
@@ -3202,7 +3199,7 @@ def test_every_derived_release_job_ends_with_the_kernels_archive(tmp_path, monke
     report, upload = _release_steps(_release_text(_REPORTING_PRODUCT))[-2:]
 
     # assert
-    assert report == {"if": "always()", "run": "exec ./app.sh test report"}
+    assert report == {"if": "${{ always() && steps.prepare_checkout.outcome == 'success' }}", "run": "exec ./app.sh test report"}
     assert upload == {"uses": workflowgen.UPLOAD_ACTION, "id": "upload_report", "if": "always()", "continue-on-error": True,
                       "with": {"name": "allure-report", "path": "build/reports/*.html",
                                "if-no-files-found": "error", "retention-days": 90}}

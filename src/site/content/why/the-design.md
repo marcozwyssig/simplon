@@ -160,7 +160,7 @@ by the kind of work instead of by the phase it runs in:
 
 | the work | what the bodies shell out to | coordinates |
 |---|---|---|
-| version control | `git`, `gh` | `vcs:commit`, `vcs:push`, `vcs:prune-branches`, `vcs:clean`, `vcs:submodules`, `vcs:maven-pin`, `vcs:auth-scopes`, `support:default-branch`, `release:tag`, `release:check`, `test:release-notes`, `test:stale-branch`, `test:denylist`, `support:sources` |
+| version control | `git`, `gh` | `vcs:commit`, `vcs:push`, `vcs:prune-branches`, `vcs:clean`, `vcs:submodules`, `vcs:maven-pin`, `vcs:auth-scopes`, `support:default-branch`, `support:fork-approval`, `release:tag`, `release:check`, `test:release-notes`, `test:stale-branch`, `test:denylist`, `support:sources` |
 | testing | pytest, mypy, Allure, docker, `brew`, PlantUML and Asciidoctor in their pinned images - and, for `test:walk`, a person at the terminal; nothing at all for `test:kernel-pins`, which only reads two pin files | `test:suite`, `test:accept`, `test:report`, `test:failures`, `test:typecheck-python`, `test:walk`, `test:generated`, `test:image`, `test:image-provenance`, `test:file`, `test:homebrew-formula`, `test:homebrew-binary-formula`, `test:vsix`, `test:maven`, `test:nuget`, `test:kernel-pins`, `test:wheel`, `test:directory`, `test:host-file`, `test:host-gradle`, `test:host-msi`, `test:choco`, `test:plantuml`, `test:asciidoc` |
 | documentation | Hugo, docToolchain, the assembled command line itself, the product's own `.feature` files | `build:site`, `build:documents`, `build:cli-reference`, `build:acceptance-page`, `support:workflows-census` |
 | packaging and publishing | `docker`, `oras`, `gh`, `dotnet`, Gradle on the host (the host's, or pinned by url and sha256 with a GraalVM, for `build:compile`), WiX 3.14 pinned by url and sha256 for `build:msi`, the runner's Chocolatey for `build:choco-pack`, the GitHub API, PyPI, Open VSX | `build:image`, `release:image`, `release:artifact`, `build:library`, `release:library`, `release:asset`, `release:github-unpublished`, `release:github-draft`, `release:github-attach`, `release:github-publish`, `release:notes`, `release:nuget`, `release:maven`, `release:conan`, `build:maven-pack`, `build:nuget-config`, `build:nuget-pack`, `build:nuget-restore`, `build:conan-cache`, `build:fetch`, `build:compile`, `build:msi`, `build:choco-pack`, `build:homebrew-formula`, `build:homebrew-binary-formula`, `build:image-file`, `release:homebrew-tap`, `build:vsix-pack`, `release:open-vsx`, `release:pypi`, `release:pin-pr` |
@@ -297,12 +297,13 @@ A page that only listed the upside would be recommending something it had not us
 Not every tool belongs in one, and the catalogue says so out loud. The type gate's entry ends the other
 way round:
 
-> Type-check the product's Python sources with mypy. Runs in the host venv: no Docker, no lab.
+> Type-check the product's Python sources with mypy. Runs in the host venv: no Docker, no lab. With requirements: in a venv of that file in simplon's image. A uv project uses toolchain:run.
 
 The reason is in what that tool has to see. mypy resolves the product's *installed* dependencies, and
 without them every third-party import degrades into a blanket exception and the gate stops meaning
 anything - so the interpreter it runs under has to be the one the product actually ships against. An
-image would bring a Python of its own, which is precisely the wrong Python. The rule that comes out of
+image alone would bring a Python without them, which is precisely the wrong Python. With `requirements:` the command installs the
+product's file first, and then the image is as good a place as the host (si#323). The rule that comes out of
 the pair: bring the tool in a container when the tool has no opinion about the product's installed set,
 and use the product's own environment when it does.
 

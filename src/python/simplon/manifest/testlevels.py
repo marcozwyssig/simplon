@@ -93,7 +93,22 @@ def runs(data: Mapping[str, object]) -> tuple[Run, ...]:
 
 
 #: What only a `test:suite` over directories of the product takes, and what only one over an entry of `suites:` does.
-OF_PATHS, OF_A_SUITE = ("paths", "requirements", "config", "timeout"), ("name", "binary")
+OF_PATHS, OF_A_SUITE = ("paths", "requirements", "config", "timeout", "image", "network"), ("name", "binary")
+#: `image:` of a command with a Python of its own image, for this machine's Python instead (si#848). No image: it has no tag.
+HOST = "host"
+#: The commands that take their Python from an image, and the parameter with which they do.
+_IN_AN_IMAGE = {SUITE: "paths", "test:typecheck-python": "requirements"}
+
+
+def in_an_image(spec: Task) -> bool:
+    """Whether the task runs Python in a container of an image, and not this machine's (si#848)."""
+    given = {**(spec.ci.params or {}), **(spec.with_ or {})}
+    return _IN_AN_IMAGE.get(spec.command) in given and given.get("image") != HOST
+
+
+#: Why `ci: python:` and a command in an image do not go together.
+ONE_PYTHON = ("every cell of `ci: python:` would run with the one Python of the command's image, and the versions would only be "
+              "the cells' names")
 
 
 def suite_of(spec: Task, name: str) -> str:
@@ -114,6 +129,8 @@ def check_form(spec: Task, where: str, suites: Sequence[str]) -> None:
     """`test:suite` runs an entry of `suites:` or directories of the product. A mixture, half of the second, and an entry that
     is not there would be refused by the first run only. A task that names no entry while there are some is let through:
     `--name` may be typed."""
+    if spec.ci.python and in_an_image(spec):
+        raise ValueError(f"{where}: {ONE_PYTHON}. Write `image: host` beside it to test with each of them, or leave `ci: python:` out")
     if spec.command != SUITE:
         return
     given = {**(spec.ci.params or {}), **(spec.with_ or {})}

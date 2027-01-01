@@ -667,6 +667,36 @@ def test_the_entries_stay_when_a_job_ended_cancelled_in_a_run_that_was_not():
                           "&& !contains(needs.*.result, 'cancelled') }}")
 
 
+def _held(**more):
+    """What the last job asks once `more` is among the jobs of `SPLIT`, or changes one of them."""
+    body = yaml.safe_load(SPLIT)
+    jobs = body["workflows"]["ci"]["jobs"]
+    for name, said in more.items():
+        jobs[name] = {**jobs.get(name, {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}), **said}
+    last = yaml.safe_load(_text(yaml.safe_dump(body, sort_keys=False)))["jobs"][cachehandoff.CLEANUP_JOB]
+    return last["needs"], last["if"]
+
+
+def test_a_job_that_only_reports_does_not_keep_the_entries():
+    """si#1471: GitHub never started one, its budget being used up, and the entries of a good release stayed."""
+    # act
+    needs, asked = _held(says={"continue-on-error": True})
+
+    # assert: still waited for, because it may read what crosses
+    assert needs == ["test", "release", "says"]
+    assert asked == ("${{ !cancelled() && needs.test.result != 'failure' && needs.test.result != 'cancelled' "
+                     "&& needs.release.result != 'failure' && needs.release.result != 'cancelled' }}")
+
+
+@pytest.mark.parametrize("more", [
+    {"release": {"continue-on-error": True}},
+    {"says": {"continue-on-error": True}, "after": {"needs": ["says"]}},
+    {"says": {"continue-on-error": "${{ github.ref != 'x' }}"}}],
+    ids=["it takes an entry", "another job waits for it", "only the run knows"])
+def test_every_other_job_still_keeps_them_for_a_re_run(more):
+    assert _held(**more)[1] == cachehandoff.CLEANUP_IF
+
+
 def test_the_last_job_is_never_the_runs_verdict_however_it_ends():
     # act / assert: a machine that is lost, or a limit that is reached, says nothing about the run
     assert yaml.safe_load(_text())["jobs"][cachehandoff.CLEANUP_JOB]["continue-on-error"] is True
@@ -1141,7 +1171,7 @@ words: 2
 ci:
   test:
     tasks:
-      unit: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt }, unattended: true, ci: { python: ["3.12", "3.13"] } }
+      unit: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt, image: host }, unattended: true, ci: { python: ["3.12", "3.13"] } }
       report: { command: "test:report" }
 """
 
@@ -1225,7 +1255,9 @@ def test_no_derived_file_uses_the_artifact_storage_but_for_what_a_person_downloa
 
     # assert
     assert not any("simplon" in name or name.startswith("app") for name in left), left
-    assert cachehandoff.CLEANUP_JOB in files["release.yml"]["jobs"]
+    last = files["release.yml"]["jobs"][cachehandoff.CLEANUP_JOB]
+    assert "advisory-across-cells" in last["needs"] and "advisory-across-cells" not in last["if"]
+    assert "needs.release.result != 'failure'" in last["if"]
 
 
 def test_the_release_grants_a_nightly_it_calls_what_its_last_job_asks_for(tmp_path):

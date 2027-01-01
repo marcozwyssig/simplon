@@ -107,7 +107,7 @@ def _spelling(annotation: object) -> str | None:
 # The scalar annotations a pinned `with:` value is checked against (si#578). A list is checked for being one
 # (`_takes_a_list`, si#1347). Anything else - an unannotated parameter, a type nobody spelt here - is not checked: a
 # refusal that guesses is worse than none.
-_SCALAR = frozenset({"str", "bool", "int", "float", "str | None"})
+_SCALAR = frozenset({"str", "bool", "int", "float", "str | None", "bool | None"})
 _ARTICLE = {"bool": "a bool", "int": "an int", "float": "a float", "str": "a str", "NoneType": "a null"}
 
 
@@ -145,6 +145,8 @@ def _fits(value: object, want: str) -> bool:
         return value is None or isinstance(value, str)
     if want == "str":
         return isinstance(value, str)
+    if want == "bool | None":
+        return value is None or isinstance(value, bool)
     if want == "bool":
         return isinstance(value, bool)
     if want == "int":
@@ -178,7 +180,7 @@ def check_pinned_types(params: list[Parameter], pinned: Mapping[str, object], *,
         if want.startswith("str"):
             text = str(value).lower() if isinstance(value, bool) else str(value)
             way_out = f'quote it in the manifest: `{name}: "{text}"`'
-        elif want == "bool":
+        elif want.startswith("bool"):
             way_out = "write true or false unquoted"
         else:
             way_out = "write the number unquoted"

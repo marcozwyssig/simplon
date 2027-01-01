@@ -455,7 +455,9 @@ def test_the_pin_moves_only_after_the_publish_and_only_through_a_pull_request():
 def _repin(tmp_path, *args):
     pin = tmp_path / "image.pin"
     pin.write_text(PIN.read_text(encoding="utf-8"), encoding="utf-8")
-    result = subprocess.run(["bash", str(ROOT / "src" / "shell" / "image" / "repin.sh"), *args, str(pin)],
+    pins = tmp_path / "pins.py"   # a copy: `test_suite_image` says what happens to it
+    pins.write_text((ROOT / "src/python/simplon/adapters/pins.py").read_text(encoding="utf-8"), encoding="utf-8")
+    result = subprocess.run(["bash", str(ROOT / "src" / "shell" / "image" / "repin.sh"), *args, str(pin), str(pins)],
                             capture_output=True, text=True)
     return result, pin.read_text(encoding="utf-8")
 
@@ -470,6 +472,21 @@ def test_repin_moves_the_reference_and_appends_the_digest_record(tmp_path):
     lines = text.splitlines()
     record = lines.index("#   v9.9.9: digest sha256:" + "a" * 64)
     assert not lines[record + 1].startswith("#     ")
+
+
+def test_repin_finishes_a_move_that_reached_the_pin_file_alone(tmp_path):
+    # arrange
+    script = ["bash", str(ROOT / "src" / "shell" / "image" / "repin.sh"), "ghcr.io/marcozwyssig/simplon:v9.9.9", "sha256:" + "a" * 64,
+              str(tmp_path / "image.pin"), str(tmp_path / "pins.py")]
+    _repin(tmp_path, *script[2:4])
+    (tmp_path / "pins.py").write_text((ROOT / "src/python/simplon/adapters/pins.py").read_text(encoding="utf-8"), encoding="utf-8")
+
+    # act
+    again = subprocess.run(script, capture_output=True, text=True)
+
+    # assert
+    assert again.returncode == 0, again.stderr
+    assert '    "simplon": "ghcr.io/marcozwyssig/simplon:v9.9.9@sha256:' + "a" * 64 in (tmp_path / "pins.py").read_text(encoding="utf-8")
 
 
 def test_repin_onto_what_is_already_pinned_writes_nothing_and_says_so(tmp_path):

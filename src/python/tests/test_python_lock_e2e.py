@@ -281,16 +281,28 @@ def _with(tools: Path, name: str, text: str) -> str:
     return f"{tools}:{os.environ['PATH']}"
 
 
-def test_a_python_too_old_for_simplon_is_said_and_the_environment_stays(index, few, product):
-    # arrange: another lock is due, and python3 says of itself that it is 3.9
-    _write_lock(product)
-    assert _run(product, "help").returncode == 0
-    _ask(product, "simplon==9.0\naa==2.0\n")
-    _write_lock(product)
-    path = _with(product / "tools", "python3", f"""#!/bin/bash
+def _old_python(tools: Path) -> str:
+    """A PATH on which the first python3 says of itself that it is 3.9."""
+    return _with(tools, "python3", f"""#!/bin/bash
 if [ "$1 $2" = "-I -c" ]; then code=$3; shift 3; exec {shutil.which("python3")} -I -c "import sys; sys.version_info=(3,9,2); $code" "$@"; fi
 exec {shutil.which("python3")} "$@"
 """)
+
+
+def _another_lock_is_due(root):
+    _write_lock(root)
+    assert _run(root, "help").returncode == 0
+    _ask(root, "simplon==9.0\naa==2.0\n")
+    _write_lock(root)
+
+
+@pytest.mark.parametrize("activated", [False, True])
+def test_a_python_too_old_for_simplon_is_said_and_the_environment_stays(index, few, product, activated):
+    # arrange: an activated .venv has a python3 of its own, which is new enough and goes with it (si#1430)
+    _another_lock_is_due(product)
+    path = _old_python(product / "tools")
+    if activated:
+        path = f"{product / BLOCK / '.venv/bin'}:{path}"
 
     # act
     done = _run(product, "help", PATH=path)
@@ -298,6 +310,53 @@ exec {shutil.which("python3")} "$@"
     # assert
     assert done.returncode == 1 and "is 3.9" in done.stderr and "3.11 or newer" in done.stderr
     assert "HERE = '1.0'" in _aa(product).read_text(encoding="utf-8") and _stamps(product) == [".deps-hashed"]
+
+
+@pytest.fixture
+def only_own(product):
+    """A PATH on which the activated .venv has the one python3 there is (si#1430)."""
+    tools = product / "tools"
+    tools.mkdir()
+    for name in ("bash", "dirname", "env", "rm", "mv", "touch", "cat", "tr"):
+        (tools / name).symlink_to(shutil.which(name))
+    return f"{product / BLOCK / '.venv/bin'}:{tools}"
+
+
+def test_an_environment_whose_own_python_is_the_only_one_is_not_removed(index, few, product, only_own):
+    # arrange
+    _another_lock_is_due(product)
+
+    # act
+    done = _run(product, "help", PATH=only_own)
+
+    # assert
+    assert done.returncode == 1 and "the only python3 on PATH is the one in" in done.stderr
+    assert "HERE = '1.0'" in _aa(product).read_text(encoding="utf-8") and _stamps(product) == [".deps-hashed"]
+
+
+def test_an_environment_whose_own_python_is_the_only_one_goes_on_running(index, few, product, only_own):
+    # arrange: the second time the files are newer and the lock is the same, so it is kept
+    _write_lock(product)
+    assert _run(product, "help").returncode == 0
+
+    # act
+    runs = [_run(product, "help", PATH=only_own)]
+    _aged(product, "switched")
+    runs.append(_run(product, "help", PATH=only_own))
+
+    # assert
+    assert [(done.returncode, done.stdout, done.stderr) for done in runs] == [(0, "ran help with aa 1.0\n", "")] * 2
+
+
+def test_an_activated_environment_is_made_again_by_the_python_behind_it(index, few, product):
+    # arrange
+    _another_lock_is_due(product)
+
+    # act
+    done = _run(product, "help", PATH=f"{product / BLOCK / '.venv/bin'}:{os.environ['PATH']}")
+
+    # assert
+    assert (done.returncode, done.stdout, done.stderr) == (0, "ran help with aa 2.0\n", "")
 
 
 def test_an_environment_that_could_not_be_removed_whole_is_due_again(index, few, product):

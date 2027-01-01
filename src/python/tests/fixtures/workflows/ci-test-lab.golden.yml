@@ -491,6 +491,9 @@ jobs:
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # si#1464: read by each step below that starts the launcher whatever ran before it: it runs on this
+        # run's checkout or not at all.
+        id: prepare_checkout
         with:
           fetch-depth: 0
           # si#622: the job's token is not left in .git/config for every step, build and tests
@@ -537,7 +540,7 @@ jobs:
           && steps.prepare_install.outcome == 'success' && steps.leaf_deploy_down.outcome == 'success' && steps.leaf_deploy_up.outcome
           == 'success' && steps.leaf_deploy_seed.outcome == 'success' }}
         run: exec ./netctl.sh test acceptance-dataplane
-      - if: always()
+      - if: ${{ always() && steps.prepare_checkout.outcome == 'success' }}
         env:
           DELIVERY_TEST_HERE: '["test-system", "test-acceptance-dataplane"]'
         run: exec ./netctl.sh test report
@@ -564,6 +567,6 @@ jobs:
           fi
           echo "::warning title=$ARCHIVE was not uploaded::The upload failed; the step above says why. No job reads this file, so the run goes on, and the verdict of the tests is their own steps'."
           echo "\`$ARCHIVE\` is missing: its upload failed, and the log of that step says why. The verdict of the tests is not affected." >> "$GITHUB_STEP_SUMMARY"
-      - if: always()
+      - if: ${{ always() && steps.prepare_checkout.outcome == 'success' }}
         continue-on-error: true
         run: exec ./netctl.sh support runner disk-cleanup
