@@ -49,7 +49,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from simplon.adapters import githubpackages, pins
 from simplon.adapters.github import CI_EVENTS, CI_WORKFLOW
-from simplon.manifest import artifactsection, handoffs, runners, signatures, sources, vsixregistry
+from simplon.manifest import artifactsection, deployment, handoffs, runners, signatures, sources, vsixregistry
 from simplon.manifest import load as manifest_load
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, work, workflowschema
@@ -924,11 +924,11 @@ ROLLOUT_NOTE = """si#786: the rollout starts after the release has published. Gi
 event this run's GITHUB_TOKEN created - the tag push, a GitHub Release - except `workflow_dispatch`
 (GitHub's documentation; si#365 measured a pushed branch starting nothing and a dispatch starting
 CI), so a rollout on `push: tags` or `release: published` would not be started by this release.
-This job dispatches each rollout on the tag instead, after `release` and every job declared beside
-it, so nothing is deployed while a publish is still running or after one failed. A rehearsal skips
+This job dispatches each rollout on the tag instead, after `release`, every job declared beside it and
+every job that publishes an image (si#1495), so nothing is deployed while a publish is still running or after one failed. A rehearsal skips
 it. Its token may start workflows (`actions: write`) and nothing else; no checkout, no container.
-The rollout deploys what its environments' `deploys:` say, not this version. A stage whose environment
-says nothing is started by hand (si#1469), and not from here."""
+The rollout deploys what its environments' `deploys:` say: with `latest` this version (si#1495), else the one
+pinned there. A stage whose environment says nothing is started by hand (si#1469), and not from here."""
 
 #: si#1469: said above the `on:` of a rollout with a stage by hand.
 BY_HAND_NOTE = """si#1469: started by hand for {stages}: Actions, this workflow, Run workflow, with the environment and
@@ -1491,7 +1491,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     tested = _nightly_jobs(nightlies, job)
     later = (*built, *(_after_the_test(later_job, tested) for later_job in (
         *promoted, *_website(manifest, data, entry, job, promoted),
-        *_pages_refresh(manifest, data, entry, job, promoted), *_rollout_dispatch(entry, job, rollouts))))
+        *_pages_refresh(manifest, data, entry, job, promoted), *_rollout_dispatch(
+            entry, job, rollouts, _deployable(manifest, data, (words, spec), entry, promoted)))))
     # si#1193: decided once in `release`, handed to what moves a latest pointer.
     job, later = _newest_handed(job, later)
     return logged_in(workflowschema.Workflow(
@@ -1592,12 +1593,29 @@ def _prepare(manifest: Manifest, platform: str) -> list[workflowschema.Step]:
         for words in manifest.prepare]
 
 
+def _deployable(manifest: Manifest, data: Mapping[str, object], release: tuple[str, ReleaseTask],
+                entry: workflowgen.Workflow | None, promoted: Sequence[workflowschema.Job]
+                ) -> tuple[workflowschema.Job, ...]:
+    """si#1495: the jobs among `promoted` that publish what a deployment fetches: an image, or the artifact `deploy:
+    source:` names. One that says what it takes and takes neither (a marketplace's package) does not hold a rollout,
+    which is the rule `docs` has (si#638). One that does not say is waited for."""
+    kinds = artifactsection.declared(data)
+    fetched = {name for name, each in kinds.items() if each.kind == "image"} | {deployment.source_name(data)}
+    publishing = set()
+    for leaf in _promotions(manifest, release, entry):
+        taken = {name for names in leaf.spec.consumes.values() for name in names}
+        if not taken or taken & fetched:
+            publishing.add(_job_key(leaf))
+    return tuple(job for job in promoted if job.key in publishing)
+
+
 def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschema.Job,
-                      rollouts: Sequence[str]) -> tuple[workflowschema.Job, ...]:
+                      rollouts: Sequence[str], publishing: Sequence[workflowschema.Job] = ()
+                      ) -> tuple[workflowschema.Job, ...]:
     """si#786 (Marco, 2026-12-07, option A): the `rollout` job, or none without a rollout.
 
-    It needs `release` and every job declared beside it, so a rollout starts only after everything the release
-    publishes is out, and not after a publish failed. Skipped on a rehearsal, which publishes nothing. On the
+    It needs `release`, every job declared beside it and every derived job in `publishing` (si#1495), so a rollout
+    starts only after everything it can deploy is out, and not after a publish failed. Skipped on a rehearsal, which publishes nothing. On the
     release's machine (si#1469), which has `gh` for the release's own questions: on a hosted one a private product's
     rollout would wait for the account's minutes. It takes no checkout and starts no container,
     and its token's one scope, `actions: write`, is what `gh workflow run` needs."""
@@ -1605,7 +1623,7 @@ def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschem
         return ()
     return (workflowschema.Job(
         key=ROLLOUT_JOB, runner=replace(release.runner, python=""),
-        needs=(release,), needs_declared=tuple(job.name for job in entry.jobs) if entry is not None else (),
+        needs=(release, *publishing), needs_declared=tuple(job.name for job in entry.jobs) if entry is not None else (),
         condition=_NOT_DRY_RUN, timeout_minutes=ROLLOUT_TIMEOUT_MINUTES, no_checkout=True, starts_no_container=True,
         permission=_permissions({"actions": "write"}), env=(_VERSION_ENV,),
         step=tuple(workflowschema.Step(kernel_step=ROLLOUT_DISPATCH, params=(

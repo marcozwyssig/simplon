@@ -46,6 +46,8 @@ provable at all if the number that went to test is the number that goes to prod.
 """
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from typing import Callable, NamedTuple
 
 from simplon.manifest import context
@@ -158,6 +160,14 @@ def declared() -> Source:
     return source_of(ctx.manifest_data(), ctx.manifest_path.name)
 
 
+def source_name(document: Mapping[str, object]) -> str:
+    """The name of the artifact `deploy: source:` points at, "" where the document names none. It rules on nothing:
+    what is wrong with the section is `source_of`'s to say."""
+    section = document.get(SECTION)
+    source = section.get("source") if isinstance(section, dict) else None
+    return str(source.get(SOURCE_SECTION) or "") if isinstance(source, dict) else ""
+
+
 def source_of(document: dict, where: str) -> Source:
     """The `deploy: source:` of an already-read manifest DOCUMENT, or a refusal naming what is wrong."""
     section = document.get(SECTION)
@@ -205,6 +215,15 @@ def source_of(document: dict, where: str) -> Source:
                   application=application, into=into)
 
 
+def _spellings(version: str) -> tuple[str, ...]:
+    """`version` as written, and a release version also with or without its `v` (si#1495): a run on the tag `v1.4.0`
+    knows the version by that name, and an image's tag is often spelled `1.4.0`."""
+    bare = version.removeprefix("v")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", bare):
+        return (version,)
+    return (version, bare if version != bare else f"v{bare}")
+
+
 def resolve(selector: str, source: Source, *, newest: Callable[[Source], str],
             serves: Callable[[Source, str], bool]) -> Version:
     """`selector` as a concrete version, refusing one the registry does not serve.
@@ -231,7 +250,8 @@ def resolve(selector: str, source: Source, *, newest: Callable[[Source], str],
         return Version(selector=LOCAL, tag="", builds=True)
     if selector == LATEST:
         return Version(selector=LATEST, tag=newest(source), builds=False)
-    if not serves(source, selector):
+    tag = next((tag for tag in _spellings(selector) if serves(source, tag)), "")
+    if not tag:
         # TWO READINGS, ONE ANSWER (si#883): measured 2026-12-13, oras 1.3.4 without credentials answers a
         # private ghcr.io package's existing tag exactly as a missing one (rc 1, `unauthorized`). An
         # operator's host deploying a private product meets that first, so the sentence names both.
@@ -241,4 +261,4 @@ def resolve(selector: str, source: Source, *, newest: Callable[[Source], str],
             f"private package answers both alike; `docker login {source.registry.split('/')[0]}` first). Published "
             f"versions are what `{LATEST}` resolves against; `{LOCAL}` deploys the current code base "
             f"without needing one")
-    return Version(selector=selector, tag=selector, builds=False)
+    return Version(selector=selector, tag=tag, builds=False)

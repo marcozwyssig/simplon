@@ -107,6 +107,19 @@ def test_every_stage_starts_from_an_empty_workspace(flow):
         assert steps[at + 1:at + 3] == [workflowgen.EMPTY_NAME, workflowgen.CHECKOUT_ACTION], name
 
 
+def test_latest_is_the_release_whose_tag_the_run_is_on_and_a_pinned_version_stays():
+    """si#1495: measured on 0.103.0, the rollout of v0.19.1 deployed v0.19.0, the newest the registry had by then."""
+    # act
+    latest = _line(_rollout(_manifest())["jobs"]["deploy-test"], "deploy up")
+    pinned = _line(_rollout(_manifest(environments=ENVIRONMENTS.replace("deploys: latest", "deploys: 1.4.0")))[
+        "jobs"]["deploy-test"], "deploy up")
+
+    # assert: GitHub evaluates it, a tag of a release first
+    assert latest["run"] == 'exec ./app.sh deploy up --version "$ROLLOUT_VERSION"'
+    assert latest["env"]["ROLLOUT_VERSION"] == "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'latest' }}"
+    assert pinned["run"] == "exec ./app.sh deploy up --version 1.4.0" and "ROLLOUT_VERSION" not in pinned["env"]
+
+
 def test_the_typed_version_reaches_the_command_through_env_alone():
     # act
     text = _manifest()

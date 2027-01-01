@@ -37,6 +37,10 @@ have the same name no longer look alike, and the search leaves out each folder's
 **The job that starts a rollout after a release only does that** (si#1489). On a runner of your own it also ran the disk steps, without a checkout: with whatever the last job had
 left in the workspace, or red where there was nothing. `support github workflows` writes the corrected job.
 
+**A rollout delivers the version that was just released** (si#1495). Until now the release could start it while the images were still being published: a stage with `deploys: latest` then
+delivered the version before and was green. Now the rollout waits for every job that publishes an image, and on the tag of a release `latest` is that release. **If you do not tag your images with
+the version, such a stage is red from now on:** tag them, or take `deploys:` out and start the stage by hand. `support github workflows` writes both.
+
 **A job that deploys starts from an empty workspace** (si#1493), as a job that publishes has done since 0.77.0: each stage of a rollout, and any job with an `environment:`. On a runner
 of your own nothing the last job left is there any more. `support github workflows` writes the step.
 

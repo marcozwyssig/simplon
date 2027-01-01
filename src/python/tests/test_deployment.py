@@ -263,3 +263,21 @@ def test_a_server_that_names_a_directory_is_refused_because_it_would_do_nothing(
     # Act / Assert
     with pytest.raises(ValueError, match=r"would do nothing where it is written"):
         deployment.declared()
+
+
+@pytest.mark.parametrize("asked, published, taken", [
+    ("v1.4.0", "v1.4.0", "v1.4.0"), ("v1.4.0", "1.4.0", "1.4.0"), ("1.4.0", "v1.4.0", "v1.4.0")])
+def test_a_release_version_is_found_with_or_without_its_v(asked, published, taken):
+    """si#1495: a run on the tag `v1.4.0` names the version so, and the image may be tagged `1.4.0`."""
+    source = deployment.Source(section="artifacts", name="app", registry="ghcr.io/me", repository="app")
+    found = deployment.resolve(asked, source, newest=lambda _: "", serves=lambda _, tag: tag == published)
+    assert (found.selector, found.tag) == (asked, taken)
+
+
+@pytest.mark.parametrize("asked", ["v1.4.0", "sha-1a2b3c4"])
+def test_a_version_the_registry_has_in_no_spelling_is_refused(asked):
+    source = deployment.Source(section="artifacts", name="app", registry="ghcr.io/me", repository="app")
+    tried = []
+    with pytest.raises(context.TaskRefused, match=f"does not serve '{asked}'"):
+        deployment.resolve(asked, source, newest=lambda _: "", serves=lambda _, tag: tried.append(tag))
+    assert tried == (["v1.4.0", "1.4.0"] if asked == "v1.4.0" else [asked])

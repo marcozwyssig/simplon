@@ -2851,10 +2851,14 @@ is nothing to dispatch from, so a rollout with stages that start on their own wr
 job runs on the machine your release runs on (si#1469).
 
 **Two declarations, because they answer two questions.** The environment says **what** it receives, with
-`deploys:` — `latest` for the newest published version, or a pinned tag. The flow says in **which order**
+`deploys:` — `latest` for the version just released, or a pinned tag. The flow says in **which order**
 environments are reached and which stage a person releases. A staging instance wants the newest
 publication and a production one wants a chosen tag, and that is true however the rollout is triggered;
 putting the version in the flow as well would give one truth two homes.
+
+**`latest` is the release on whose tag the run is** (si#1495), which is how the release starts it. An image is found as `v1.4.0` and as
+`1.4.0`; if the registry has neither, the stage is red. On a branch `latest` is the newest published version. The release starts the
+rollout only after every job that publishes an image is green.
 
 **An environment without `deploys:` is started by hand** (si#1469). The release never starts its stage. A person does,
 under Actions, the rollout workflow, *Run workflow*, with the environment and the version, or on the command line:

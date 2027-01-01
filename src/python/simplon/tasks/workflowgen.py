@@ -72,7 +72,7 @@ from typing import NamedTuple, cast
 
 import yaml
 
-from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, testlevels, treeform, yamlwords
+from simplon.manifest import artifactsection, context, deployment, launcherenv, results, runners, signatures, sources, testlevels, treeform, yamlwords
 from simplon.kernel import log
 from simplon.model import work, workflowschema
 from simplon.adapters import disk, docker, estates, modelstart, pins
@@ -1559,6 +1559,10 @@ ROLLOUT_AUTOMATIC = "every stage with deploys"
 ROLLOUT_VERSION_ENV = "ROLLOUT_VERSION"
 
 ROLLOUT_VERSION_NAME = "The version is a release version"
+#: si#1495: what `deploys: latest` is in a run: on a release's tag that release, else what the registry says is newest.
+ROLLOUT_LATEST = "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'latest' }}"
+ROLLOUT_LATEST_NOTE = """si#1495: on the tag of a release `latest` is that release, not what the registry holds as the newest at
+this moment. An image that is not there makes the stage red. On a branch it is the newest published version."""
 ROLLOUT_VERSION_NOTE = """si#1469: what was typed reaches the shell through `env:` alone (si#488), and nothing below reads it
 before it is known to be a version."""
 
@@ -1835,9 +1839,11 @@ def _stage_steps(workflow: "Workflow", stage: Stage, deploys: str, needs: _Stage
         out += [Step(command=command, modifiers={
             "if": f"${{{{ steps.{ROLLOUT_RUNS_ID}.outputs.runs == 'true' }}}}", "env": env(command)})
             for command in stage.depends_on]
-    typed = {} if deploys else {ROLLOUT_VERSION_ENV: f"${{{{ inputs.{ROLLOUT_VERSION_INPUT} }}}}"}
-    out.append(Step(command="deploy up", params={"version": deploys or EnvValue(ROLLOUT_VERSION_ENV)},
-                    modifiers={"env": {**env("deploy up"), **typed}}))
+    asked = (f"${{{{ inputs.{ROLLOUT_VERSION_INPUT} }}}}" if not deploys else
+             ROLLOUT_LATEST if deploys == deployment.LATEST else "")
+    out.append(Step(command="deploy up", params={"version": EnvValue(ROLLOUT_VERSION_ENV) if asked else deploys},
+                    note=ROLLOUT_LATEST_NOTE if asked == ROLLOUT_LATEST else "",
+                    modifiers={"env": {**env("deploy up"), **({ROLLOUT_VERSION_ENV: asked} if asked else {})}}))
     return tuple(out)
 
 
