@@ -25,7 +25,7 @@ it is the one section held only to existing.
 
 ## 0.104.0
 
-This is M5.6. After the bump, run `support github workflows` and commit it.
+This is M5.6. After the bump, run `support launchers` and `support github workflows` and commit both.
 
 **A job logs in to ghcr.io only if it needs to** (si#1486): if one of its commands names an image there in `with: image:`. **If a command pulls a private image that the manifest
 does not name on it, write `ci: { registry: true }` on that command.** That can be a body of your own, a test suite, or a Dockerfile or compose file. Without the line its job goes red
@@ -36,6 +36,9 @@ have the same name no longer look alike, and the search leaves out each folder's
 
 **The job that starts a rollout after a release only does that** (si#1489). On a runner of your own it also ran the disk steps, without a checkout: with whatever the last job had
 left in the workspace, or red where there was nothing. `support github workflows` writes the corrected job.
+
+**The launcher no longer prints `Broken pipe`** (si#1490). With more than one python3 on the PATH it sometimes did in CI, without any effect on the run. `support launchers` writes the
+corrected one.
 
 **simplon's architecture is on the website as an arc42 document** (si#1418): [its goals, its context, its building blocks and its decisions](../../with-what/architecture/arc42/index.html),
 written from the model in this repository. Nothing in a product changes.

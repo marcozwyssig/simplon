@@ -536,7 +536,8 @@ command -v python3 >/dev/null 2>&1 || {
 # one goes with the venv. Where there is no other it still serves a venv that stays, and `_needs_python` stops before one goes.
 HOST_PYTHON=""
 while IFS= read -r _found; do
-    [ "${_found%/*}" -ef "$VENV/bin" ] || { HOST_PYTHON="$_found"; break; }
+    # No `break`: `type` would still be writing, and say "Broken pipe" where SIGPIPE is ignored, as in CI (si#1490).
+    [ -n "$HOST_PYTHON" ] || [ "${_found%/*}" -ef "$VENV/bin" ] || HOST_PYTHON="$_found"
 done < <(type -ap python3)
 _needs_python() {
     [ -z "$HOST_PYTHON" ] || return 0
