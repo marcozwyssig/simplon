@@ -316,6 +316,43 @@ def test_a_report_of_an_earlier_attempt_does_not_stay_where_none_may_be(api, cap
     assert githubrelease.publish("v1.0.0") == 0 and _names(api) == ["arc42-v1.0.0.pdf"]
 
 
+@pytest.mark.parametrize("seen", ["public", "private"])
+def test_a_report_the_product_attaches_itself_under_that_name_stays_as_it_is(api, product, monkeypatch, seen):
+    # arrange: as `release:github-attach` left it
+    githubrelease.publish("v1.0.0", dry_run=True)
+    api["fail"][("PATCH", "/repos/o/n/releases/")] = 500
+    githubrelease.publish("v1.0.0")
+    api["fail"].clear()
+    api["repo"]["visibility"] = seen
+    before = [each for each in api["assets"] if each["name"].startswith("allure")]
+    (product / "build/release-report/allure.html").write_text("<html>another</html>", encoding="utf-8")
+    _manifest(product, monkeypatch, MANIFEST.replace(
+        "artifacts:\n", 'artifacts:\n  mine: { kind: file, path: mine.html, asset_name: "allure-report-{tag}.html" }\n'))
+
+    # act / assert
+    assert githubrelease.publish("v1.0.0") == 0 and before
+    assert [each for each in api["assets"] if each["name"].startswith("allure")] == before
+
+
+def test_a_pdf_that_is_a_link_is_not_attached(api, product):
+    (product / "elsewhere.pdf").write_text("%PDF-1.7 x", encoding="utf-8")
+    (product / "build/docToolchain/pdf/link.pdf").symlink_to(product / "elsewhere.pdf")
+    assert githubrelease.publish("v1.0.0", report=False) == 0 and _names(api) == ["arc42-v1.0.0.pdf"]
+
+
+def test_an_earlier_report_that_may_be_on_the_draft_is_not_published_as_none(api, product, monkeypatch, capsys):
+    # arrange: an attempt put its report there, and this one can neither replace nor remove it
+    api["fail"][("PATCH", "/repos/o/n/releases/")] = 500
+    githubrelease.publish("v1.0.0")
+    api["fail"].clear()
+    (product / "build/release-report/allure.html").write_text("<html>report 2</html>", encoding="utf-8")
+    api["fail"][("DELETE", "/repos/o/n/releases/assets/")] = 500
+
+    # act / assert
+    assert githubrelease.publish("v1.0.0") == 1 and not _public(api)
+    assert "could not be taken off the draft" in capsys.readouterr().err
+
+
 def test_a_report_that_was_not_made_stops_nothing_and_is_a_warning_on_the_page(api, product, capsys):
     (product / "build/release-report/allure.html").unlink()
     assert githubrelease.publish("v1.0.0") == 0

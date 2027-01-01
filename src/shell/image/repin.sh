@@ -31,7 +31,16 @@ esac
 [ "$(grep -c '^    "simplon": "[^"]*",$' "$pins")" = 1 ] || { echo "repin: $pins has no one line for the image \`simplon\`" >&2; exit 2; }
 
 current="$(grep -v '^[[:space:]]*#' "$pin" | grep -v '^[[:space:]]*$' | head -n1 || true)"
+moved="s|^    \"simplon\": \".*|    \"simplon\": \"$ref@$digest\",|"
 if [ "$current" = "$ref" ]; then
+    if ! grep -qF "    \"simplon\": \"$ref@" "$pins"; then
+        tmp="$(mktemp)"
+        sed "$moved" "$pins" > "$tmp"
+        cat "$tmp" > "$pins"
+        rm -f "$tmp"
+        echo "repin: $pin already pins $ref; $pins now names it too"
+        exit 0
+    fi
     echo "repin: $pin already pins $ref; nothing written"
     exit 0
 fi
@@ -57,7 +66,7 @@ awk -v cur="$current" -v ref="$ref" -v rec="#   ${tag}: digest ${digest}" '
         }
     }' "$pin" > "$tmp"
 cat "$tmp" > "$pin"
-sed "s|^    \"simplon\": \".*|    \"simplon\": \"$ref@$digest\",|" "$pins" > "$tmp"
+sed "$moved" "$pins" > "$tmp"
 cat "$tmp" > "$pins"
 rm -f "$tmp"
 echo "repin: $pin now pins $ref ($digest)"

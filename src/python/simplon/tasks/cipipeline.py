@@ -2778,7 +2778,7 @@ def _registry_login_step(pins: Sequence[str], *, start: bool = False) -> workflo
 
 
 #: si#1447: the commands that run containers of the image `with: image:` names alone, and give them no docker of their own.
-#: `test:typecheck-python` without one runs the kernel's own image or none (si#323), and that one needs no login.
+#: The type gate starts its container without docker's socket (`suiteimage.Box.docker`). `test:typecheck-python` without one runs the kernel's own image or none (si#323), and that one needs no login.
 IN_ITS_IMAGE = frozenset({
     "toolchain:run", "build:model", "build:model-binary", "build:model-decorate", "build:model-projects", "build:m2-library",
     "build:editor-binary", "test:asciidoc", "test:manifest-model", "test:model", "test:model-format", "test:model-projects",

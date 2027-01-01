@@ -397,16 +397,20 @@ ci:
 - **`image: host`** runs them in a venv of this machine's `python3` instead, as up to 0.102.0. Write it for a suite that
   needs a program, a library or a file of this machine, that starts the product's own launcher (the image has a simplon of its own, not the
   version the product pins), that has `ci: python:`, whose cells are this
-  machine's Pythons, or that runs on a GitHub macOS or Windows runner, where there is no docker for Linux containers. **`image: <image>:<tag>`**
+  machine's Pythons, that runs on a GitHub macOS runner, where there is no docker, or that opens unix sockets in its temporary directory,
+  whose path is longer in the image. On Windows `test:suite` with `paths:` runs neither way. The version of `runner: python:` does not reach a suite
+  in the image. **`image: <image>:<tag>`**
   names another image, such as one of the product with a system library; it needs a `python3` with venv and pip, and git where the
   product is a linked worktree's or its tests call git.
 - **`network`** is the docker network the tests reach. Without one they reach none, so that a name somebody else answers for is an
   error and not a result. `bridge` gives them the internet, `host` the ports of this machine. The installs always have a network.
 - **What a test finds in there.** The product at the same path as outside, and what it writes belongs to you. A home and a temporary
   directory of this run, removed after it, whose paths a container the tests start can mount. The variables the launcher hands to its own container
-  (`DELIVERY_*`, `<PRODUCT>_*`, `CI`, the GitHub ones), what the task passes with `env: pass:`, and `PYTEST_ADDOPTS`; no others.
+  (`DELIVERY_*`, `<PRODUCT>_*`, `CI`, the GitHub ones), what the task passes with `env: pass:`, what a suite sets with `ci: env:`, and `PYTEST_ADDOPTS`; no others, so a test that skips without a
+  variable of yours skips here until the task passes it.
   **docker's socket, where you may use it yourself**, as on this machine before: a test that can use it can do what you can do with docker.
-  Not your home, your `pip.conf` or your git configuration; `PIP_*` variables reach the installs, those that name a file here excepted.
+  Not your home, your `pip.conf` or your git configuration; The installs get the proxy variables and `PIP_*`, except one that names a file outside the
+  product. That, a `pip.conf` of this machine, a pytest option with a path outside the product and a `DOCKER_HOST` are warnings in the run.
 - **`paths`** is a list of test roots, relative to the product root. Several roots share one venv and one
   requirements file, which is the shape of a product with a source suite and a tooling suite. When there are several roots, each
   is collected on its own first, because `pytest a b` exits 0 when `b` is empty; a root that collects

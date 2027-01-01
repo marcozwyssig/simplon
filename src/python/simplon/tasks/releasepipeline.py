@@ -2060,6 +2060,7 @@ def _one_report(manifest: Manifest, data: Mapping[str, object],
 
 #: si#1476: the report's own steps in the job that publishes, before the publish: how long fetching the other jobs' results may take.
 REPORT_FETCH_MINUTES = 5
+DOCUMENTS_MINUTES = 30
 CARRIES_DOCUMENTS, CARRIES_REPORT = "release-documents", "release-report"
 CARRIED_NOTES: Mapping[str, str] = {
     CARRIES_DOCUMENTS: """si#1476: the PDFs the GitHub Release carries. Rendered here, before anything is public, so one
@@ -2106,7 +2107,8 @@ def _carrying(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[wor
                      and not spec.ci.skip and spec.unattended is True), None) if asked.get("documents") is not False else None
     if document is not None and not any(isinstance(step.task, Task) and step.task.command == releasefiles.DOCUMENTS
                                         for step in steps[:steps.index(publish)]):
-        made = replace(_leaf_step(document.spec, document.words, where), kernel_step=CARRIES_DOCUMENTS)
+        made = replace(_leaf_step(document.spec, document.words, where), kernel_step=CARRIES_DOCUMENTS,
+                       timeout_minutes=document.spec.ci.timeout_minutes or DOCUMENTS_MINUTES)
         after = max(at for at, step in enumerate(steps) if step.kernel_step in (RELEASE_CUT, RELEASE_STAMP, RELEASE_ON_ORIGIN))
         steps.insert(after + 1, made)
         if _passes_secrets(made) and not any(step.kernel_step == PASS_SECRETS_CHECK for step in steps):

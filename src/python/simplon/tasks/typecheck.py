@@ -292,7 +292,7 @@ def check(config: str = DEFAULT_CONFIG, workdir: str = "", python: str = "", req
     path = unittests.product_file(ctx.root, requirements, "requirements", COORDINATE)
     image = suiteimage.reference(image, "", COORDINATE)
     with contextlib.ExitStack() as held:
-        ready = unittests.provision(ctx.name, ctx.root, path, held, image=image, where=COORDINATE)
+        ready = unittests.provision(ctx.name, ctx.root, path, held, image=image, where=COORDINATE, docker=False)
         return 1 if ready is None else _checked(ctx.root, where, resolved, *ready, f"{requirements}, {image}")
 
 

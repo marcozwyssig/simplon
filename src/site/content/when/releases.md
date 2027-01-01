@@ -29,8 +29,9 @@ This is M5.5. After the bump, run `support launchers` and `support github workfl
 
 **Python tests run in simplon's image** (si#848). A `test:suite` with `paths:` now runs in simplon's own published image, with its Python 3.14, and no longer with the
 python3 of the machine. This happens by itself and needs docker; without docker it is red. The tests reach no network unless the task says `network: bridge`, or another docker
-network. Write `image: host` in the task's `with:` to keep the old way. You need it if the tests use programs or files of the machine, start the product's own launcher, run on
-a macOS or Windows runner of GitHub, or have `ci: python:`: with that, the manifest does not load until it says `image: host`.
+network. **They see only the variables that simplon, the task's `env: pass:` or its `ci: env:` names**: a test that skips without another one now skips, and the run is green. The
+version in `runner: python:` no longer decides. Write `image: host` in the task's `with:` to keep the old way. You need it if the tests use programs or files of the machine, start the
+product's own launcher, run on a macOS runner of GitHub, or have `ci: python:`: with that, the manifest does not load until it says `image: host`.
 
 **A toolchain by name** (si#345). `toolchain:run` takes `toolchain: java` (or cpp, dotnet, node, python) and brings the image. `support toolchain <language>` needs no version any
 more. A new simplon can move the compiler behind a name; write `image:` beside it to keep yours. Commands that already name an `image:` do not change. `support toolchain python
@@ -46,7 +47,7 @@ more. A new simplon can move the compiler behind a name; write `image:` beside i
 **A GitHub Release carries your documents and your test report** (si#1476). `release:github-publish` attaches each PDF that `build:documents` renders, with the version in its name.
 In a private repository it also attaches the Allure report of the release's own run, as one HTML file. In any other repository it does so only if you ask, because the report holds what
 your tests printed. On the command that publishes, write `with: { documents: false }` for no PDFs, `with: { report: true }` for the report in any repository, or `with: { report: false }`
-for never. The release job renders the documents right after the cut; if they need files of another command, put `build documents` after it in your release aggregate. Tested with a
+for never. A dry run says what it would attach. The release job renders the documents right after the cut; if they need files of another command, put `build documents` after it in your release aggregate. Tested with a
 stand-in of GitHub.
 
 **simplon's Homebrew tap has a new name** (si#1483): `brew install marcozwyssig/public/simplon`. If you have it from the old one, move once: `brew uninstall simplon`, `brew untap

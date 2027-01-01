@@ -33,6 +33,9 @@ from pathlib import Path
 from simplon.manifest import context
 from simplon.tasks import typecheck, unittests
 root, what, given = Path(sys.argv[1]), sys.argv[2], json.loads(sys.argv[3])
+if not (root / "demo.yaml").exists():
+    (root / "demo.yaml").write_text('words: 2\\ncommands:\\n  ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\\n'
+                                    'ci: { build: { tasks: { app: { command: ship } } } }\\n')
 context.set_current(context.ProductContext(sys.argv[4], root, root / "demo.yaml"))
 try:
     sys.exit({"suite": unittests.run, "types": typecheck.check}[what](**given))

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,12 @@ def product(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (root / "t" / "test_it.py").write_text("def test_it():\n    pass\n", encoding="utf-8")
     (root / "r.txt").write_text("", encoding="utf-8")
     (root / "mypy.ini").write_text("[mypy]\n", encoding="utf-8")
+    (root / "demo-shop.yaml").write_text("""words: 2
+ci:
+  test:
+    tasks:
+      price: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt }, ci: { env: { LAB_URL: "x" } } }
+""", encoding="utf-8")
     monkeypatch.setenv("DELIVERY_DIR_CACHE", str(tmp_path / "caches"))
     monkeypatch.setattr(context, "_current", context.ProductContext("demo-shop", root, root / "demo-shop.yaml"))
     monkeypatch.delenv(docker.DOCKER_BOOTSTRAP_ENV, raising=False)
@@ -112,7 +119,7 @@ def _box(product: Path) -> suiteimage.Box:
 def test_the_suite_gets_what_it_had_and_no_value_is_on_the_line(product, monkeypatch, lines):
     # arrange
     for name, value in {"DEMO_SHOP_URL": "a-value", "DELIVERY_RUN": "a-value", "PYTEST_ADDOPTS": "a-value", "GH_TOKEN": "a-value",
-                        "DELIVERY_DIST_CACHE": "a-value", "SOMETHING_ELSE": "a-value"}.items():
+                        "LAB_URL": "a-value", "DELIVERY_DIST_CACHE": "a-value", "SOMETHING_ELSE": "a-value"}.items():
         monkeypatch.setenv(name, value)
 
     # act
@@ -121,7 +128,7 @@ def test_the_suite_gets_what_it_had_and_no_value_is_on_the_line(product, monkeyp
     # assert
     (line,) = lines
     given = [line[at + 1] for at, word in enumerate(line) if word == "-e"]
-    assert {"DEMO_SHOP_URL", "DELIVERY_RUN", "PYTEST_ADDOPTS", "GH_TOKEN"} <= set(given)
+    assert {"DEMO_SHOP_URL", "DELIVERY_RUN", "PYTEST_ADDOPTS", "GH_TOKEN", "LAB_URL"} <= set(given)
     assert not {"DELIVERY_DIST_CACHE", "SOMETHING_ELSE"} & set(given) and not [word for word in line if "a-value" in word]
     assert "DELIVERY_ROUTE=inside" in given
     assert line[line.index("--network") + 1] == "none"
@@ -132,6 +139,8 @@ def test_the_install_gets_a_network_and_pips_settings_and_neither_a_token_nor_do
     # arrange
     monkeypatch.setenv("PIP_INDEX_URL", "https://packages.example.org/simple")
     monkeypatch.setenv("PIP_CONFIG_FILE", "/home/somebody/pip.conf")
+    monkeypatch.setenv("PIP_CONSTRAINT", str(product / "c.txt"))
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.org:3128")
     monkeypatch.setenv("GH_TOKEN", "a-value")
 
     # act
@@ -139,8 +148,46 @@ def test_the_install_gets_a_network_and_pips_settings_and_neither_a_token_nor_do
 
     # assert
     (line,) = lines
-    assert "--network" not in line and "PIP_INDEX_URL" in line
+    assert "--network" not in line and {"PIP_INDEX_URL", "PIP_CONSTRAINT", "HTTPS_PROXY"} <= set(line)
     assert not {"PIP_CONFIG_FILE", "GH_TOKEN", "--group-add"} & set(line) and not [word for word in line if "docker.sock" in word]
+
+
+def test_what_only_this_machine_has_is_a_warning_since_the_run_may_be_green_without_it(product, monkeypatch, capfd, tmp_path):
+    # arrange
+    home = tmp_path / "home"
+    (home / ".config/pip").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    for name in [name for name in os.environ if name.startswith("PIP_")] + ["PYTEST_ADDOPTS", "DOCKER_HOST"]:
+        monkeypatch.delenv(name, raising=False)
+
+    # act
+    _box(product).warn_of_what_stays(["-k", "a", f"--junit-xml={product}/build/x.xml"])
+    silent = "".join(capfd.readouterr())
+    (home / ".config/pip/pip.conf").write_text("", encoding="utf-8")
+    monkeypatch.setenv("PIP_CONSTRAINT", "/somewhere/c.txt")
+    monkeypatch.setenv("DOCKER_HOST", "unix:///run/user/1000/docker.sock")
+    _box(product).warn_of_what_stays(["--junit-xml=/tmp/x.xml"])
+    said = "".join(capfd.readouterr())
+
+    # assert
+    assert "pip.conf" not in silent and "outside the product" not in silent and "DOCKER_HOST" not in silent
+    assert "PIP_CONSTRAINT" in said and "~/.config/pip/pip.conf" in said and "--junit-xml=/tmp/x.xml" in said and "DOCKER_HOST" in said
+
+
+def test_a_type_check_gets_no_docker(product, monkeypatch, lines):
+    monkeypatch.setattr(suiteimage, "_socket", lambda: ["-v", "the-socket"])
+    _box(product).run(["x"])
+    replace(_box(product), docker=False).run(["x"])
+    assert ["the-socket" in line for line in lines] == [True, False]
+
+
+def test_a_container_that_did_not_start_ends_the_command_with_that_cause_alone(product, monkeypatch, capfd):
+    from simplon.kernel.run import Result
+    monkeypatch.setattr(docker, "machine_memory", lambda: 0)
+    monkeypatch.setattr(docker, "run_container", lambda line, name, **_: Result(125, "", "network nosuchnet not found"))
+    with pytest.raises(SystemExit):
+        _box(product).run(["/v/bin/python", "-m", "pytest"])
+    assert "network nosuchnet not found" in capfd.readouterr().err
 
 
 def test_what_a_killed_run_left_goes_with_the_next_one_and_a_running_one_keeps_its_own(tmp_path):

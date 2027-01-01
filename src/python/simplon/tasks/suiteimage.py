@@ -12,7 +12,8 @@ results directory and a `docker run -v` of the suite name the same place inside 
 TWO KINDS OF CONTAINER. `install` has a network and pip's settings, and no token. `run` has the network the task names, `none`
 without one, so that a name resolved elsewhere is no answer, and the variables and the docker socket the suite had on this machine.
 
-WHAT DOES NOT CROSS: this machine's programs and libraries, its home and its pip.conf. A suite that needs them says `image: host`.
+WHAT DOES NOT CROSS: this machine's programs and libraries, its home and its pip.conf. A suite that needs them says `image: host`. A
+test may pass or skip for want of one, so what this side can see missing is a warning (`warn_of_what_stays`).
 """
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ from simplon.adapters import docker, host, hostpath, pins
 from simplon.kernel import limits, log
 from simplon.kernel.run import Result, run
 from simplon.manifest import context, launcherenv, testlevels
+from simplon.model.work import Task
 
 HOST = testlevels.HOST
 WAY_OUT = "To run it with this machine's python3 instead, write `image: host` in the task's `with:`"
@@ -40,6 +42,10 @@ _STAYS = frozenset({"DELIVERY_DIST_CACHE", "DELIVERY_REGISTRY_CONFIG", hostpath.
                     "DELIVERY_ROUTE"})
 #: What the suite had from this process beside what the launcher forwards: where the product's own code is, and pytest's options.
 _CROSSES = frozenset({"PYTHONPATH", "PYTEST_ADDOPTS"})
+#: How the install reaches the network from here, as pip on this machine did.
+_PROXIES = tuple(each for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY") for each in (name, name.lower()))
+#: Where pip on this machine keeps settings that hold for every install, such as a package index.
+_PIP_CONF = ("/etc/pip.conf", "~/.pip/pip.conf", "~/.config/pip/pip.conf")
 
 
 def reference(image: str, network: str, where: str) -> str:
@@ -132,14 +138,17 @@ class Box:
     home: Path      # the kernel's venvs of this product
     scratch: Path
     network: str
+    #: Whether what it runs gets docker's socket: a suite does, a type check has no use for it.
+    docker: bool = True
 
     def install(self, argv: list[str]) -> Result:
-        """`argv` with a network, for pip: its settings from the environment but those that name a file here, and a cache."""
-        settings = [name for name, value in os.environ.items() if name.startswith("PIP_") and not value.startswith("/")]
+        """`argv` with a network, for pip: its settings from the environment but those that name a file only this machine has,
+        the proxies, and a cache."""
+        settings = [name for name, value in os.environ.items() if name in _PROXIES or name.startswith("PIP_") and self._there(value)]
         return self._run(argv, network="", options=[*_by_name(settings), "-e", f"PIP_CACHE_DIR={self.home / 'pip'}"])
 
     def run(self, argv: list[str], *, capture: bool = True, cwd: str | None = None, timeout: float | None = None) -> Result:
-        return self._run(argv, network=self.network, options=[*self._environment(), *_socket()], capture=capture, cwd=cwd, timeout=timeout)
+        return self._run(argv, network=self.network, options=[*self._environment(), *(_socket() if self.docker else [])], capture=capture, cwd=cwd, timeout=timeout)
 
     def _run(self, argv: list[str], *, network: str, options: list[str], capture: bool = True, cwd: str | None = None,
              timeout: float | None = None) -> Result:
@@ -150,12 +159,37 @@ class Box:
              "-e", "PYTHONUNBUFFERED=1", *options, "--entrypoint", argv[0], self.image, *argv[1:]],
             name, capture=capture, timeout=timeout)
         if done.rc == 125 and not done.timed_out:
-            log.error(f"{self.where}: docker started no container of {self.image}, so nothing was run{': ' + done.err.strip() if done.err else ''}")
+            # Ends the command: to its callers 125 would be pytest's or mypy's own answer.
+            log.die(f"{self.where}: docker started no container of {self.image}, so nothing was run{': ' + done.err.strip() if done.err else ''}")
         return done
+
+    def _there(self, value: str) -> bool:
+        """Whether the container has the file `value` names; any value that is no absolute path is as good there as here."""
+        return not value.startswith("/") or any(Path(value).is_relative_to(place) for place in self._places())
+
+    def warn_of_what_stays(self, pytest_args: list[str]) -> None:
+        """Name what this machine has, the container does not, and nothing else would report: the run could be green without it."""
+        pip = [name for name, value in sorted(os.environ.items()) if name.startswith("PIP_") and not self._there(value)
+               and name != "PIP_CACHE_DIR"]
+        pip += [each for each in _PIP_CONF if Path(each).expanduser().is_file()]
+        if pip:
+            log.warn(f"{self.where}: the install in {self.image} does not read {', '.join(pip)}, so it may take other packages or "
+                     f"versions than pip on this machine. Put the file into the product, or set what it says as PIP_* variables. {WAY_OUT}")
+        away = [word for word in (*pytest_args, *os.environ.get("PYTEST_ADDOPTS", "").split())
+                if not self._there(word.partition("=")[2] if word.startswith("-") else word)]
+        if away:
+            log.warn(f"{self.where}: {', '.join(away)} names a place outside the product, which the container has not from this machine. "
+                     f"What is written there is gone after the run; name a path in the product")
+        if self.docker and os.environ.get("DOCKER_HOST"):
+            log.warn(f"{self.where}: DOCKER_HOST is set, and the tests get docker through {host.DEFAULT_SOCKET} only, so one that needs "
+                     f"docker may fail or skip. {WAY_OUT}")
+
+    def _places(self) -> tuple[Path, ...]:
+        return self.root, self.root.resolve(), self.home
 
     def _mounts(self) -> list[str]:
         # The root under both of its names where a link leads to it: pytest gets the one, pip the other.
-        places = {str(path): "" for path in (self.root, self.root.resolve(), self.home)}
+        places = {str(path): "" for path in self._places()}
         if (self.root / ".git").is_file():
             # A linked worktree: its history is in the main checkout's `.git`.
             asked = run(["git", "-C", str(self.root), "rev-parse", "--path-format=absolute", "--git-common-dir"])
@@ -164,19 +198,25 @@ class Box:
         return [word for path, mode in places.items() for word in ("-v", f"{hostpath.translate(path)}:{path}{mode}")]
 
     def _environment(self) -> list[str]:
-        """What the launcher's container route forwards too, and what the task passes. By name, so no value is in a command line.
+        """What the launcher's container route forwards too, what the task passes, and what a suite sets in its `ci: env:`. By name, so no value is in a command line.
 
         The kernel's own variables tell one the suite starts where its paths are for the daemon, as the launcher tells this one. A
         launcher the suite starts stays in the container (`inside`), since on the venv route it would rebuild this machine's venv there. It
         then runs the image's simplon and not the product's, so a suite that starts its launcher needs `image: host`."""
         passed = launcherenv.running()
         names = [name for name in os.environ if name not in _STAYS and (
-            name in passed or name in _CROSSES or name.startswith(launcherenv.LAUNCHER_PREFIX)
+            name in passed or name in _CROSSES or name in _set_in_ci() or name.startswith(launcherenv.LAUNCHER_PREFIX)
             or launcherenv.forwarded_anyway(name, self.product))]
         said = {"USER": _user(), "LOGNAME": _user(), "DELIVERY_ROUTE": "inside",
                 hostpath.HOST_ROOT_ENV: hostpath.translate(self.root), hostpath.MOUNT_ROOT_ENV: str(self.root),
                 hostpath.CACHE_HOST_ENV: hostpath.translate(self.scratch), hostpath.CACHE_MOUNT_ENV: str(self.scratch)}
         return [*_by_name(names), *(word for name, value in said.items() for word in ("-e", f"{name}={value}"))]
+
+
+def _set_in_ci() -> set[str]:
+    """The names any `test:suite` of the manifest sets in `ci: env:`: a test that reads one skips without it, and that is green."""
+    return {name for members in context.current().manifest().tasks.values() for spec in members.values()
+            if isinstance(spec, Task) and spec.command == testlevels.SUITE for name in spec.ci.env}
 
 
 def _by_name(names: list[str]) -> list[str]:

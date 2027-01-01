@@ -533,7 +533,8 @@ In the derived `release.yml`, with nothing written by you:
   every job before it. A test that runs later, in `artifacts` or a nightly, is named in it as not run before the release was published; the run's own
   artifact `allure-report` has those of the release's later jobs.
 - **The report stops nothing.** It has a time limit of 20 minutes, or `ci: timeout_minutes:` of your `test:report` if that is longer. Without it the
-  release goes out, and a warning on the run's page says that it is missing. A PDF that GitHub does not take does stop the publish: the release stays a draft.
+  release goes out, and a warning on the run's page says that it is missing. Two things do stop the publish, and the release stays a draft: a PDF that GitHub does not take, and a report
+  of an earlier attempt that may be on the draft and cannot be taken off.
 - **A re-run attaches each file once.** What an earlier attempt left on the draft under the same name is replaced.
 - **A dry run attaches nothing** and names each file it would attach. Where `release:github-publish` stands outside the aggregate its job has no token on a
   dry run, so there only the documents are rendered.

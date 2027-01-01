@@ -261,7 +261,7 @@ def _prune(venv: Path, prefix: str, where: str) -> None:
 
 
 def provision(product: str, root: Path, requirements: Path, held: contextlib.ExitStack, *, image: str,
-              network: str = "none", where: str = COORDINATE) -> tuple[str, Callable[..., Result]] | None:
+              network: str = "none", where: str = COORDINATE, docker: bool = True, pytest_args: Sequence[str] = ()) -> tuple[str, Callable[..., Result]] | None:
     """The interpreter of a venv holding exactly `requirements` (plus pytest), and what runs a line with it: a container of
     `image` (`suiteimage.reference`), or this machine. None after saying why. What the run needs stays in `held`."""
     home, fault = cachedir.prepare(cachedir.root() / product / VENVS.parts[0], where, cachedir.root())
@@ -274,7 +274,8 @@ def provision(product: str, root: Path, requirements: Path, held: contextlib.Exi
     made_of = suiteimage.image_id(image, where)
     if not made_of:
         return None
-    box = suiteimage.Box(where, image, product, root, home, held.enter_context(suiteimage.scratch(home)), network)
+    box = suiteimage.Box(where, image, product, root, home, held.enter_context(suiteimage.scratch(home)), network, docker)
+    box.warn_of_what_stays(list(pytest_args))
     python = _venv(root, requirements, home, held, where, box, made_of)
     return None if python is None else (python, box.run)
 
@@ -377,7 +378,7 @@ def run(paths: Sequence[str] = (), requirements: str = "", config: str = "",
     image = suiteimage.reference(image, network, COORDINATE)
 
     with contextlib.ExitStack() as held:
-        ready = provision(product.name, root, requirements_path, held, image=image, network=network or "none")
+        ready = provision(product.name, root, requirements_path, held, image=image, network=network or "none", pytest_args=extra)
         return 1 if ready is None else _suite(*ready, root, roots, config_args, limit, list(extra))
 
 
