@@ -432,10 +432,14 @@ jobs:
           == 'success' && steps.prepare_disk.outcome == 'success' && steps.leaf_build_wheel.outcome == 'success'
           && steps.leaf_build_image.outcome == 'success' }}
         run: exec ./simplon.sh build installer
+      - id: leaf_build_architecture_document
+        if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
+        run: exec ./simplon.sh build architecture-document
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' && steps.leaf_build_reference.outcome == 'success'
-          && steps.leaf_build_acceptance.outcome == 'success' && steps.leaf_build_installer.outcome == 'success'
-          }}
+          && steps.leaf_build_acceptance.outcome == 'success' && steps.leaf_build_architecture_document.outcome
+          == 'success' && steps.leaf_build_installer.outcome == 'success' }}
         run: exec ./simplon.sh build site
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}

@@ -8,6 +8,10 @@
 // element gets a new random one.
 package simplon.arc42.system
 import cleon.architecturemethods.arc42.metamodel.spec.*
+import cleon.architecturemethods.arc42.metamodel.spec._01_introduction_and_goals.*
+import cleon.architecturemethods.arc42.metamodel.spec._03_system_scope_and_context.*
+import cleon.architecturemethods.arc42.metamodel.spec._03_system_scope_and_context.technical.*
+import cleon.architecturemethods.arc42.metamodel.spec._04_solution_strategy.*
 import cleon.architecturemethods.arc42.metamodel.spec._05_buildingblock_view.*
 import cleon.architecturemethods.arc42.metamodel.spec._05_buildingblock_view.software.*
 import cleon.architecturemethods.arc42.metamodel.spec._05_buildingblock_view.software.architecture_pattern.*
@@ -27,6 +31,85 @@ Simplon typeOf NamedSoftwareArc42Document {
   withToC = true
   languageSettings = LanguageSettings_en
   isEnabled = true
+  _01_introduction_and_goals $x87c743b021244b14a803f60a3b1056e0 typeOf IntroductionAndGoals {
+    isEnabled = true
+    requirementsOverview $x52fa0729f14f4f749ed4b75c3ddbd71a typeOf RequirementsOverview {
+      isEnabled = true
+      descriptions = """Every product has to be built, tested, released, deployed and watched, and every repository has its own way of saying so. simplon gives all of them one command line. A product declares its commands in a manifest; the kernel assembles the command line from it and runs the steps.
+
+It is not a CI system: it has no server and schedules nothing, and a workflow calls the same command as a person. It is not a build system: it gives a step its name and hands it to the toolchain. And it is not a framework: a product's code need not import it."""
+    }
+    qualityGoals $xd08076bb9f8a4265853574c122d3d069 typeOf QualityGoals {
+      isEnabled = true
+      qualityGoals Clear_structure typeOf QualityGoal {
+        name = "Clear structure"
+        descriptions = "The same five verbs in every product, whatever it is written in. Somebody who has worked on one product can operate the next one."
+      }
+      qualityGoals Extensibility typeOf QualityGoal {
+        descriptions = "A new tool or command costs a product a line of its manifest, and the kernel one command."
+      }
+      qualityGoals Reusability typeOf QualityGoal {
+        descriptions = "What needs no product knowledge is written once and reaches every product."
+      }
+      qualityGoals Usability typeOf QualityGoal {
+        descriptions = "A run says which phase it is in, what is happening in it, and what went wrong."
+      }
+    }
+  }
+  _03_system_scope_and_context $xa7f9d6085fdb40daafe4d8e4e6b64db1 typeOf SystemScopeAndContext {
+    isEnabled = true
+    technicalContext $x986503f051504060bfd68e59044c791c typeOf TechnicalContext {
+      isEnabled = true
+      externalSystems Product typeOf ExternalSystem {
+        descriptions = "The repository that is delivered. It holds the manifest, the launcher and its own sources, and it pins the version of simplon."
+        depends typeOf AbstractComponentDependency {
+          cmp = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.cli
+        }
+      }
+      externalSystems Container_engine typeOf ExternalSystem {
+        name = "Container engine"
+        descriptions = "Docker. Nearly every tool runs in a container from a pinned image."
+      }
+      externalSystems Container_registry typeOf ExternalSystem {
+        name = "Container registry"
+        descriptions = "Gives the images of the tools and takes the images and packages of a product."
+      }
+      externalSystems Package_registries typeOf ExternalSystem {
+        name = "Package registries"
+        descriptions = "Gives simplon itself and takes the packages a product publishes, such as PyPI, NuGet and Maven."
+      }
+      externalSystems GitHub typeOf ExternalSystem {
+        descriptions = "Runs the workflows that simplon writes, keeps the releases, and answers for the state of a run or a pull request."
+      }
+      externalSystems Deployment_targets typeOf ExternalSystem {
+        name = "Deployment targets"
+        descriptions = "Where a product runs: a container host on its own, behind Portainer, or a lab."
+      }
+    }
+  }
+  _04_solution_strategy $xc5bbdeee6d26496cb2a65bb9ef3866b6 typeOf SolutionStrategy {
+    isEnabled = true
+    solutionStrategyForQualityGoal $x863eb746aa704b5e9b5f9681ffaa2a6c typeOf SolutionStrategyForQualityGoal {
+      isEnabled = true
+      qualityGoal = Simplon$x87c743b021244b14a803f60a3b1056e0$xd08076bb9f8a4265853574c122d3d069.Clear_structure
+      descriptions = "The platform declares the groups and the commands, and a product's commands are merged onto that tree, so a product cannot invent a group of its own. The code is a microkernel, and a test holds every import to its layers."
+    }
+    solutionStrategyForQualityGoal $x5780c72f782b472bb2b47fc1db2357bf typeOf SolutionStrategyForQualityGoal {
+      isEnabled = true
+      qualityGoal = Simplon$x87c743b021244b14a803f60a3b1056e0$xd08076bb9f8a4265853574c122d3d069.Extensibility
+      descriptions = "A tool stands behind a command that a coordinate names. Commands are plug-ins: one is added or removed without a change to the core. A product adds its own as a function that a line of its manifest names."
+    }
+    solutionStrategyForQualityGoal $x1b92b9b8fe844e5694e5fe951d3bb48e typeOf SolutionStrategyForQualityGoal {
+      isEnabled = true
+      qualityGoal = Simplon$x87c743b021244b14a803f60a3b1056e0$xd08076bb9f8a4265853574c122d3d069.Reusability
+      descriptions = "The mechanism is the kernel's and the data is the product's: the manifest is the only way from one to the other. A change reaches a product as a new version of the kernel it pins."
+    }
+    solutionStrategyForQualityGoal $xb18d08e92c0548a9bb579b4f68073150 typeOf SolutionStrategyForQualityGoal {
+      isEnabled = true
+      qualityGoal = Simplon$x87c743b021244b14a803f60a3b1056e0$xd08076bb9f8a4265853574c122d3d069.Usability
+      descriptions = "Every command runs as a step with a name, a log and a verdict. An outcome that cannot tell \"nothing to do\" from \"failed\" is a defect. What runs in CI is the command a person types."
+    }
+  }
   _05_buildingblock_view $x0a167e2995f421009263cc5d787dd23a typeOf BuildingBlockViewSoftware {
     isEnabled = true
     // The blocks and what each may use. The test reads the pairs and holds them to the imports.
@@ -52,6 +135,21 @@ Simplon typeOf NamedSoftwareArc42Document {
       components adapters typeOf ComponentByTemplate {
         componentTemplate = Microkernel.Adapter
         descriptions = "The tools and platforms a command drives: docker, oras, a registry, a lab, a proxy."
+        depends typeOf AbstractComponentDependency {
+          cmp = Simplon$xa7f9d6085fdb40daafe4d8e4e6b64db1$x986503f051504060bfd68e59044c791c.Container_engine
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = Simplon$xa7f9d6085fdb40daafe4d8e4e6b64db1$x986503f051504060bfd68e59044c791c.Container_registry
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = Simplon$xa7f9d6085fdb40daafe4d8e4e6b64db1$x986503f051504060bfd68e59044c791c.Package_registries
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = Simplon$xa7f9d6085fdb40daafe4d8e4e6b64db1$x986503f051504060bfd68e59044c791c.GitHub
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = Simplon$xa7f9d6085fdb40daafe4d8e4e6b64db1$x986503f051504060bfd68e59044c791c.Deployment_targets
+        }
         depends typeOf AbstractComponentDependency {
           cmp = kernel
         }
@@ -158,6 +256,9 @@ Simplon typeOf NamedSoftwareArc42Document {
   // Generated by `build architecture-decorate`, from the bindings of the delivery model: a task with a bound port is a filter,
   // a bound artifact is a pipe.
   _06_runtime_view $xcbdaae8d31eab2f2a97af2a4d47dd3b1 typeOf PipelineView {
+    isEnabled = true
+    // cleon-firn's document writes neither filters nor pipes yet (cleon-firn#239), so the text says where they are listed.
+    descriptions = "simplon builds, tests and releases itself with a pipeline of its own commands. A command is a filter and an artifact is the pipe between two of them. link:../[The architecture page] lists both, and the modules of each building block."
     pipes $x1b82594611e64b9a8084d980fe48d5f2 typeOf ArtifactPipe {
       artifact = product.simplon.simplon.dist
     }
@@ -166,6 +267,9 @@ Simplon typeOf NamedSoftwareArc42Document {
     }
     pipes $x957672c046b74b1385dfc9bcaff69651 typeOf ArtifactPipe {
       artifact = product.simplon.simplon.acceptance-page
+    }
+    pipes $x36ae6d08b77a42b79b4a528932557bd4 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.architecture-document
     }
     pipes $x6bd7a7ee63e848c48cf445fd4f7f0913 typeOf ArtifactPipe {
       artifact = product.simplon.simplon.kernel
@@ -233,6 +337,9 @@ Simplon typeOf NamedSoftwareArc42Document {
     filters $xd8ce12e6e9b542718986052a5c99ac91 typeOf TaskFilter {
       task = product.simplon.simplon.build.acceptance
     }
+    filters $xd95cdcb6bfb045d6bf77a2218fe2d34b typeOf TaskFilter {
+      task = product.simplon.simplon.build.architecture-document
+    }
     filters $x084811f8f7f04d10b75315d4ee938aa5 typeOf TaskFilter {
       task = product.simplon.simplon.build.image
     }
@@ -278,7 +385,6 @@ Simplon typeOf NamedSoftwareArc42Document {
     filters $xd1fd7af7c2294fe395566a481e06678c typeOf TaskFilter {
       task = product.simplon.simplon.release.notes
     }
-    isEnabled = true
     runtimePattern = PipesAndFilters
   }
   _07_deployment_view $x7d1c5e0a94b24c7f8a36f0c2b1e4d901 typeOf DeploymentView {
@@ -399,7 +505,7 @@ Simplon typeOf NamedSoftwareArc42Document {
         }
         criteria $xc81e5f0294b74a6db3270d9ae4861f57 typeOf TaskCriterion {
           text = "What is shipped can be built."
-          succeeds = product.simplon.simplon.build.wheel, product.simplon.simplon.build.image, product.simplon.simplon.build.m2-library, product.simplon.simplon.build.reference, product.simplon.simplon.build.acceptance, product.simplon.simplon.build.installer, product.simplon.simplon.build.site
+          succeeds = product.simplon.simplon.build.wheel, product.simplon.simplon.build.image, product.simplon.simplon.build.m2-library, product.simplon.simplon.build.reference, product.simplon.simplon.build.acceptance, product.simplon.simplon.build.architecture-document, product.simplon.simplon.build.installer, product.simplon.simplon.build.site
         }
       }
       qualityGates ReleaseIsPublished typeOf QualityGate {
@@ -424,6 +530,7 @@ Simplon typeOf NamedSoftwareArc42Document {
     // Every reader of the manifest asks `ProductContext`, a product's own code at import included, and there is no
     // layer above it by then that could have registered a way to start firn.
     decisions x_the_start_from_a_model typeOf Exception {
+      name = "The start from a model"
       isEnabled = true
       importer = manifest_code.m_manifest_context
       imported = adapters_code.m_adapters_modelstart

@@ -37,6 +37,9 @@ have the same name no longer look alike, and the search leaves out each folder's
 **The job that starts a rollout after a release only does that** (si#1489). On a runner of your own it also ran the disk steps, without a checkout: with whatever the last job had
 left in the workspace, or red where there was nothing. `support github workflows` writes the corrected job.
 
+**simplon's architecture is on the website as an arc42 document** (si#1418): [its goals, its context, its building blocks and its decisions](../../with-what/architecture/arc42/index.html),
+written from the model in this repository. Nothing in a product changes.
+
 simplon's own launcher runs the image of 0.103.0 (#1488).
 
 ## 0.103.0

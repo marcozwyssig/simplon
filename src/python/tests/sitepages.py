@@ -138,9 +138,9 @@ def url_dir(page: Path) -> Path:
 
     `with-what/phases.md` is served at `with-what/phases/`, so `../rules/` written on it means
     `with-what/rules/` and not `rules/`. A section index is its own directory, so `what/_index.md` is
-    served at `what/` and resolves one level higher than its siblings.
+    served at `what/` and resolves one level higher than its siblings. So is a page in a directory of its own, `index.md`.
     """
-    return page.parent if page.name == "_index.md" else page.parent / page.stem
+    return page.parent if page.name in ("_index.md", "index.md") else page.parent / page.stem
 
 
 def without_code(text: str) -> str:
@@ -247,7 +247,8 @@ def resolve(link: Link) -> Path | None:
     for candidate in (resolved.with_suffix(".md"), resolved / "_index.md"):
         if candidate.is_file() or candidate in promised:
             return candidate
-    return None
+    static = CONTENT.parent.resolve() / "static" / resolved.relative_to(CONTENT.resolve())
+    return static if static in generated_files() else None
 
 
 def fragment_of(link: Link) -> str:
@@ -256,6 +257,19 @@ def fragment_of(link: Link) -> str:
 
 
 # --- the pages that are generated rather than written ----------------------------------------------------
+
+
+@functools.lru_cache(maxsize=1)
+def generated_files() -> frozenset[Path]:
+    """The files a command writes below `src/site/static/`, which Hugo serves as they are (si#1418): each is the `path:` of
+    an artifact that a command `produces:`. Read from the manifest for the reason `generated_pages` gives."""
+    data = ownmanifest.document()
+    static = CONTENT.parent.resolve() / "static"
+    parsed = manifest_mod.load(ownmanifest.TEXT, catalogue=catalogue_mod.load())
+    made = {name for members in parsed.tasks.values() for spec in members.values() if isinstance(spec, work.Task)
+            for names in spec.produces.values() for name in names}
+    paths = {(ROOT / str(data["artifacts"][name]["path"])).resolve() for name in made if "path" in data["artifacts"][name]}
+    return frozenset(path for path in paths if path.is_relative_to(static))
 
 
 @functools.lru_cache(maxsize=1)
