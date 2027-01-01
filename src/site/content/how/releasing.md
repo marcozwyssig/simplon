@@ -461,8 +461,8 @@ What this rests on, measured and assumed apart:
 
 - Measured (by the maintainer, 2026-12-19): the API serves a draft's asset to a Bearer token (200, sha256
   equal) and refuses it without one (404). The token was the maintainer's own.
-- **Assumed:** the release job's `GITHUB_TOKEN` (`contents: write`) reads the draft's asset the same way.
-  The download on the host answers it in the first release. If it cannot, an image check that stands before the publish refuses for lack of an answer and is never green.
+- Measured (in a release of firn, 2027-01-01): the release job's `GITHUB_TOKEN` (`contents: write`) reads the draft's
+  asset the same way. Where it cannot, an image check that stands before the publish refuses for lack of an answer and is never green.
 - **Assumed:** publishing the draft keeps the asset's id, so the formula's url keeps working. GitHub
   documents the id as the asset's identity; nobody has watched it across a publish.
 - **Assumed:** the GitHub App can write to a private tap. This is reasoned from the token the workflow mints
@@ -475,7 +475,7 @@ Each order has its own risk:
 
 | `build` and `test` stand | A red formula | Mind |
 | --- | --- | --- |
-| before `release:tag` | stops the release while nothing is public and origin has no tag; a re-run starts clean | Homebrew can stop a release, and the check reads a draft's asset (assumed above) |
+| before `release:tag` | stops the release while nothing is public and origin has no tag; a re-run starts clean | Homebrew can stop a release, and the check reads a draft's asset |
 | between the tag and `release:github-publish` | stops the publish; the tag, and whatever was published before the leaves, is out already | as above; a re-run uploads the assets again under new API urls, and renders the formula again |
 | after `release:github-publish` | the release is out | where the leaves decide, the `release` job is red, the jobs that need it are skipped, and **re-running it is refused**, because the version is published: at `release:github-unpublished`, or at `release:github-draft` where the plan has no such check. So make them `advisory: true` there: a red one is a warning in the run. A tap cannot consume what an advisory leaf made |
 | outside the aggregate, both with `ci: { skip: <why>, cadence: tag }`, and a tap outside it consumes the result | is found after the publish, in the `artifacts` job; `release` stays green | the leaves may decide, and the red job is re-run alone. The jobs that need `artifacts` are skipped with it, the tap among them, so a product that builds other things there holds those back too |
