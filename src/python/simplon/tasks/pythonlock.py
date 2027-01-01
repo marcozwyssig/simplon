@@ -2,7 +2,8 @@
 
 A PERSON OR A BOT EDITS `requirements.txt`, and `support launchers` writes the lock beside it; the launcher installs by
 it (`launchers.LOCKED`). Its head names every file it was written from with a digest, so a pin that moved without it is
-seen by the launcher before pip runs, and by `support launchers --check`. A file that still fits is left alone, without
+seen by the launcher before pip runs, and by `support launchers --check`. The first one is `simplon init`'s (`first`). A file
+that still fits is left alone, without
 the network: writing it again would move every package that released something since.
 
 PIP RESOLVES, and nothing else has to be installed. It resolves for another platform (`--platform`,
@@ -29,6 +30,7 @@ import tomllib
 import zipfile
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from importlib.resources import files as packaged
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -380,6 +382,22 @@ def render(product: str, root: Path, block: Path) -> str:
         body.append(f"{package[0]}=={package[1]}{f' ; {only}' if only else ''} \\")
         body.append(" \\\n".join(f"    --hash=sha256:{each}" for each in sorted(filter(None, sums))))
     return _sealed(_head(product, block, asked.files), "\n".join(body) + "\n")
+
+
+def carried() -> str:
+    """The entries of everything this simplon needs to run, which its wheel carries for the installer (si#1458)."""
+    return packaged("simplon").joinpath("install.lock").read_text(encoding="utf-8")
+
+
+def first(product: str, block: Path, wheel: str) -> str:
+    """The lock of a product `simplon init` just wrote (si#1459), without pip and the network. `wheel` is simplon's own line,
+    `simplon==<version> --hash=sha256:<sum>`, since no wheel can carry its own checksum. `support launchers` leaves this
+    lock alone until requirements.txt asks for something else."""
+    options, _, packages = carried().partition("\n\n")
+    entries = [*re.split(r"\n(?=\S)", packages.rstrip("\n")), wheel.replace(" --hash=", " \\\n    --hash=")]
+    head = [line for line in options.splitlines() if not line.startswith("#") or line.startswith("# not for ")]
+    body = [*head, "", *sorted(entries, key=lambda entry: entry.partition("==")[0])]
+    return _sealed(_head(product, block, [block / REQUIREMENTS]), "\n".join(body) + "\n")
 
 
 def bring_up_to_date(product: str, root: Path, orch_dir: str, *, check: bool, typed: str) -> int:

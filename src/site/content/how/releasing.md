@@ -273,8 +273,8 @@ digest in them are the released ones. They and the
 pages are one upload, after PyPI has the wheel; a release that is not the newest moves neither.
 
 Before `build docs` writes them, it asks PyPI for the wheel's checksum and ghcr.io for the digest of the tag, and another
-one stops the site: a second whole run of a release builds other files, and PyPI keeps the first wheel, while `release image` moves the tag to the
-new image. So a release that broke off is finished with "Re-run failed jobs".
+one stops the site: a second whole run of a release builds other files, and PyPI keeps the first wheel, as ghcr.io keeps
+[the first image](../manifest/#a-versions-tag-stays). So a release that broke off is finished with "Re-run failed jobs".
 
 A dry run therefore carries the placeholder URL `https://pypi.invalid/dry-run/<wheel>` in the formula, and
 the test is `brew audit --strict` and `brew style` only. Nothing goes to PyPI or the tap. The build (for the
@@ -715,8 +715,10 @@ deploys what this run's `docs` built, and does not ask. Leave it red: the newer 
 - **The tag was pushed, then the complete test went red** (si#1167). Nothing was published. Re-run the
   failed jobs if the cause was the environment; for a defect, fix it and release the next patch version.
 - **The tag was pushed, then `release:image` failed.** Re-run.
-- **The image was pushed, then the publish failed.** Re-run: the image is rebuilt and pushed again,
-  which costs a full release's runner time. Running only the publish command by hand avoids that.
+- **The image was pushed, then the publish failed.** Where a job of its own builds the image, re-run the failed jobs: they
+  take the same image, and the push finds it there. Where one job builds and pushes, a re-run builds another image, and
+  `release:image` refuses it, because [the version's tag stays](../manifest/#a-versions-tag-stays) (si#1460). Run the publish command
+  alone by hand there, or release the next version.
 - **The jars were uploaded (`release:maven`), then a later step failed.** Re-run: files already in the registry with
   the tested bytes count as done, and only missing ones are uploaded (si#1284).
 - **The default branch moved after the tag was pushed.** Nothing to do about it: the run is on the commit

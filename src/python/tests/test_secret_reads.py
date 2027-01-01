@@ -400,6 +400,7 @@ PLAIN: dict[str, str] = {
     "PORTAINER_ENDPOINT_ID": "Portainer's endpoint number",
     "PORTAINER_STACK": "a stack name",
     "PORTAINER_URL": "the URL half, plain by `portainer.target_roles`",
+    "SIMPLON_WHEEL": "simplon's version and the public sha256 of its wheel, from the installer",
     "RELEASE_TAG_TOKEN": "si#1170: the release job's decision which token cuts the tag, `app` or `github`; a word",
     "RELEASE_NEWEST": "si#1193: the release job's decision whether the version is the newest release, `true` or "
                       "`false`; a word",

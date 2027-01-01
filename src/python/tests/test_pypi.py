@@ -2,6 +2,7 @@
 import json
 import threading
 import time
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -126,3 +127,18 @@ def test_the_wait_for_an_upload_ends(index, monkeypatch):
     with pytest.raises(pypi.NotListed, match="is not listed on"):
         pypi.files("simplon", "9.9", index=index, uploaded=True)
     assert sum(slept) == 300
+
+
+def test_once_does_not_ask_again(monkeypatch):
+    # arrange
+    asked = []
+
+    def silent(url, timeout):
+        asked.append(url)
+        raise urllib.error.URLError(ConnectionRefusedError("refused"))
+    monkeypatch.setattr(pypi.urllib.request, "urlopen", silent)
+
+    # act / assert
+    with pytest.raises(pypi.PyPIError, match="refused"):
+        pypi.files("simplon", "1.0", once=True)
+    assert len(asked) == 1

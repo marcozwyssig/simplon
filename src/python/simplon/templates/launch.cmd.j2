@@ -294,17 +294,33 @@ if errorlevel 1 (
     exit /b 1
 )
 
+rem THE python THAT MAKES THE VENV IS THE FIRST ONE OUTSIDE IT (si#1430): an activated venv has its own first on PATH, and that
+rem one goes with the venv. Where there is no other it still serves a venv that stays, and nothing is removed. Asked for
+rem python.exe, since `where python` also names a file that cmd.exe does not run; without any, `python` is what cmd.exe finds.
+set "HOST_PYTHON="
+set "ONLY_OWN_PYTHON="
+for /f "usebackq delims=" %%P in (`where python.exe 2^>nul`) do (
+    if /i "%%~dpP"=="%VENV%\Scripts\" ( set "ONLY_OWN_PYTHON=1" ) else if not defined HOST_PYTHON set "HOST_PYTHON=%%P"
+)
+if defined HOST_PYTHON set "ONLY_OWN_PYTHON="
+if not defined HOST_PYTHON set "HOST_PYTHON=python"
+
 rem WITH A LOCK THE INSTALL STARTS FROM NO VENV (si#1403), so that what stands in it is what the lock names. Asked
 rem first, as on the container route above: {{ hashed }} keeps the venv, 0 makes room, all else ends the run and touches nothing.
 if exist "%LOCK%" (
-    python -c "{{ deps_due }}" "%VENV%" "%REQ%" "%LOCK%" || (
+    "%HOST_PYTHON%" -c "{{ deps_due }}" "%VENV%" "%REQ%" "%LOCK%" || (
         set "LAUNCH_ROOM=1"
-        python -I -c "{{ locked }}" "" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" "%VENV%" || (
+        "%HOST_PYTHON%" -I -c "{{ locked }}" "" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" "%VENV%" || (
             if errorlevel {{ hashed_and_one }} exit /b 1
             if not errorlevel {{ hashed }} exit /b 1
             set "LAUNCH_ROOM="
         )
         if defined LAUNCH_ROOM (
+            if defined ONLY_OWN_PYTHON (
+                >&2 echo {{ product }}: %VENV% has to be made again, and the only python on PATH is the one in it, so nothing was removed.
+                >&2 echo {{ product }}: Put the python of this machine on PATH and run again.
+                exit /b 1
+            )
             del /q "%VENV%\.deps-hashed" 2>nul
             if exist "%VENV%" rmdir /s /q "%VENV%"
             if exist "%VENV%" (
@@ -334,7 +350,7 @@ rem `rmdir` first so nothing half-built survives the rebuild - that takes the st
 rem it, which is what forces the fresh dependency install afterwards.
 set "VENV_CHECK_SECONDS=120"
 if not exist "%VPIP%" goto :venv_build
-python -c "{{ venv_check }}" "%VENV%" "%VPY%" "{{ product }}" %VENV_CHECK_SECONDS%
+"%HOST_PYTHON%" -c "{{ venv_check }}" "%VENV%" "%VPY%" "{{ product }}" %VENV_CHECK_SECONDS%
 if errorlevel 4 goto :venv_undecided
 if errorlevel 3 goto :venv_broken
 if errorlevel 1 goto :venv_undecided
@@ -349,13 +365,18 @@ exit /b 1
 >&2 echo {{ product }}: rebuilding %VENV%
 
 :venv_build
+if defined ONLY_OWN_PYTHON (
+    >&2 echo {{ product }}: %VENV% has to be made again, and the only python on PATH is the one in it, so nothing was removed.
+    >&2 echo {{ product }}: Put the python of this machine on PATH and run again.
+    exit /b 1
+)
 del /q "%VENV%\.deps-hashed" 2>nul
 if exist "%VENV%" rmdir /s /q "%VENV%"
 if exist "%VENV%" (
     >&2 echo {{ product }}: %VENV% cannot be removed whole: a file in it may be in use. Close what uses it and run again.
     exit /b 1
 )
-python -m venv "%VENV%"
+"%HOST_PYTHON%" -m venv "%VENV%"
 if not exist "%VPIP%" (
     >&2 echo {{ product }}: could not provision pip into %VENV%. Check that this Python
     >&2 echo {{ product }}: has venv support: python -m ensurepip --version
@@ -363,7 +384,7 @@ if not exist "%VPIP%" (
 )
 rem ONE REBUILD. A venv that comes back broken is not rebuilt again: the python that built it is
 rem what builds it broken, and the way out is named instead of looping.
-python -c "{{ venv_check }}" "%VENV%" "%VPY%" "{{ product }}" %VENV_CHECK_SECONDS%
+"%HOST_PYTHON%" -c "{{ venv_check }}" "%VENV%" "%VPY%" "{{ product }}" %VENV_CHECK_SECONDS%
 if errorlevel 1 (
     >&2 echo {{ product }}: the venv at %VENV% is still not whole after rebuilding it ^(above^).
     >&2 echo {{ product }}: Remove %VENV% by hand and run again; it is rebuilt from scratch by the
@@ -378,18 +399,18 @@ rem reads, and a venv copied with its checkout keeps naming the original's - who
 rem install would then go into.
 rem It goes through the network's package server when DELIVERY_NEXUS_URL names one that gives a file (si#1053).
 rem Due, too, when the lock is newer, or is there and something came in by version (si#1403).
-python -c "{{ deps_due }}" "%VENV%" "%REQ%" "%LOCK%" || (
+"%HOST_PYTHON%" -c "{{ deps_due }}" "%VENV%" "%REQ%" "%LOCK%" || (
     rem Set before the install: in a .cmd file `set` itself puts ERRORLEVEL back to 0.
     set "LAUNCH_HOW=.deps-stamp"
     rem si#757: without the declared names, which reach the kernel's process only, as in the container.
     setlocal
     for %%N in (%LAUNCH_ENV_PASS%) do set "%%N="
-    python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" "%VENV%" "%VPY%" -m pip install -q --disable-pip-version-check || (
+    "%HOST_PYTHON%" -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" "%VENV%" "%VPY%" -m pip install -q --disable-pip-version-check || (
         if errorlevel {{ hashed_and_one }} exit /b 1
         if not errorlevel {{ hashed }} exit /b 1
         set "LAUNCH_HOW=.deps-hashed"
     )
-    python -c "{{ stamp }}" "%VENV%" || exit /b 1
+    "%HOST_PYTHON%" -c "{{ stamp }}" "%VENV%" || exit /b 1
     endlocal
 )
 

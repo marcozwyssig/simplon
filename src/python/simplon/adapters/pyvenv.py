@@ -3,7 +3,7 @@ netctl#592 Train B).
 
 Mirrors the shim's bootstrap: a venv whose bin/pip is missing counts as half-created and is rebuilt
 (netctl#467), and a host python WITHOUT ensurepip (bare Debian/Ubuntu, CI runner containers) gets the
-venv created --without-pip with pip fetched straight into it via get-pip.py - no root needed, only egress.
+venv created --without-pip with one pinned pip put straight into it - no root needed, only egress.
 Product-agnostic: any *ctl orchestrator that spins its own test venvs reuses this.
 
 THIS MODULE IS THE HOST DEPENDENCY si#199 NAMES, and si#202 measured exactly where it sits. `test:suite`
@@ -32,13 +32,13 @@ from simplon.adapters import fetch, nexusclient
 from simplon.kernel import log
 from simplon.kernel.run import run
 
-# get-pip.py, PINNED (si#668): pypa/get-pip at one commit, checked against its sha256 before it runs.
-# bootstrap.pypa.io/get-pip.py is that repository's public/get-pip.py at its head, and moves. Source of the
-# digest: measured, by downloading GET_PIP_URL on 2026-11-17; on that day the head served by
-# bootstrap.pypa.io was byte-identical to it. Bump the commit and the digest together, deliberately.
-GET_PIP_COMMIT = "8c427468071b5d15717839ffd76c53a96df8b703"  # 2026-11-03
-GET_PIP_SHA256 = "356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98"
-GET_PIP_URL = f"https://raw.githubusercontent.com/pypa/get-pip/{GET_PIP_COMMIT}/public/get-pip.py"
+#: pip FOR A PYTHON THAT BRINGS NONE, as Debian's does: one wheel, checked against its sha256 before it runs (si#1459). It
+#: installs itself and asks no index. The launchers and the website's installer take the same one. For every system and
+#: Python 3.9 or newer (`py3-none-any`); bump both together, from PyPI's page of the version.
+PIP_URL = ("https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/"
+           "pip-26.3.1-py3-none-any.whl")
+PIP_SHA256 = "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"  # 2026-12-10
+PIP_WHEEL = PIP_URL.rpartition("/")[2]
 
 
 def _require_host_python(venv: Path) -> None:
@@ -157,7 +157,7 @@ def _create(venv: Path, args: list[str]) -> None:
 def ensure_venv(venv: Path) -> Path:
     """Ensure a usable venv (python + pip) at `venv` and return it. Idempotent: a healthy venv
     short-circuits; a half-created one, or one whose pip is bound to another venv's python (moved or
-    copied with its repository, si#717), is rebuilt; a venv-less host python falls back to get-pip."""
+    copied with its repository, si#717), is rebuilt; a venv-less host python gets the pinned pip."""
     if _pip_is_this_venvs(venv):
         return venv
     pip = venv / "bin" / "pip"
@@ -166,24 +166,21 @@ def ensure_venv(venv: Path) -> Path:
     if run(["python3", "-m", "ensurepip", "--version"]).ok:
         _create(venv, [])
     else:
-        log.info(f"python3 lacks ensurepip; bootstrapping pip into {venv.name} via get-pip.py")
+        log.info(f"python3 lacks ensurepip; loading {PIP_WHEEL} into {venv.name}")
         _create(venv, ["--without-pip"])
-        script = venv / "get-pip.py"
+        wheel = venv / PIP_WHEEL
         try:
-            fetch.download(GET_PIP_URL, script, label="get-pip.py", sha256=GET_PIP_SHA256)
+            fetch.download(PIP_URL, wheel, label=PIP_WHEEL, sha256=PIP_SHA256)
         except fetch.DownloadError as exc:
             log.die(f"could not provision pip into {venv}: {exc} Nothing was run.")
-        fetched = nexusclient.pip_through(lambda env: run([str(venv / "bin" / "python"), str(script), "-q"], env=env))
-        script.unlink(missing_ok=True)
-        if not fetched.ok:
-            # get-pip.py fetches pip from the package index, so a runner without egress ends here; its own
-            # words say which, and the apt route is the one that needs no network (si#1069 review).
-            said = (fetched.err or fetched.out).rstrip() or "(it wrote nothing at all)"
-            log.die(f"could not provision pip into {venv}: get-pip.py exited rc {fetched.rc}:\n{said}\n"
-                    f"It downloads pip from the package index, so it needs egress there; or install venv "
-                    f"support (sudo apt install python3-venv) and ensurepip is used instead.")
+        put = run([str(venv / "bin" / "python"), "-I", str(wheel / "pip"), "install", "-q", "--no-index", "--no-deps", str(wheel)])
+        wheel.unlink(missing_ok=True)
+        if not put.ok:
+            said = (put.err or put.out).rstrip() or "(it wrote nothing at all)"
+            log.die(f"could not provision pip into {venv}: {PIP_WHEEL} did not install itself (rc {put.rc}):\n{said}\n"
+                    f"Or install venv support (sudo apt install python3-venv) and ensurepip is used instead.")
     if not os.access(pip, os.X_OK):
-        log.die(f"could not provision pip into {venv} (ensurepip missing and get-pip.py failed); "
+        log.die(f"could not provision pip into {venv} (ensurepip missing and {PIP_WHEEL} put none there); "
                 f"install venv support: sudo apt install python3-venv")
     if not _pip_is_this_venvs(venv):
         # Rebuilt and still bound elsewhere: the tree was not removed (`rmtree` ignores its errors) and

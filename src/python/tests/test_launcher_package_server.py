@@ -1,4 +1,4 @@
-"""What the launchers load before there is a kernel (si#1053, si#1399): get-pip.py, and pip through the network's package
+"""What the launchers load before there is a kernel (si#1053, si#1399): a pinned pip, and pip through the network's package
 server; and the further import roots of a product.
 
 PIP ASKS THE SERVER OVER HTTPS ONLY. It installs without hashes, so over plain HTTP nothing would check what it runs.
@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+import wheelindex
 from simplon.adapters import nexusclient, pyvenv
 from simplon.cli import bootstrap
 from simplon.kernel.run import Result
@@ -342,67 +343,68 @@ def test_the_kernels_own_pip_follows_the_same_rule(files, tls, certificate, monk
     assert "".join(capsys.readouterr()).count("pip loads from the internet") == (0 if mine[0] else 1)
 
 
-# --- get-pip.py ------------------------------------------------------------------------------------------------
+# --- the pinned pip ------------------------------------------------------------------------------------------------
 
 
-def _get_pip(tmp_path: Path, body: bytes, sha: str) -> "tuple[subprocess.CompletedProcess[str], Path]":
-    to = tmp_path / "get-pip.py"
+def _load_pip(tmp_path: Path, body: bytes, sha: str) -> "tuple[subprocess.CompletedProcess[str], Path]":
+    to = tmp_path / pyvenv.PIP_WHEEL
     with _server((200, body)) as (url, _):
-        code = launchers.GET_PIP.replace(pyvenv.GET_PIP_URL, url + "/get-pip.py").replace(pyvenv.GET_PIP_SHA256, sha)
+        code = launchers.GET_PIP.replace(pyvenv.PIP_URL, f"{url}/{pyvenv.PIP_WHEEL}").replace(pyvenv.PIP_SHA256, sha)
         done = subprocess.run([sys.executable, "-I", "-c", code, "democtl", str(to)], capture_output=True, text=True,
                               env={**os.environ, "no_proxy": "*"}, timeout=60)
     return done, to
 
 
-def test_get_pip_with_the_pinned_sum_is_written(tmp_path):
+def test_a_pip_with_the_pinned_sum_is_written(tmp_path):
     # act: the sum of b"x"
-    done, to = _get_pip(tmp_path, b"x", "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881")
+    done, to = _load_pip(tmp_path, b"x", "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881")
 
     # assert
     assert done.returncode == 0 and to.read_bytes() == b"x"
 
 
-def test_get_pip_with_another_sum_is_named_and_never_reaches_the_disk(tmp_path):
+def test_a_pip_with_another_sum_is_named_and_never_reaches_the_disk(tmp_path):
     # act
-    done, to = _get_pip(tmp_path, b"y", pyvenv.GET_PIP_SHA256)
+    done, to = _load_pip(tmp_path, b"y", pyvenv.PIP_SHA256)
 
     # assert
     assert done.returncode == 1 and not to.exists()
-    assert "it was not run" in done.stderr and pyvenv.GET_PIP_SHA256 in done.stderr
+    assert "it was not run" in done.stderr and pyvenv.PIP_SHA256 in done.stderr
 
 
-def test_no_launcher_loads_a_script_from_a_moving_address():
+def test_no_launcher_loads_a_script_that_loads_pip():
     # act / assert
     for text in _launchers():
-        assert "bootstrap.pypa.io" not in text
-    assert pyvenv.GET_PIP_URL in _launchers()[0] and pyvenv.GET_PIP_SHA256 in _launchers()[0]
+        assert "bootstrap.pypa.io" not in text and "get-pip" not in text
+    assert pyvenv.PIP_URL in _launchers()[0] and pyvenv.PIP_SHA256 in _launchers()[0]
 
 
-@pytest.mark.parametrize(("address", "said", "advice"), [("http://me:hunter2@nexus", "DELIVERY_NEXUS_URL is not an address", False),
-                                                         ("", "Install venv support", True)])
-def test_a_bad_address_is_not_taken_for_a_missing_pip(tmp_path, address, said, advice):
-    # arrange: a host without ensurepip and apt, on which get-pip.py can be loaded and gives no pip
+def test_a_host_without_a_pip_gets_the_pinned_one_and_asks_no_index_for_it(tmp_path):
+    # arrange: a host without ensurepip and apt; what is loaded is no pip, so the launcher ends after it
     bootstrap.write("democtl", tmp_path)
     real, tools = shutil.which("python3"), tmp_path / "tools"
     tools.mkdir()
     (tools / "python3").write_text(f"""#!/bin/sh
 case "$*" in
   *"-m ensurepip"*) exit 1 ;;
-  *"import hashlib,pathlib"*) for to; do :; done; echo > "$to"; exit 0 ;;
+  *"import hashlib,pathlib"*)
+    for to; do :; done; cp "{tools}/loaded" "$to"; exit 0 ;;
 esac
 exec {real} "$@"
 """)
     (tools / "apt-get").write_text("#!/bin/sh\nexit 1\n")
+    (tools / "loaded").write_bytes(wheelindex.wheel("pip", "0", files={
+        "pip/__main__.py": 'import sys; print("asked:", *sys.argv[1:], file=sys.stderr)\n'})[1])
     for tool in tools.iterdir():
         tool.chmod(0o755)
 
     # act
     done = subprocess.run(["bash", str(tmp_path / "democtl.sh"), "help"], capture_output=True, text=True, timeout=60, env={
-        **os.environ, "PATH": f"{tools}:{os.environ['PATH']}", nexusclient.VARIABLE: address, "DELIVERY_ROUTE": "venv"})
+        **os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "DELIVERY_ROUTE": "venv"})
 
     # assert
-    assert done.returncode == 1 and said in done.stderr, done.stderr
-    assert ("Install venv support" in done.stderr) is advice and "hunter2" not in done.stderr
+    assert done.returncode == 1 and "Install venv support" in done.stderr, done.stderr
+    assert "asked: install -q --no-index --no-deps /" in done.stderr and f"/{pyvenv.PIP_WHEEL}\n" in done.stderr, done.stderr
 
 
 # --- both launchers ---------------------------------------------------------------------------------------------
@@ -424,7 +426,7 @@ def test_every_pip_of_the_launchers_goes_through_the_rule():
     lines = [line.replace(launchers.LOCKED, "") for text in _launchers() for line in text.replace("\\\n", " ").splitlines()
              if not line.lstrip().startswith(("#", "rem "))]
     pips = [line for line in lines if " install " in line and "pip" in line.lower() and "apt" not in line
-            and "printf" not in line]
+            and "printf" not in line and "--no-index" not in line]
 
     # assert: venv and container, sh and cmd
     assert len(pips) == 4

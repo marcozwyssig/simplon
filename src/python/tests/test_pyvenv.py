@@ -63,7 +63,7 @@ def test_half_created_venv_is_rebuilt(monkeypatch, tmp_path):
     assert ["python3", "-m", "venv", str(venv)] in calls
 
 
-def test_no_ensurepip_falls_back_to_get_pip(monkeypatch, tmp_path):
+def test_no_ensurepip_takes_the_pinned_pip(monkeypatch, tmp_path):
     # arrange: ensurepip probe fails, so the venv is created --without-pip and pip fetched into it
     venv = tmp_path / ".venv"
     calls = []
@@ -77,7 +77,7 @@ def test_no_ensurepip_falls_back_to_get_pip(monkeypatch, tmp_path):
             (venv / "bin").mkdir(parents=True, exist_ok=True)
             _executable(venv / "bin" / "python")
         if argv and argv[0] == str(venv / "bin" / "python"):
-            _pip(venv)  # get-pip.py materialises pip
+            _pip(venv)  # the wheel puts itself there
         return Result(rc=0, out="", err="")
 
     monkeypatch.setattr(pyvenv, "run", fake_run)
@@ -87,14 +87,17 @@ def test_no_ensurepip_falls_back_to_get_pip(monkeypatch, tmp_path):
     # act
     pyvenv.ensure_venv(venv)
 
-    # assert: --without-pip creation, one get-pip download, executed with the venv's python
+    # assert: --without-pip creation, one download, put in by the venv's python without an index
     assert ["python3", "-m", "venv", "--without-pip", str(venv)] in calls
-    assert fetched == [pyvenv.GET_PIP_URL]
+    assert fetched == [pyvenv.PIP_URL]
+    wheel = str(venv / pyvenv.PIP_WHEEL)
+    assert [str(venv / "bin" / "python"), "-I", f"{wheel}/pip", "install", "-q", "--no-index", "--no-deps", wheel] in calls
+    assert not (venv / pyvenv.PIP_WHEEL).exists()
     assert os.access(venv / "bin" / "pip", os.X_OK)
 
 
 def test_dies_when_pip_cannot_be_provisioned_at_all(monkeypatch, tmp_path):
-    # arrange: no ensurepip, the venv is created, and get-pip.py runs but materialises no pip
+    # arrange: no ensurepip, the venv is created, and the pinned pip runs but puts none there
     venv = tmp_path / ".venv"
     monkeypatch.setattr(pyvenv, "run",
                         lambda argv, **kw: Result(rc=0 if argv[:3] == ["python3", "-m", "venv"] else 1,
@@ -189,9 +192,9 @@ def test_a_failed_dependency_install_dies_instead_of_returning_a_venv_without_th
     assert "No matching distribution found for allure-pytest==2.16.1" in message, message
 
 
-def test_a_tampered_get_pip_is_refused_and_never_run(monkeypatch, tmp_path):
-    # arrange (si#668): ensurepip is missing, so get-pip.py is the route; the real download serves a
-    # script that is not the pinned one
+def test_a_tampered_pip_is_refused_and_never_run(monkeypatch, tmp_path):
+    # arrange (si#668): ensurepip is missing, so the pinned pip is the route; the real download serves a
+    # file that is not that one
     import servedbytes
     venv = tmp_path / ".venv"
     ran = []
@@ -205,7 +208,7 @@ def test_a_tampered_get_pip_is_refused_and_never_run(monkeypatch, tmp_path):
         return Result(rc=0, out="", err="")
 
     monkeypatch.setattr(pyvenv, "run", fake_run)
-    servedbytes.serve(monkeypatch, b"print('not get-pip')\n")
+    servedbytes.serve(monkeypatch, b"not that pip\n")
     monkeypatch.setattr(pyvenv.log, "die", _boom)
 
     # act
@@ -213,9 +216,9 @@ def test_a_tampered_get_pip_is_refused_and_never_run(monkeypatch, tmp_path):
         pyvenv.ensure_venv(venv)
 
     # assert: the refusal names the URL and the pin, and the venv's python never ran a script
-    assert pyvenv.GET_PIP_URL in str(refused.value) and pyvenv.GET_PIP_SHA256 in str(refused.value)
+    assert pyvenv.PIP_URL in str(refused.value) and pyvenv.PIP_SHA256 in str(refused.value)
     assert not [argv for argv in ran if argv[0] == str(venv / "bin" / "python")]
-    assert not (venv / "get-pip.py").exists()
+    assert not (venv / pyvenv.PIP_WHEEL).exists()
 
 
 # --- si#717: a venv moved (or copied) with its repository keeps a pip bound to another venv --------------
@@ -366,10 +369,10 @@ def test_a_failed_venv_creation_without_ensurepip_is_quoted_before_any_download(
     assert "python3-venv" not in message, message
 
 
-def test_a_failed_get_pip_is_quoted_and_names_its_egress(monkeypatch, tmp_path):
-    # arrange: no ensurepip, the venv is created, and get-pip.py fails the way a runner without egress does
+def test_a_pip_that_does_not_install_itself_is_quoted(monkeypatch, tmp_path):
+    # arrange: no ensurepip, the venv is created, and the pinned pip fails
     venv = tmp_path / ".venv"
-    said = "ERROR: Could not find a version that satisfies the requirement pip (from versions: none)"
+    said = "ERROR: Could not install packages due to an OSError: No space left on device"
 
     def fake_run(argv, **kw):
         if argv[:3] == ["python3", "-m", "venv"]:
@@ -387,10 +390,10 @@ def test_a_failed_get_pip_is_quoted_and_names_its_egress(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as refused:
         pyvenv.ensure_venv(venv)
 
-    # assert: pip's own words, and the network named next to the apt route
+    # assert: pip's own words, and the apt route
     message = str(refused.value)
     assert said in message, message
-    assert "get-pip.py" in message and "rc 1" in message, message
+    assert pyvenv.PIP_WHEEL in message and "rc 1" in message and "python3-venv" in message, message
 
 
 def test_a_path_this_uid_owns_but_cannot_write_is_not_blamed_on_a_container(monkeypatch, tmp_path):

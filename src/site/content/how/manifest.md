@@ -1492,6 +1492,22 @@ The question goes through `oras` - the tool the kernel provisions anyway - and n
 client, because `docker manifest inspect` answers out of `~/.docker/manifests/` and will confirm a tag
 that only ever existed on your machine.
 
+##### A version's tag stays
+
+The tag of a release version (`vX.Y.Z`) stays on the image it was first pushed with (si#1460), as PyPI keeps the first wheel of a
+version. Before a push `release:image` asks the registry for the tag:
+
+- **It is not there:** the image is pushed.
+- **It is there with the same image:** nothing is pushed, and the command is green, so a re-run gets past it. `also:` is set as always.
+- **It is there with another image:** red, with both digests, and nothing is pushed. A build gives other bytes each time, so re-run
+  the failed jobs only and not the whole release, or release the next version.
+- **The registry does not say:** red, and nothing is pushed.
+
+`--dry-run` asks the same and says what the release would do. It is logged in nowhere, so for a private package it may get no answer; it
+says so and goes on. Every other tag goes on moving: `latest`, `sha-<7>`, and `1.4.0` without the `v`.
+
+##### Further tags of the same image
+
 Two tags of the same bytes are one publish (si#994): `with: { also: [latest] }` sets each further tag in
 the registry on the digest the primary tag was read back with, after the evidence check, and reads every
 one back against that digest. Nothing is built or tested a second time, so `latest` and `sha-<7>` name one
@@ -1564,10 +1580,11 @@ does not say which it has, or an image not declared for it, is red. Docker is to
 `DOCKER_DEFAULT_PLATFORM` on the machine changes nothing. `release:image` refuses until every declared platform has been
 built: run `build image` without `platform:` before it. It then pushes **one manifest list**, fetches the
 index from the registry and looks for every declared platform in it - a tag that resolves but lost a
-platform is red - and holds each platform's manifest digest against the one the build recorded. The push
-re-runs the bake; with the builder's cache warm that is an export of exactly the images the smoke ran,
-and if the cache was pruned in between it is a second build, which this check turns red instead of
-publishing images nothing ran. An entry without `platforms:` builds and pushes with exactly the argv it
+platform is red - and holds each platform's manifest digest against the one the build recorded. Before the push
+(si#1448) the builder makes each platform's image once more, without sending it: with its cache warm that takes a moment and gives
+exactly the images the smoke ran. Where the cache was pruned in between it is a second build, and nothing is pushed, because
+nothing ran those images. The push itself then only sends, and has a limit like every upload: two minutes and the bytes of all
+platforms at 64 KB/s. An entry without `platforms:` builds and pushes with exactly the argv it
 always had.
 
 **A build that reads a private registry** (si#1360) names the secret on the image, and the Dockerfile mounts it

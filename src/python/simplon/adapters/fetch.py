@@ -1,7 +1,7 @@
 """Every file this kernel pulls over HTTP, with the transfer saying that it is alive (si#142).
 
 WHY ONE FUNCTION. Three places downloaded a file and all three were a bare `urllib.request.urlretrieve`
-- the static docker CLI bundle, the oras release archive, `get-pip.py`. A user waiting on the first of
+- the static docker CLI bundle, the oras release archive, a pip wheel. A user waiting on the first of
 those saw nothing at all: no bytes, no total, no indication the process was running rather than hung.
 Three call sites is also three places where the same four questions were answered differently or not at
 all, and the fourth answer was going to be written by a consuming product. So the function is PUBLIC:
