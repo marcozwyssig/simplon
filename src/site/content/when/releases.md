@@ -36,6 +36,8 @@ adds the step `./<product>.sh test layout` itself; one that only delivers and ha
 
 **The template has a place for actifsource projects**, `src/as/<project>` (si#1482), with the Eclipse features and the update site of its plugins.
 
+**The image for documents** (si#1499): `ghcr.io/marcozwyssig/simplon-documents` holds docToolchain 3.5.0 and D2 0.12.2, for amd64 and arm64.
+
 simplon's own launcher runs the image of 0.104.0 (#1498).
 
 ## 0.104.0

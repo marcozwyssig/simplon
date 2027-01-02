@@ -1,0 +1,34 @@
+# The image `build:documents` and `test:asciidoc` run in (si#1499): docToolchain and D2. Started by hand on the default branch,
+# after src/docker/documents and the tag in src/shell/image/documents.sh moved. The last line of the run is the reference with
+# its digest, for src/python/simplon/adapters/pins.py. A tag that is published is refused.
+name: documents-image
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: documents-image
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: linux/arm64
+      - name: Log in to the registry
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build, check and publish
+        run: src/shell/image/documents.sh push

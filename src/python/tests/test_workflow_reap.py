@@ -27,6 +27,7 @@ from simplon.manifest import load as manifest_mod
 from simplon.tasks import dockerpreflight, releasepipeline, workflowgen
 
 from conftest import ROOT, docker_is_usable
+from ownworkflows import generated_workflows
 
 _MANIFEST = """
 words: 2
@@ -126,7 +127,7 @@ def test_simplons_own_workflows_reap_first_in_every_job():
     """Every job reaps first, but the derived `pages` job of release.yml (si#862): it checks nothing out and starts
     no container, so it gets no reap step - held here by what makes that safe, only `uses:` steps and no checkout."""
     # arrange: the committed, generated files, derived release jobs included
-    files = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+    files = generated_workflows(ROOT)
     jobs = {(path.name, name): job
             for path in files for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items()}
     pages = jobs.pop(("release.yml", releasepipeline.PAGES_JOB))

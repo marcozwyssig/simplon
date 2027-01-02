@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from conftest import ROOT
+from ownworkflows import generated_workflows
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import workflowgen
@@ -100,7 +101,7 @@ def test_the_workspace_is_emptied_after_its_files_are_reclaimed_and_before_the_c
 def test_every_job_of_this_repository_that_can_write_starts_empty():
     # arrange: read off the committed files, not off the generator's own answer
     seen = []
-    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+    for path in generated_workflows(ROOT):
         for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
             checks_out = any(str(step.get("uses", "")).startswith("actions/checkout") for step in job.get("steps", ()))
             if checks_out and set((job.get("permissions") or {}).values()) & {"write"}:

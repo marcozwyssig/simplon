@@ -1413,6 +1413,12 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   // position it is declared in. That is a requirement rather than a nicety: a generator that dropped the
   // reasoning would make these files worse than the hand-written ones it replaced.
   workflows typeOf Workflows {
+    // si#1499: the image the documents run in is published by hand and only when docToolchain or D2 moves, so it belongs to
+    // no release, and a derived workflow publishes with one.
+    entry documents-image typeOf DeclaredWorkflow {
+      path = ".github/workflows/documents-image.yml"
+      exception = "publishes the image of src/docker/documents by hand, outside a release (si#1499)"
+    }
     // GENERATED SINCE si#491, which retired the hand-written file. The release is the BUTTON: Actions ->
     // release -> Run workflow, with the version and `dry_run` (default true). The kernel derives the
     // trigger, the permissions, the concurrency and the `release` job from `release all` (si#490, si#862), the

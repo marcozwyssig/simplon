@@ -120,7 +120,8 @@ def test_the_gate_is_ruling_on_something():
     report = _report()
 
     # Assert
-    assert set(report.agreed) | set(report.declined) == set(WORKFLOW_PATHS)
+    assert set(report.agreed) == set(WORKFLOW_PATHS)
+    assert set(report.declined) == {".github/workflows/documents-image.yml"}      # written by hand (si#1499)
 
 
 # --- the two decisions this repository made, stated as assertions ------------------------------------------

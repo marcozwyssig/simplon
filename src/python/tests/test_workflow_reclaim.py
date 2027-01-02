@@ -32,6 +32,7 @@ from simplon.manifest import load as manifest_mod
 from simplon.tasks import workflowgen
 
 from conftest import ROOT
+from ownworkflows import generated_workflows
 
 _MANIFEST = """
 words: 2
@@ -119,7 +120,7 @@ def test_the_step_runs_where_the_reap_runs_and_has_a_time_limit(manifest):
 
 def test_simplons_own_workflows_reclaim_before_every_generated_checkout():
     # arrange: the committed, generated files
-    files = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+    files = generated_workflows(ROOT)
     jobs = {(path.name, name): job
             for path in files for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items()}
 
