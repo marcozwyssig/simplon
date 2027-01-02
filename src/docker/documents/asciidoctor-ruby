@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Ruby with the Asciidoctor docToolchain converts with: JRuby and the gems out of docToolchain's own jars. The versions are
+# named, because the cache also holds the older ones Gradle's plugins bring. Arguments are Ruby's.
+set -euo pipefail
+jars=/home/dtcuser/.gradle/caches/modules-2/files-2.1
+path=""
+for each in org.jruby/jruby-complete/9.4.7.0 org.asciidoctor/asciidoctorj/2.5.13 org.asciidoctor/asciidoctorj-diagram/2.3.1 \
+            org.asciidoctor/asciidoctorj-diagram-plantuml/1.2024.5 org.asciidoctor/asciidoctorj-diagram-ditaamini/1.0.3; do
+    found=("$jars/$each"/*/*.jar)
+    [ -f "${found[0]}" ] || { echo "asciidoctor-ruby: no jar under $jars/$each" >&2; exit 1; }
+    path="$path:${found[0]}"
+done
+exec java -cp "${path#:}" org.jruby.Main "$@"
