@@ -1088,6 +1088,11 @@ def _ci_groups(manifest: Manifest) -> list[str]:
             if group.split(".", 1)[0] in CI_PHASES and manifest.area_of(group) == "ci"]
 
 
+#: The check the kernel places in every product (si#1482). It verifies nothing the product makes, so a run of it alone is
+#: still the green tick over nothing that `_nothing_to_run` refuses.
+LAYOUT = "test:layout"
+
+
 def _nothing_to_run(manifest: Manifest, selection: Selection, path: str) -> str:
     """Why a run with no leaf is refused, and the way out. Where the push run is empty because its leaves went to
     cadence files (si#860 final review), it says that: the leaves are not missing, the push path is what
@@ -1139,6 +1144,11 @@ def _runs(selection: Selection) -> list[Leaf]:
     cells (decision 6). None of them means no main job."""
     return [leaf for leaf in selection.leaves
             if not leaf.spec.after_all and not leaf.spec.before_all and not _replaced(leaf)]
+
+
+def _checks_the_layout_alone(selection: Selection) -> bool:
+    """Whether the main job would run nothing, or nothing but the check every product has."""
+    return all(leaf.spec.command == LAYOUT for leaf in _runs(selection))
 
 
 def _firsts(selection: Selection) -> list[Leaf]:
@@ -2196,6 +2206,9 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
         # alone, and since si#993 an aggregate's matrix job counts as such a cell; with neither, `_job` refuses the
         # empty run as before.
         openers = _openers(selection)
+        if not (cells or mine or openers) and _checks_the_layout_alone(selection):
+            selection = selection._replace(leaves=tuple(leaf for leaf in selection.leaves if leaf.spec.command != LAYOUT), skipped=(
+                *selection.skipped, *(Skipped(leaf.words, "it checks only where the files stand") for leaf in _runs(selection))))
         opening += [_opening_job(manifest, data, leaf, condition=condition) for leaf in openers]
         if _runs(selection) or not (cells or mine or openers):
             jobs.append(_job(manifest, data, f"{JOB}-{at}" if scheduled else JOB, selection, runner, labels, kernel,
@@ -3779,7 +3792,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
                                         {member.words for run in runs for member in run.members})
     else:
         push = select(manifest, artifacts=artifactsection.declared(data), data=data)
-        if declared and not _runs(push) and not _cells(push) and not any(not m.matrix.cadence for m in matrices):
+        if declared and _checks_the_layout_alone(push) and not _cells(push) and not any(not m.matrix.cadence for m in matrices):
             gone = {s.words for s in push.skipped}
             behind = [_key_of(run.path) + ".yml" for run in runs if any(m.words in gone for m in run.members)]
             where = f" outside a gate (the gated ones run in {', '.join(behind)})" if behind else ""

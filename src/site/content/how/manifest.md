@@ -4721,9 +4721,26 @@ On its own the marker changes nothing `layout` answers. With `template: 1` three
 
 The output root itself does not move.
 
-Nothing here refuses a tree, only a value that cannot be read.
+**`test layout` is red for a file that is in neither place** (si#1482): not where the template puts it, and not declared
+here. Every product has the command and its derived CI runs it, with or without `template: 1`; a `ci.yml` written by hand needs the
+step. It judges the files git tracks.
+Where it is red, it names each folder with the place it belongs to, and prints the lines that declare all of it where it is:
 
-**`support layout` counts what is left.** It reads the files git tracks or would track:
+```text
+test layout: 23 files neither where the directory template puts them nor declared in `layout:` of the manifest:
+  CHANGELOG.md (1 file): outside src, tests and the root list
+  docs/adr (22 files): outside src, tests and the root list
+Move each to its place, or declare it where it is, one line for a folder. These lines declare all of them:
+layout:
+  projects:
+    markdown/CHANGELOG.md: CHANGELOG.md
+    markdown/docs/adr: docs/adr
+```
+
+The technology in a line is a guess from the files in the folder; where none fits, the line says `<technology>` and you
+choose one. A product whose manifest is a firn model gets them as `entry` blocks. Where git cannot list the files, there is no verdict and the command is red.
+
+**`support layout` shows the whole tree.** It reads the files git tracks or would track:
 
 ```text
   conformant  src/java/shop/orders  (src/<technology>/<project>)
@@ -4733,7 +4750,7 @@ Nothing here refuses a tree, only a value that cannot be read.
 ```
 
 A component is found by its build file, at any depth. The orchestrator block needs no line in `layout:`, because the
-launcher names it. The command exits 0 on every tree it could read; where git does not answer it is red, and in a tree
+launcher names it. This command exits 0 on every tree it could read; where git does not answer it is red, and in a tree
 without a checkout the last line says that only `src` and the tests directory were read.
 
 #### An AsciiDoc document
@@ -4791,7 +4808,7 @@ What stays elsewhere is declared like everything else, `projects: { adoc/arc42/g
 
 #### Moving an existing product to the template
 
-Nothing forces a move: declared is a final state too. Each step below is one commit, green on its own, and lowers the
+Nothing forces a move: declared is a final state too, and the lines `test layout` prints make it green at once. Each step below is one commit, green on its own, and lowers the
 last number of `support layout`.
 
 1. **Declare everything that deviates**, in `projects`, `project_tests` and `tests`, until the report says

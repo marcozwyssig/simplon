@@ -696,7 +696,11 @@ diagnosis, it declares nothing. **Expression rules:** a map key that is not `<te
 shared helper). The two expression rules would load, and the value would simply never be read as meant. Nothing
 there refuses a tree, only a value that cannot be read (no product manifest declared the keys when they were added, measured 2026-12-02; simplon declares them now).
 si#1366 makes two of them narrower and adds none: a project name may be nested (`java/shop/orders`), and the list of
-technology names is fourteen long, from the firn package `simplon.layout`.
+technology names is a closed one, from the firn package `simplon.layout`.
+si#1482 refuses a tree after all, at run time and so outside the census: `test:layout` is red for a file that is neither
+where the template puts it nor declared. It is an **expression rule**, because such a tree works. It was decided by the
+maintainer on 2027-01-01 and measured the day after over 14 repositories: 12 had such a file. What it costs a product is one line
+for a folder, which the message writes out; for all 12 those lines made the check green.
 
 si#467 added seven diagnoses and no expression rule. They come with `launcher: env: pass:`, the names
 forwarded by name into the kernel's container. A section, `env:` or `pass:` of the wrong shape, and an
@@ -816,9 +820,9 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **128** coordinates and its own tree places
-**23** of them; those 23 are the platform's half - in the merged tree because the catalogue put them there,
-not because this product asked - and all 23 reach every rule the table calls *held to it too*. Exactly two
+rule is asked what it was actually handed. The catalogue holds **129** coordinates and its own tree places
+**24** of them; those 24 are the platform's half - in the merged tree because the catalogue put them there,
+not because this product asked - and all 24 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown
 the catalogue until si#85, for the rewrite it no longer prints) and the one that enforces which groups
 exist, and every rule in both is a seam statement. A rule labelled *held to it too* that was handed only the product's

@@ -270,12 +270,13 @@ def test_a_refusal_stops_generation_and_names_the_workflow():
         _render(body, key="release")
 
 
-def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_wheel():
+def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_wheel(monkeypatch):
     """The derived ci.yml hands one of the product's artifacts across jobs and nothing else: the wheel, from the job `ci`
     to the Python cell of `test wheel` (si#1119, which retired the canary that existed for it, si#639) and to the cells of
     `test installer`, which take the manifest too (si#1458). Another hand-off appearing here would be a job split nobody
     decided."""
-    # arrange
+    # arrange: with the tests the kernel places, which this file's other tests leave out
+    monkeypatch.undo()
     loaded = ownmanifest.loaded()
     data = ownmanifest.document()
     assembled = {w.key: w for w in workflows.assemble(loaded, data, product="simplon", root=ROOT,

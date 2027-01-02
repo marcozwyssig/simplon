@@ -1843,8 +1843,8 @@ _DERIVED = """
     """
 
 
-@pytest.fixture(scope="module")
-def derive_manifest():
+@pytest.fixture
+def derive_manifest(no_placed_report):
     return manifest_mod.load(_DERIVE_MANIFEST, catalogue=catalogue_mod.load())
 
 

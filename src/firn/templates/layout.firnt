@@ -63,7 +63,7 @@ template LayoutPage {
     |
     |What a product authors stands in `src/<technology>/<component>`, with the tests and the packaging of that component
     |inside it. The tests over more than one component stand in `tests/<level>`, and at the root only what a tool looks
-    |for there. `support layout` reports what stands elsewhere and refuses nothing. How to declare a deviation, and how to
+    |for there. `test layout`, in the CI of every product, is red for what stands elsewhere and is not declared. How to declare a deviation, and how to
     |move an existing product, is on [the manifest page](../../how/manifest/#layout---where-your-tree-sits).
     |
     |## Technology names

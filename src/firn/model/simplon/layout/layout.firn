@@ -184,6 +184,14 @@ packer typeOf simplon.layout.Technology {
   build_file = "*.pkr.hcl", "*.pkr.json"
 }
 
+// Decided by the maintainer on 2027-01-02 (si#1482): a product of actifsource plugins has them below `src/as`, the Eclipse
+// features that pack them beside them, and not each below `src/`.
+as typeOf simplon.layout.Technology {
+  word = "as"
+  owns = "an actifsource project, the Eclipse features and the update site of its plugins included"
+  build_file = ".asproject"
+}
+
 root_launcher_sh typeOf simplon.layout.RootEntry {
   path = "{product}.sh"
   tool = "simplon"

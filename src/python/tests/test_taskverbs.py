@@ -201,7 +201,7 @@ def test_catalogue_prints_every_namespace_the_kernel_offers(product, capsys):
     assert "prune-branches" in out
 
 
-def test_catalogue_marks_the_namespace_a_task_coordinate_reaches(tmp_path, monkeypatch, capsys):
+def test_catalogue_marks_the_namespace_a_task_coordinate_reaches(tmp_path, monkeypatch, capsys, no_placed_report):
     # arrange: a new-form command tree naming a platform coordinate under `command:` (netctl#1469 plan 2)
     manifest_path = tmp_path / "sample.yaml"
     manifest_path.write_text(textwrap.dedent("""
@@ -224,7 +224,7 @@ def test_catalogue_marks_the_namespace_a_task_coordinate_reaches(tmp_path, monke
 
 
 def test_catalogue_marks_a_namespace_the_platform_places_with_no_task_ref_anywhere_in_the_product(
-        tmp_path, monkeypatch, capsys):
+        tmp_path, monkeypatch, capsys, no_placed_report):
     # arrange: this product's manifest names not a single platform coordinate - the one command it
     # declares refers to a task it defines ITSELF (no colon, no namespace). But `build` is written as a
     # command TREE, so loading it merges the platform's OWN `groups:` (netctl#1444) onto it - and that
@@ -333,7 +333,7 @@ def test_catalogue_marks_a_namespace_a_command_names_a_coordinate_from(tmp_path,
     assert "docs (reached)" not in out
 
 
-def test_catalogue_leaves_a_namespace_nothing_reaches_unmarked(product, capsys):
+def test_catalogue_leaves_a_namespace_nothing_reaches_unmarked(product, capsys, no_placed_report):
     # arrange: this manifest names not one coordinate - its single command runs a body of its own. What
     # it still reaches is what the CATALOGUE places into every product by merging its own tree (`vcs`,
     # `tasks`, `support`, `release`), and that is the point of the loop being the platform's. So the

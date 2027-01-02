@@ -805,7 +805,8 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
     # product whose CI names an image.
     # `test:report` (si#450) has product data to need, a test, and the loader takes it back where there is none
     # (`test_placed_report.py`).
-    assert placed == {"test:report", "runner:disk-preflight", "runner:disk-cleanup", "runner:docker-preflight", "vcs:commit", "vcs:push", "vcs:prune-branches", "vcs:clean",
+    # `test:layout` (si#1482): every product's tree is held to the directory template, with no data but the tree.
+    assert placed == {"test:report", "test:layout", "runner:disk-preflight", "runner:disk-cleanup", "runner:docker-preflight", "vcs:commit", "vcs:push", "vcs:prune-branches", "vcs:clean",
                       "vcs:auth-scopes", "support:install", "support:completion", "support:migrate",
                       "support:model", "support:model-show", "support:model-migrate",
                       "support:claude-plugins", "support:claude-md", "support:toolchain",

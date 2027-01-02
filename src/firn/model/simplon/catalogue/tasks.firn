@@ -446,6 +446,16 @@ test_generated typeOf simplon.pipeline.Command {
   type = "maintainability"
 }
 
+// THE DIRECTORY TEMPLATE AS A GATE (si#1482). `support:layout` shows the whole tree and is never red for what it finds; this one
+// says what has to move or be declared, and is red for it. PLACED in `groups.firn`.
+test_layout typeOf simplon.pipeline.Command {
+  key = "test:layout"
+  body = "simplon.tasks.layoutreport:check"
+  help = "Check that every file is where the template puts it"
+  details = "The directory template, or layout: in the manifest. Names each folder that is in neither, where it belongs, and the line for layout: that declares it where it is. Judges the files git tracks."
+  unattended = true
+}
+
 test_release_notes typeOf simplon.pipeline.Command {
   key = "test:release-notes"
   body = "simplon.tasks.releasenotes:check"
@@ -1160,7 +1170,7 @@ support_layout typeOf simplon.pipeline.Command {
   key = "support:layout"
   body = "simplon.tasks.layoutreport:report"
   help = "Show where the tree differs from the directory template"
-  details = "Names the components that follow it, what the manifest declares elsewhere, and each folder outside it with its number of files. Inside src/adoc it names the place each part of a document belongs to. The last line is the number of files left; it is a report, so it exits 0."
+  details = "Names the components that follow it, what the manifest declares elsewhere, and each folder outside it with its number of files. Inside src/adoc it names the place each part of a document belongs to. The last line is the number of files left; it is a report, so it exits 0. test:layout is red for them."
   unattended = true
 }
 

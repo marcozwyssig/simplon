@@ -17,7 +17,7 @@ Pure functions over plain dicts: no pydantic, no I/O, no import of any body.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 
 from simplon.manifest import artifactsection, ports, testlevels, yamlwords
 from simplon.manifest.commandkeys import COMMAND_KEYS, INHERITED
@@ -1399,23 +1399,27 @@ def yield_shelves(kernel: dict, product: dict, *, product_commands: dict, catalo
     return out
 
 
-def yield_report(kernel: dict, product: dict, *, product_commands: dict, catalogue_commands: dict) -> dict:
-    """The kernel's tree without its `test report` (si#450) where the product places that body itself, under whatever name,
-    where another task or group of its own has the name, and where it has no test to report on."""
-    area, group, name = "ci", "test", "report"
+def yield_tests(kernel: dict, product: dict, *, product_commands: dict, catalogue_commands: dict) -> dict:
+    """The kernel's tree without those of its own tests (`PLACED_TESTS`) whose body the product places itself, under
+    whatever name, whose name another task or group of the product has, or for which the product gives no occasion."""
+    area, group = "ci", "test"
     groups = (kernel.get(area) or {}).get("groups") or {}
     members = (groups.get(group) or {}).get(yamlwords.MEMBERS) or {}
-    if name not in members:
-        return kernel
     own = (((product.get(area) or {}).get("groups") or {}).get(group)) or {}
     written = own.get(yamlwords.MEMBERS) or {}
-    if _refines(written.get(name), name in written) or (
-            name not in written and name not in (own.get("groups") or {}) and _has_a_test(product)
-            and _impl_of(str(members[name].get(yamlwords.RUNS)), product_commands, catalogue_commands)
-            not in placed_bodies({"groups": product}, product_commands, catalogue_commands)):
+    bodies = placed_bodies({"groups": product}, product_commands, catalogue_commands)
+
+    def stays(name: str, spec: Mapping[str, object]) -> bool:
+        if name not in PLACED_TESTS or _refines(written.get(name), name in written):
+            return True
+        return (name not in written and name not in (own.get("groups") or {}) and PLACED_TESTS[name](product)
+                and _impl_of(str(spec.get(yamlwords.RUNS)), product_commands, catalogue_commands) not in bodies)
+
+    rest = {name: spec for name, spec in members.items() if stays(name, spec)}
+    if len(rest) == len(members):
         return kernel
     kept = {key: held for key, held in groups[group].items() if key != yamlwords.MEMBERS}
-    if rest := {key: spec for key, spec in members.items() if key != name}:
+    if rest:
         kept[yamlwords.MEMBERS] = rest
     return {**kernel, area: {**kernel[area], "groups": {**groups, group: kept}}}
 
@@ -1435,6 +1439,11 @@ def _has_a_test(tree: Mapping[str, object], path: tuple[str, ...] = ()) -> bool:
         if _has_a_test(node.get("groups") or {}, here):
             return True
     return False
+
+
+#: What the kernel places in `test` of every product, and the product's tree that gives it an occasion: a report needs a test
+#: to report on (si#450), and every product has a tree whose layout can be checked (si#1482).
+PLACED_TESTS: dict[str, Callable[[Mapping[str, object]], bool]] = {"report": _has_a_test, "layout": lambda product: True}
 
 
 def _refines(spec: object, written: bool) -> bool:

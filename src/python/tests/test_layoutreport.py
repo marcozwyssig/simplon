@@ -1,5 +1,5 @@
-"""Unit tests for simplon.tasks.layoutreport (si#936, si#1366): the survey of a repository's files against the
-directory template. A REPORT: it states what it finds and refuses no tree. AAA throughout; `survey` gets its files as
+"""Unit tests for simplon.tasks.layoutreport (si#936, si#1366, si#1482): the survey of a repository's files against the
+directory template, the report that states it, and the gate that is red for it. AAA throughout; `survey` gets its files as
 a set, and `listing` and `report` run a real git over tmp_path."""
 import subprocess
 
@@ -427,11 +427,11 @@ def test_a_product_its_outer_repository_ignores_is_not_an_empty_tree(checkout):
     assert listed == ({"src/stray/x"}, "git lists no file here")
 
 
-def _run_report(monkeypatch, tmp_path, data):
+def _run_report(monkeypatch, tmp_path, data, command=layoutreport.report):
     ctx = ProductContext("sample", tmp_path, tmp_path / "sample.yaml")
     monkeypatch.setattr(context, "_current", ctx)
     monkeypatch.setattr(ProductContext, "manifest_data", lambda self: data)
-    return layoutreport.report()
+    return command()
 
 
 def test_a_failed_git_is_not_zero_undeclared(monkeypatch, checkout, capsys):
@@ -523,3 +523,135 @@ def test_report_warns_on_malformed_suites_and_still_honours_the_explicit_reports
     assert rc == 0, "a report exits 0 on a readable manifest"
     assert "junit" in out, f"the refusal text must be surfaced as a warning: {out}"
     assert "declared    qa/out  (reports, 1 file)" in out, f"qa/out must still be honoured: {out}"
+
+
+def _run_check(monkeypatch, root, data, *, add=True):
+    if add:
+        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    return _run_report(monkeypatch, root, data, layoutreport.check)
+
+
+#: One deviation of each sort: a folder outside, a single file, a component beside the technologies, a stray suite, a
+#: folder no technology owns, and a part of a document in the wrong place.
+_DEVIATING = ("docs/adr/1.md", "docs/index.md", "CHANGELOG.md", "src/shop/pom.xml", "src/shop/src/main/A.java",
+              "tests/unit/test_a.py", "assets/logo.bin", "src/adoc/guide/guide.adoc", "src/adoc/guide/notes/a.adoc")
+
+
+def test_the_gate_is_red_for_an_undeclared_file_and_names_the_place_and_the_line(monkeypatch, checkout, capsys):
+    """si#1482: red, with the folder, where it belongs, and what declares it where it is."""
+    # arrange
+    _write(checkout, *_DEVIATING, "src/python/a/a.py")
+
+    # act
+    rc = _run_check(monkeypatch, checkout, {})
+
+    # assert
+    said = "".join(capsys.readouterr())
+    assert rc == 1
+    assert "tests/unit (1 file): expected beside the component, in src/<technology>/<component>/tests" in said
+    assert "docs/adr (1 file): outside src, tests and the root list" in said and "src/python/a" not in said
+    for line in ("markdown/docs: docs", "adoc/guide/notes: src/adoc/guide/notes", "markdown/CHANGELOG.md: CHANGELOG.md", "java/shop: src/shop",
+                 "<technology>/assets: assets"):
+        assert f"\n    {line}\n" in said
+
+
+def test_the_lines_the_gate_writes_make_it_green(monkeypatch, checkout, capsys):
+    """The way out is true: pasted into the manifest, with the one placeholder filled in, they declare every file."""
+    # arrange
+    import yaml
+    _write(checkout, *_DEVIATING)
+    assert _run_check(monkeypatch, checkout, {}) == 1
+    out = capsys.readouterr().out
+    section = yaml.safe_load(out[out.index("layout:\n"):].replace("<technology>", "shell"))
+
+    # act
+    rc = _run_check(monkeypatch, checkout, section)
+
+    # assert
+    assert rc == 0, "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize("data", [{}, {"layout": {"template": 1}}])
+def test_a_product_is_held_to_the_template_with_and_without_the_marker(monkeypatch, checkout, data):
+    # arrange
+    _write(checkout, "docs/x.md", "README.md")
+
+    # act
+    red = _run_check(monkeypatch, checkout, data)
+    (checkout / "src/markdown").mkdir(parents=True)
+    (checkout / "docs").rename(checkout / "src/markdown/docs")
+    green = _run_check(monkeypatch, checkout, data)
+
+    # assert
+    assert (red, green) == (1, 0)
+
+
+def test_a_declared_path_that_is_gone_is_red_and_no_line_is_proposed_for_it(monkeypatch, checkout, capsys):
+    # arrange
+    _write(checkout, "README.md")
+
+    # act
+    rc = _run_check(monkeypatch, checkout, {"layout": {"projects": {"java/old": "old"}}})
+
+    # assert
+    said = "".join(capsys.readouterr())
+    assert rc == 1 and "old: declared but missing" in said and "projects:" not in said
+
+
+def test_a_file_git_does_not_track_is_named_and_not_red(monkeypatch, checkout, capsys):
+    """A build that leaves a file lying about does not change the verdict; a file about to be added is announced."""
+    # arrange
+    _write(checkout, "README.md")
+    subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
+    _write(checkout, "docs/new.md")
+
+    # act
+    rc = _run_check(monkeypatch, checkout, {}, add=False)
+
+    # assert
+    assert rc == 0 and "docs is not tracked by git yet" in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize("broken", ["no checkout", "git fails", "nothing tracked"])
+def test_a_tree_the_gate_could_not_read_is_red(monkeypatch, tmp_path, capsys, broken):
+    """Never "0 undeclared": where git does not say what the product's files are there is no verdict."""
+    # arrange
+    _write(tmp_path, "src/python/a/a.py")
+    if broken != "no checkout":
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    if broken == "git fails":
+        (tmp_path / ".git" / "HEAD").write_text("broken", encoding="utf-8")
+
+    # act
+    rc = _run_check(monkeypatch, tmp_path, {}, add=False)
+
+    # assert
+    said = "".join(capsys.readouterr())
+    assert rc == 1 and "is where the template" not in said
+
+
+def test_one_line_covers_a_folder_only_where_nothing_in_it_has_its_place(monkeypatch, checkout, capsys):
+    """`deploy/image/image.pin` is on the root list, so a line for `deploy` would declare it away."""
+    # arrange
+    _write(checkout, "plugins/a/x.md", "plugins/b/x.md", "deploy/image/image.pin", "deploy/lab/a.sh", "deploy/env/b.sh")
+
+    # act
+    _run_check(monkeypatch, checkout, {})
+
+    # assert
+    out = capsys.readouterr().out
+    assert out[out.index("projects:"):].split() == ["projects:", "shell/deploy/env:", "deploy/env", "shell/deploy/lab:",
+                                                    "deploy/lab", "markdown/plugins:", "plugins"]
+
+
+def test_a_product_with_a_firn_manifest_gets_the_lines_as_its_model_writes_them(monkeypatch, checkout, capsys):
+    # arrange
+    _write(checkout, "docs/a.md")
+    monkeypatch.setattr(ProductContext, "from_model", lambda self: True)
+
+    # act
+    _run_check(monkeypatch, checkout, {})
+
+    # assert
+    out = capsys.readouterr().out
+    assert 'key = "markdown/docs"\n      text = "docs"' in out and "layout typeOf Layout {" in out and "projects:" not in out

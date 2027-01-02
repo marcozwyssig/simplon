@@ -1,10 +1,15 @@
-"""`support:layout` - where a product's tree follows the directory template and where it declares otherwise
-(si#936), over the whole repository since si#1366.
+"""`support:layout` and `test:layout` - where a product's tree follows the directory template and where it declares
+otherwise (si#936), over the whole repository since si#1366.
 
-A REPORT, NOT A GATE. Nothing in this kernel refuses a tree (the section's own premise, `manifest.layout`):
-products differ, and a refusal would turn the report into the exemption list si#53 struck. The command
-states what it finds and exits 0 on every tree it could read, so a product can run it in CI as a migration
-counter - the number of undeclared FILES, on the last line, is the work left - without it ever failing a build.
+A REPORT AND A GATE OVER ONE SURVEY. `support:layout` shows the whole tree and exits 0 on every tree it could read.
+`test:layout` is red while one file is neither where the template puts it nor declared in `layout:`, and every product's
+CI runs it. Until si#1482 there was only the report, because products differ and a refusal would have become the
+exemption list si#53 struck. The maintainer decided otherwise on 2027-01-01: a count nobody has to read stops going
+down. What keeps the rule cheap is that a deviation is one line for a whole folder, which the gate's message writes out.
+
+THE GATE JUDGES WHAT GIT TRACKS, so that its verdict is the same in a fresh checkout and after a build that left a file
+lying about. An untracked file it would be red for is said, so that nobody learns it from CI after `git add`. Where it
+cannot see the whole tree it is red: a part without a finding is not a tree without one.
 
 THE FILES ARE GIT'S. What git ignores is no finding, and a file not yet added is one. In a checkout where git does not
 answer there is no report and the rc is 1: "0 undeclared" would read as "nothing left to move". Without a checkout
@@ -77,12 +82,13 @@ def _walk(root: Path, tops: Iterable[str]) -> frozenset[str]:
     return frozenset(found)
 
 
-def listing(root: Path, tests: str) -> Listing:
-    """What git tracks or would track below `root` and is on disk; ValueError, with git's words, when `root` is in a
+def listing(root: Path, tests: str, *, untracked: bool = True) -> Listing:
+    """What git tracks and, with `untracked`, would track below `root` and is on disk; ValueError, with git's words, when `root` is in a
     checkout and git does not answer. A file moved without `git add` counts where it is now, not where it was."""
     if not any((folder / ".git").exists() for folder in (root, *root.parents)):
         return Listing(_walk(root, ("src", tests)), "this is no git checkout")
-    listed = gitops.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", without=FOREIGN)
+    others = ("--others", "--exclude-standard") if untracked else ()
+    listed = gitops.git(root, "ls-files", "-z", "--cached", *others, without=FOREIGN)
     if not listed.ok:
         raise ValueError(f"`git ls-files` failed in {root} (rc {listed.rc}), so there is no count: {listed.err.strip()}")
     files = frozenset(name for name in listed.out.split("\0") if name and os.path.lexists(root / name))
@@ -395,31 +401,132 @@ def _count(files: int) -> str:
     return f"{files} file" if files == 1 else f"{files} files"
 
 
-def report() -> int:
-    """Print where this product's tree follows the directory template and where it declares otherwise; 1 only when git
-    could not list the tree."""
+class _Survey(NamedTuple):
+    product: str
+    lay: layout.Layout
+    source: str
+    findings: list[Finding]
+    files: frozenset[str]
+    partial: str
+
+
+def _surveyed(who: str, *, untracked: bool) -> _Survey | None:
+    """The survey of this product's tree; None, said, when git could not list it."""
     ctx = context.current()
     data = ctx.manifest_data()
-    lay = layout.declared(data, str(ctx.manifest_path))
-    reports = _reports_dir(data, lay, str(ctx.manifest_path))
+    source = str(ctx.manifest_path)
+    lay = layout.declared(data, source)
+    reports = _reports_dir(data, lay, source)
     try:
-        listed = listing(ctx.root, lay.tests)
+        listed = listing(ctx.root, lay.tests, untracked=untracked)
     except ValueError as unread:
         log.error(str(unread))
-        return 1
+        return None
     try:
-        block = launchers.launcher_orch_dir(ctx.name, ctx.root, None, who="support layout")
+        block = launchers.launcher_orch_dir(ctx.name, ctx.root, None, who=who)
     except ValueError as unread:
         log.warn(f"the orchestrator block is counted like any other folder: {unread}")
         block = ""
-    findings = survey(ctx.root, listed.files, lay, outputs.declared(data, str(ctx.manifest_path)), reports,
-                      product=ctx.name, block=block)
-    log.info(f"layout of {ctx.name} (template {'on' if lay.templated else 'off'})")
-    for f in findings:
+    return _Survey(ctx.name, lay, source, survey(ctx.root, listed.files, lay, outputs.declared(data, source), reports,
+                                                 product=ctx.name, block=block), listed.files, listed.partial)
+
+
+def report() -> int:
+    """Print where this product's tree follows the directory template and where it declares otherwise; 1 only when git
+    could not list the tree."""
+    seen = _surveyed("support layout", untracked=True)
+    if seen is None:
+        return 1
+    log.info(f"layout of {seen.product} (template {'on' if seen.lay.templated else 'off'})")
+    for f in seen.findings:
         print(f"  {f.state:<11} {f.path}  ({f.detail}{', ' + _count(f.files) if f.files else ''})")
-    counts = Counter(f.state for f in findings)
-    left = _count(sum(f.files for f in findings if f.state == "undeclared"))
-    where = f" in src and {lay.tests}; the rest was not looked at, {listed.partial}" if listed.partial else ""
+    counts = Counter(f.state for f in seen.findings)
+    left = _count(sum(f.files for f in seen.findings if f.state == "undeclared"))
+    where = f" in src and {seen.lay.tests}; the rest was not looked at, {seen.partial}" if seen.partial else ""
     print(f"{counts['conformant']} conformant, {counts['declared']} declared, "
           f"{counts['undeclared']} undeclared ({left}){where}")
     return 0
+
+
+#: The technology a suffix belongs to, for the line the gate proposes where no build file says it.
+_BY_SUFFIX = {".md": "markdown", ".adoc": "adoc", ".sh": "shell", ".py": "python", ".java": "java", ".firn": "firn",
+              ".ts": "typescript", ".js": "typescript", ".cs": "dotnet", ".cpp": "cpp", ".h": "cpp"}
+
+
+def _technology(files: Collection[str]) -> str:
+    """The technology most likely to own `files`: the one whose build file is among them, else the one most suffixes name,
+    else the placeholder a person fills in."""
+    names = [posixpath.basename(f) for f in files]
+    for technology, build_files in layouttemplate.BUILD_FILES.items():
+        if any(fnmatch.fnmatchcase(name, wanted) for name in names for wanted in build_files):
+            return technology
+    named = Counter(_BY_SUFFIX[suffix] for name in names if (suffix := posixpath.splitext(name)[1]) in _BY_SUFFIX)
+    return named.most_common(1)[0][0] if named else "<technology>"
+
+
+def _key(path: str, files: Collection[str]) -> str:
+    """The key of `layout: projects:` that declares `path` where it is."""
+    own = path.removeprefix("src/")
+    if own != path and own.split("/")[0] in layout.TECHNOLOGIES:
+        return own
+    return f"{_technology([f for f in files if _within(f, path)])}/{own}"
+
+
+def _as_model(keys: Mapping[str, str]) -> str:
+    """The entries `keys`, key to path, as a firn manifest writes them."""
+    lines = ["layout typeOf Layout {", "  entry projects typeOf Value {"]
+    for number, (key, path) in enumerate(keys.items(), 1):
+        lines += [f"    entry kept{number} typeOf Value {{", f'      key = "{key}"', f'      text = "{path}"', "    }"]
+    return "\n".join([*lines, "  }", "}"])
+
+
+def _as_yaml(keys: Mapping[str, str]) -> str:
+    return "\n".join(["layout:", "  projects:", *(f"    {key}: {path}" for key, path in keys.items())])
+
+
+def _folders(paths: Iterable[str], seen: _Survey) -> list[str]:
+    """`paths` without those another covers, and with those of one top folder replaced by that folder, where there are
+    several and no file in it is in its place or declared: a tree of a hundred plugins is one line."""
+    kept = {f.path for f in seen.findings if f.state != "undeclared"}
+    wrong = set(paths)
+    counted = Counter(path.split("/")[0] for path in wrong if "/" in path)
+
+    def whole(top: str) -> bool:
+        return (top not in ("src", posixpath.normpath(seen.lay.tests)) and not any(_within(path, top) for path in kept)
+                and all(_outside(f) in wrong for f in seen.files if _within(f, top)))
+
+    tops = {top for top, number in counted.items() if number > 1 and whole(top)}
+    lines = {path.split("/")[0] if path.split("/")[0] in tops else path for path in wrong}
+    return sorted(path for path in lines if not any(path != other and _within(path, other) for other in lines))
+
+
+def check() -> int:
+    """`test:layout`: 1 while a file git tracks is neither where the template puts it nor declared, or while the tree could
+    not be read as a whole."""
+    seen = _surveyed("test layout", untracked=False)
+    if seen is None:
+        return 1
+    if seen.partial:
+        log.error(f"test layout: the tree was not read as a whole, so there is no verdict: {seen.partial}")
+        return 1
+    wrong = [f for f in seen.findings if f.state == "undeclared"]
+    everything = _surveyed("test layout", untracked=True)
+    if everything is None:
+        return 1
+    named = {f.path for f in wrong}
+    for f in everything.findings:
+        if f.state == "undeclared" and f.path not in named:
+            log.warn(f"{f.path} is not tracked by git yet; once it is, this check is red for it: {f.detail}")
+    if not wrong:
+        log.ok(f"test layout: every one of the {_count(len(seen.files))} git tracks is where the template or `layout:` says")
+        return 0
+    log.error(f"test layout: {_count(sum(f.files for f in wrong))} neither where the directory template puts them nor "
+              f"declared in `layout:` of the manifest:")
+    for f in wrong:
+        log.error(f"  {f.path}{f' ({_count(f.files)})' if f.files else ''}: {f.detail}")
+    movable = _folders((f.path for f in wrong if f.files), seen)
+    if movable:
+        log.error("Move each to its place, or declare it where it is, one line for a folder. These lines declare all of them:")
+        keys = {_key(path, seen.files): path for path in movable}
+        print(_as_model(keys) if context.current().from_model() else _as_yaml(keys))
+    return 1
