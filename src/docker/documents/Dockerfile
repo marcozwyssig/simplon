@@ -36,6 +36,9 @@ COPY --from=doctoolchain --chown=dtcuser:dtcgroup /home/dtcuser /home/dtcuser
 
 # The same Asciidoctor as docToolchain's own run takes, for a script of Ruby's: `test:asciidoc` asks it for its messages.
 COPY asciidoctor-ruby /usr/local/bin/asciidoctor-ruby
+RUN mkdir -p /usr/local/lib/jffi /tmp/jffi && cd /tmp/jffi \
+ && jar xf /home/dtcuser/.gradle/caches/modules-2/files-2.1/org.jruby/jruby-complete/9.4.7.0/*/jruby-complete-9.4.7.0.jar "jni/$(uname -m)-Linux" \
+ && mv "jni/$(uname -m)-Linux"/*.so /usr/local/lib/jffi/ && rm -r /tmp/jffi
 RUN asciidoctor-ruby -e 'require "asciidoctor"; require "asciidoctor-diagram"; puts Asciidoctor::VERSION'
 
 # The container runs as the caller, whoever that is, so nothing may need a home of its own to write to.

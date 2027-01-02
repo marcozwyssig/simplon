@@ -57,9 +57,10 @@ for platform in $platforms; do
     here="$image:check-${platform#linux/}"
     docker buildx build --builder "$builder" --platform "$platform" --tag "$here" --load .
     echo "documents.sh: $platform: Asciidoctor renders both diagrams"
-    docker run --rm --platform "$platform" --network none --user 4321:4321 --volume "$work:/project:ro" \
+    docker run --rm --platform "$platform" --network none --user 4321:4321 --read-only --tmpfs /tmp --volume "$work:/project:ro" \
         --entrypoint asciidoctor-ruby "$here" -e '
             require "asciidoctor"; require "asciidoctor-diagram"
+            $stdout.dup.close                  # needs the native library
             Asciidoctor.convert_file("/project/docs/a.adoc", safe: :unsafe, mkdirs: true, to_dir: "/tmp/o")
             there = Dir["/tmp/o/*.svg"].map { |each| File.basename(each) }.sort
             there == %w(one.svg two.svg) or abort("diagrams: #{there}")'
