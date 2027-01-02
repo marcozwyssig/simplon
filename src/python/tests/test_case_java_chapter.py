@@ -57,8 +57,8 @@ import yaml
 from simplon.cli import bootstrap
 from simplon.adapters import docker
 from simplon.manifest import catalogue as catalogue_mod
+from simplon.manifest import documents
 from simplon.manifest import load as manifest_mod
-from simplon.tasks import docs as docs_task
 from simplon.tasks.testrun import IMPL_DETAIL
 from simplon.kernel.verdict import GateVerdict, Verdict
 
@@ -630,23 +630,14 @@ def test_the_price_of_the_detour_is_the_one_the_page_that_measured_it_carries():
         f"the chapter says {here[1].groups()}, test-levels.md measured {there[1].groups()}")
 
 
-def test_the_doctoolchain_key_the_chapter_names_is_the_one_the_task_reads():
-    """The `docs` section tells a Java product the two things it has to declare to get a PDF. One of them
-    is a manifest key, and the key's name lives in `simplon.tasks.docs` - a rename there would leave the
-    chapter telling people to write something the task never looks for."""
-    # arrange
-    body = _text()
+def test_the_documents_section_the_chapter_shows_is_the_products_and_names_its_document():
+    """The `docs` section tells a Java product the one thing it has to declare to get a PDF."""
+    # act
+    named = documents.declared(yaml.safe_load(FIXTURE.read_text(encoding="utf-8")))
 
-    # act / assert
-    assert f"{docs_task.VERSION_KEY}:" in body, (
-        f"the chapter does not name the manifest key '{docs_task.VERSION_KEY}' the render reads")
-    assert docs_task.CONFIG_FILE in body, (
-        f"the chapter does not name the config file '{docs_task.CONFIG_FILE}' docToolchain looks for")
-
-    # assert: and the version it shows is one the product really declares, held to the same pin gate
-    declared = str(yaml.safe_load(FIXTURE.read_text(encoding="utf-8"))[docs_task.VERSION_KEY])
-    assert f'{docs_task.VERSION_KEY}: "{declared}"' in body
-    assert docker.pinned_image(f"{docs_task.IMAGE_REPOSITORY}:{declared}", "the chapter")
+    # assert
+    assert named is not None and named.paths() == ["src/docs/manual.adoc"]
+    assert "`documents: {source: src/docs, files: {manual.adoc: {}}}`" in _text()
 
 
 # --- the chapter's own design ---------------------------------------------------------------------------

@@ -1,8 +1,8 @@
 """Unit tests for simplon.tasks.docs (netctl#1280): the docToolchain render, driven purely by the
-manifest's pinned image tag and the product root, read through simplon.manifest.context - no product import.
+manifest's `documents:` and the product root, read through simplon.manifest.context - no product import.
 
-The docker invocation is stubbed, so these assert the DECISIONS (which tag is pinned, what is refused)
-rather than that docker works. AAA throughout.
+The docker invocation is stubbed, so these assert the DECISIONS (what is asked for, what is refused)
+rather than that docker works; `test_documents_e2e.py` renders. AAA throughout.
 """
 import os
 from pathlib import Path
@@ -19,7 +19,13 @@ from simplon.tasks import docs as docs_cmd
 from conftest import lifecycle_name
 
 
+#: One document, which each test's product has.
+WANTED = {"documents": {"source": "docs", "files": {"a.adoc": {"formats": ["html"]}}}}
+
+
 def _register(monkeypatch, tmp_path, data):
+    (tmp_path / "docs").mkdir(exist_ok=True)
+    (tmp_path / "docs" / "a.adoc").write_text("= A\n", encoding="utf-8")
     ctx = ProductContext("sample", tmp_path, tmp_path / "sample.yaml")
     monkeypatch.setattr(context, "_current", ctx)
     monkeypatch.setattr(ProductContext, "manifest_data", lambda self: data)
@@ -39,7 +45,8 @@ def _html(root):
     """A rendered artefact where the command looks for one."""
     out = root / docs_cmd.OUTPUT_DIR / "html5"
     out.mkdir(parents=True)
-    (out / "index.html").write_text("<html></html>", encoding="utf-8")
+    (out / "a.html").write_text("<html></html>", encoding="utf-8")
+    (root / "build" / "documents.log").write_text("", encoding="utf-8")
 
 
 # --- where the render lands (si#936) ----------------------------------------------------------------------
@@ -63,28 +70,33 @@ def test_an_untemplated_product_renders_docs_under_the_toolchain_default():
     assert out == Path("build/docToolchain"), f"expected build/docToolchain, got {out}"
 
 
-def test_an_empty_templated_render_names_the_config_key(monkeypatch, tmp_path):
-    """A templated render that finds no HTML tells the product which docToolchain key to set."""
+# --- what is asked for (si#1499) -------------------------------------------------------------------------
+
+
+def test_the_container_gets_the_configuration_of_the_documents_the_manifest_names(monkeypatch, tmp_path):
     # arrange
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v9.9.9", "layout": {"template": 1}})
-    _stub_run(monkeypatch, rc=0)
-    messages = []
-    monkeypatch.setattr(log, "die", lambda msg, *a, **k: (_ for _ in ()).throw(SystemExit(messages.append(msg) or 1)))
+    data = {"documents": {"source": "docs", "files": {"a.adoc": None, "it's.adoc": {"formats": "pdf"}}}, "layout": {"template": 1}}
+    _register(monkeypatch, tmp_path, data)
+    (tmp_path / "docs" / "it's.adoc").write_text("= B\n", encoding="utf-8")
+    seen = []
+    _stub_run(monkeypatch, rc=1, seen=seen)
 
     # act
     with pytest.raises(SystemExit):
         docs_cmd.render()
 
     # assert
-    assert "outputPath = 'build/docs'" in messages[0], f"the message must name the config key: {messages[0]}"
+    argv = seen[0]
+    handed = next(each for each in argv if each.startswith("DOCUMENTS="))
+    assert docs_cmd.IMAGE in argv and "--platform" not in argv and f"{tmp_path}:/project" in argv
+    assert "outputPath = 'build/docs'\ninputPath = 'docs'\n" in handed
+    assert "[file: 'a.adoc', formats: ['html', 'pdf']],\n    [file: 'it\\'s.adoc', formats: ['pdf']]," in handed
+    assert "generateHTML generatePDF -PmainConfigFile=build/documents.groovy" in argv[-1]
 
 
-# --- the pinned version ---------------------------------------------------------------------------------
-
-
-def test_render_pins_the_image_tag_the_manifest_declares(monkeypatch, tmp_path):
+def test_only_the_formats_somebody_wants_are_generated(monkeypatch, tmp_path):
     # arrange
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v9.9.9"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     seen = []
     _stub_run(monkeypatch, rc=0, seen=seen)
     _html(tmp_path)
@@ -92,27 +104,49 @@ def test_render_pins_the_image_tag_the_manifest_declares(monkeypatch, tmp_path):
     # act
     rc = docs_cmd.render()
 
-    # assert: the tag reaches the image reference verbatim, and the product root is what is mounted
-    assert rc == 0
-    argv = seen[0]
-    assert "doctoolchain/doctoolchain:v9.9.9" in argv
-    assert f"{tmp_path}:/project" in argv
+    # assert
+    assert rc == 0 and "generateHTML" in seen[0][-1] and "generatePDF" not in seen[0][-1]
 
 
-def test_render_runs_the_container_on_the_amd64_platform(monkeypatch, tmp_path):
-    # arrange: the image publishes no arm64 variant, so on Apple Silicon it runs under emulation or not
-    # at all
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+@pytest.mark.parametrize("data, config, says", [
+    ({}, False, "names no documents"),
+    ({**WANTED, "doctoolchain_version": "v3.5.0"}, False, "`doctoolchain_version:` is gone (si#1499)"),
+    ({**WANTED}, True, "docToolchainConfig.groovy is not read any more (si#1499)"),
+    ({"documents": {"source": "docs", "files": {"gone.adoc": {}}}}, False, "names what is not there: docs/gone.adoc"),
+], ids=["none", "version", "config", "gone"])
+def test_what_cannot_be_rendered_says_what_to_write_and_starts_nothing(monkeypatch, tmp_path, capsys, data, config, says):
+    # arrange
+    _register(monkeypatch, tmp_path, data)
     seen = []
-    _stub_run(monkeypatch, rc=0, seen=seen)
-    _html(tmp_path)
+    _stub_run(monkeypatch, seen=seen)
+    if config:
+        (tmp_path / "docToolchainConfig.groovy").write_text("inputPath = 'docs'\n", encoding="utf-8")
 
     # act
-    docs_cmd.render()
+    with pytest.raises(SystemExit):
+        docs_cmd.render()
 
     # assert
-    argv = seen[0]
-    assert argv[argv.index("--platform") + 1] == "linux/amd64"
+    assert says in "".join(capsys.readouterr()) and seen == []
+
+
+def test_a_diagram_that_did_not_render_is_red_once_with_its_document_and_line(monkeypatch, tmp_path, capsys):
+    # arrange: what docToolchain 3.5.0 logs, for HTML and again for PDF, and ends 0
+    _register(monkeypatch, tmp_path, {**WANTED})
+    _stub_run(monkeypatch, rc=0)
+    _html(tmp_path)
+    (tmp_path / "build" / "documents.log").write_text(2 * (
+        "Converting /project/docs/guide/a.adoc\n"
+        "Failed to generate image: d2 failed: err: failed to compile -: -:2:1: connection missing destination\n"
+        "SEVERE: a.adoc: line 16: Failed to generate image: d2 failed: err: failed to compile\n"), encoding="utf-8")
+
+    # act
+    with pytest.raises(SystemExit):
+        docs_cmd.render()
+
+    # assert
+    said = "".join(capsys.readouterr())
+    assert said.count("docs/guide/a.adoc:16: d2 failed") == 1 and "1 diagram(s) were not rendered" in said
 
 
 # --- which uid the container runs as (si#78) -------------------------------------------------------------
@@ -180,7 +214,7 @@ def test_render_runs_the_container_as_the_caller_when_the_tree_is_the_callers(mo
     # the ordinary case - a product whose own build runs `--user`, so nothing under the tree is
     # root-owned. `--user 0:0` here is what made `build docs` followed by `build jar` rc 1 with
     # `Cannot create directory '/work/.gradle/8.14.3/fileHashes'` (si#78)
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     seen = []
     _stub_run(monkeypatch, rc=0, seen=seen)
     _html(tmp_path)
@@ -211,7 +245,7 @@ def test_a_caller_who_IS_root_gets_a_container_that_runs_as_root(monkeypatch, tm
     """
     # arrange
     _as(monkeypatch, 0, 0)
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     seen = []
     _stub_run(monkeypatch, rc=0, seen=seen)
     _html(tmp_path)
@@ -230,7 +264,7 @@ def test_the_warning_names_the_caller_that_cannot_write_rather_than_whoever_ran_
     came from `os.getuid()` - so the message a person sees depended on who ran the test rather than on
     who the render decided it was."""
     # arrange
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     _as(monkeypatch, *CALLER, unwritable=[_blocked(tmp_path / docs_cmd.GRADLE_STATE / "8.1.1")])
     _stub_run(monkeypatch, rc=0)
     _html(tmp_path)
@@ -245,7 +279,7 @@ def test_the_warning_names_the_caller_that_cannot_write_rather_than_whoever_ran_
 def test_render_leaves_nothing_the_caller_cannot_delete_when_it_ran_as_the_caller(monkeypatch, tmp_path):
     # arrange: the same run, asserted from the consumer's side. `docker.user_args` is the kernel's one
     # rule about a container writing into a bind mount, and this render used to be its only exception
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     seen = []
     _stub_run(monkeypatch, rc=0, seen=seen)
     _html(tmp_path)
@@ -263,7 +297,7 @@ def test_render_falls_back_to_root_when_the_tree_it_must_write_is_not_writable(m
     # runs as root and leaves `.gradle/` root-owned. Measured against docToolchain v3.5.0: the same render
     # as the caller dies with `Could not update /project/.gradle/8.1.1/fileChanges/last-build.bin`, as root
     # it is rc 0
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     # si#261, and this one PASSED AS ROOT FOR THE WRONG REASON: `os.access` answers yes to root whatever
     # the mode, so the fallback never fired and `0:0` came out because the CALLER was root. The assertion
     # was right and the path to it was not. Stated, it is the fallback that produces root - on any machine.
@@ -285,7 +319,7 @@ def test_render_falls_back_to_root_for_an_unwritable_directory_below_the_tree(mo
     # `--user` build: `.gradle/` belongs to the caller, `.gradle/8.1.1/` below it belongs to root. A check
     # that stats only the two tops calls this writable and hands the render a uid that dies on its first
     # bookkeeping write
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     # si#261: the same ambient read, one level deeper - and the walk is the point of this test, so the
     # unwritable entry has to be the deep one and nothing above it.
     _as(monkeypatch, *CALLER,
@@ -366,7 +400,7 @@ def _ownership_follows_the_tops(monkeypatch, blocked):
 def test_a_templated_render_inspects_the_output_tree_it_writes(monkeypatch, tmp_path):
     # arrange: a templated product with `output: dist` writes `dist/docs`; an unwritable `dist/` must decide
     # the uid even though `build/` is fine
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0", "output": "dist",
+    _register(monkeypatch, tmp_path, {**WANTED, "output": "dist",
                                       "layout": {"template": 1}})
     _as(monkeypatch, *CALLER, unwritable=[_blocked(tmp_path / "dist")])
     _ownership_follows_the_tops(monkeypatch, [tmp_path / "dist"])
@@ -374,7 +408,8 @@ def test_a_templated_render_inspects_the_output_tree_it_writes(monkeypatch, tmp_
     _stub_run(monkeypatch, rc=0, seen=seen)
     out = tmp_path / "dist" / "docs" / "html5"
     out.mkdir(parents=True, exist_ok=True)
-    (out / "index.html").write_text("<html></html>", encoding="utf-8")
+    (out / "a.html").write_text("<html></html>", encoding="utf-8")
+    (tmp_path / "dist" / "documents.log").write_text("", encoding="utf-8")
 
     # act
     docs_cmd.render()
@@ -386,7 +421,7 @@ def test_a_templated_render_inspects_the_output_tree_it_writes(monkeypatch, tmp_
 
 def test_an_untemplated_render_ignores_a_blocked_output_dir_it_does_not_write(monkeypatch, tmp_path):
     # arrange: the twin - without the marker the render writes build/docToolchain whatever `output:` says
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0", "output": "dist"})
+    _register(monkeypatch, tmp_path, {**WANTED, "output": "dist"})
     _as(monkeypatch, *CALLER, unwritable=[_blocked(tmp_path / "dist")])
     _ownership_follows_the_tops(monkeypatch, [tmp_path / "dist"])
     seen = []
@@ -403,7 +438,7 @@ def test_an_untemplated_render_ignores_a_blocked_output_dir_it_does_not_write(mo
 def test_render_says_which_path_forced_it_to_run_as_root(monkeypatch, tmp_path, capsys):
     # arrange: the half si#78 asked for independently of the uid decision - a render that leaves a tree the
     # product's own build cannot write should say so, instead of letting gradle say it two commands later
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     # si#261: the tree is unwritable because this test says so. Permission bits alone said nothing to a
     # root caller, so this branch was unreachable on exactly the machines where it matters most.
     _as(monkeypatch, *CALLER, unwritable=[_blocked(tmp_path / docs_cmd.GRADLE_STATE / "8.1.1")])
@@ -425,7 +460,7 @@ def test_render_does_not_run_as_root_merely_because_the_written_paths_exist(monk
     # arrange: existence is not the question - ownership is. A check keyed on "has this tree been built
     # before" would send every second run back to root and rebuild the defect
     _as(monkeypatch, *CALLER)
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     for rel in docs_cmd.WRITTEN_PATHS:
         (tmp_path / rel / "deep" / "deeper").mkdir(parents=True)
         (tmp_path / rel / "deep" / "a-file").write_text("x", encoding="utf-8")
@@ -443,7 +478,7 @@ def test_render_does_not_run_as_root_merely_because_the_written_paths_exist(monk
 def test_render_names_the_uid_it_ran_as_when_the_container_fails(monkeypatch, tmp_path, capsys):
     # arrange: with two branches, WHICH one ran is part of the cause - a permission message from the
     # caller branch means something entirely different from one out of the root branch
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     _stub_run(monkeypatch, rc=1)
 
     # act
@@ -454,76 +489,12 @@ def test_render_names_the_uid_it_ran_as_when_the_container_fails(monkeypatch, tm
     assert f"as {os.getuid()}:{os.getgid()}" in capsys.readouterr().err
 
 
-def test_render_refuses_a_manifest_that_pins_no_version(monkeypatch, tmp_path):
-    # arrange: an unpinned tool would render against whatever `latest` happens to be
-    _register(monkeypatch, tmp_path, {})
-    _stub_run(monkeypatch, rc=0)
-
-    # act / assert
-    with pytest.raises(ValueError, match="doctoolchain_version"):
-        docs_cmd.render()
-
-
-@pytest.mark.parametrize("version", ["latest", "", "  "])
-def test_render_refuses_a_tag_that_is_declared_but_moves(monkeypatch, tmp_path, version):
-    # arrange: si#47. This check used to ask only that a tag be DECLARED, so `doctoolchain_version:
-    # latest` came through - while `build:site` refused exactly that shape in a product's manifest, at
-    # length and in writing. A kernel that argues for a pin in one task and takes `latest` in the other
-    # has a rule and an exception, and the exception is what a reader remembers
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": version})
-    _stub_run(monkeypatch, rc=0)
-
-    # act / assert
-    with pytest.raises(ValueError):
-        docs_cmd.render()
-
-
-def test_render_refuses_the_moving_tag_by_the_same_gate_the_site_build_uses(monkeypatch, tmp_path):
-    # arrange: not "a check that behaves the same" but the same function - `simplon.adapters.docker.pinned_image`,
-    # which is also what `build:site` calls and what the kernel's own two images are validated by. The
-    # message names the manifest key, so the reader is told which line to change
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "latest"})
-    _stub_run(monkeypatch, rc=0)
-
-    # act / assert
-    with pytest.raises(ValueError) as excinfo:
-        docs_cmd.render()
-    message = str(excinfo.value)
-    assert docs_cmd.VERSION_KEY in message
-    assert "latest" in message
-
-    # assert: and the hint sends the author to the right edit. This key holds a TAG, so the default
-    # hint - "pin it as '<image>:<tag>', e.g. 'hugomods/hugo:exts-0.148.2'" - would be a message that
-    # is confidently wrong about the one line the reader is about to change
-    assert "hugomods" not in message
-    assert f"{docs_cmd.VERSION_KEY}: v3.5.0" in message
-
-
-@pytest.mark.parametrize("version", ["v3.5.0", "3.5.0", "5.3.2-boneyard"])
-def test_render_accepts_a_tag_that_names_one_version(monkeypatch, tmp_path, version):
-    # arrange: the gate must not cost a valid pin. The refusal is about tags that MOVE, and the tags
-    # docToolchain actually publishes - a leading 'v' or not, a suffixed build - have to keep working.
-    # 'v3.5.0' is not an example: it is the value netctl's manifest declares today, and this refusal is
-    # an EXPRESSION rule, so the one manifest it can actually reach has to keep loading
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": version})
-    seen = []
-    _stub_run(monkeypatch, rc=0, seen=seen)
-    _html(tmp_path)
-
-    # act
-    rc = docs_cmd.render()
-
-    # assert
-    assert rc == 0
-    assert f"{docs_cmd.IMAGE_REPOSITORY}:{version}" in seen[0]
-
-
 # --- the two failures ------------------------------------------------------------------------------------
 
 
 def test_render_dies_when_the_container_reports_a_failure(monkeypatch, tmp_path):
     # arrange
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     _stub_run(monkeypatch, rc=1)
 
     # act / assert
@@ -534,7 +505,7 @@ def test_render_dies_when_the_container_reports_a_failure(monkeypatch, tmp_path)
 def test_render_dies_when_a_green_run_produced_no_html(monkeypatch, tmp_path):
     # arrange: docToolchain reports a config naming a missing file as a WARNING, so a stale path after a
     # directory move exits 0 with an empty tree (netctl#548) - the case this check exists for
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     _stub_run(monkeypatch, rc=0)
 
     # act / assert
@@ -553,7 +524,7 @@ def test_render_falls_back_to_root_when_the_tree_is_writable_but_not_the_callers
     dies one bookkeeping write in. It now takes the same root fallback an unwritable tree does.
     """
     # arrange: everything writable, nothing ours
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     (tmp_path / docs_cmd.GRADLE_STATE / "8.1.1").mkdir(parents=True)
     monkeypatch.setattr(docs_cmd.docker.os, "getuid",
                         lambda: (tmp_path / docs_cmd.GRADLE_STATE).stat().st_uid + 1)
@@ -581,7 +552,7 @@ def _interrupting(seen: list):
 
 def test_the_render_container_is_named_and_labelled(monkeypatch, tmp_path):
     # arrange
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v9.9.9"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     seen: list = []
     _stub_run(monkeypatch, rc=0, seen=seen)
     _html(tmp_path)
@@ -595,7 +566,7 @@ def test_the_render_container_is_named_and_labelled(monkeypatch, tmp_path):
 
 def test_an_interrupted_render_removes_the_container_it_named(monkeypatch, tmp_path, removals):
     # arrange
-    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v9.9.9"})
+    _register(monkeypatch, tmp_path, {**WANTED})
     seen: list = []
     monkeypatch.setattr(docs_cmd, "run", _interrupting(seen))
 

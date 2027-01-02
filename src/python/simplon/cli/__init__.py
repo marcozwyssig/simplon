@@ -248,7 +248,7 @@ def _bound(fn: Callable[..., object], spec: Task,
     unknown = sorted((set(pinned) | set(presentation)) - known)
     if unknown:
         raise ManifestRefused(f"{where}: `with:`/`params:` name parameter(s) the impl does not take: "
-                              f"{', '.join(unknown)}")
+                              f"{', '.join(unknown)}{signatures.instead(spec.impl, unknown)}")
     # MANIFESTREFUSED, not ValueError (si#585): assembly runs at IMPORT in a product's own cli.py, so only
     # the hook `set_current` installs stands above it, and it drops the traceback for this type alone.
     try:

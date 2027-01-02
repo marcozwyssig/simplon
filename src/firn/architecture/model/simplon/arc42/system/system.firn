@@ -797,6 +797,10 @@ manifest_code typeOf ComponentCode {
   module m_manifest_handoffs typeOf Module {
     path = "manifest.handoffs"
   }
+  // si#1499: the AsciiDoc documents a product has.
+  module m_manifest_documents typeOf Module {
+    path = "manifest.documents"
+  }
   module m_manifest_merge typeOf Module {
     path = "manifest.merge"
   }

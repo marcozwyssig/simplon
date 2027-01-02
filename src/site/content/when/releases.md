@@ -36,7 +36,18 @@ adds the step `./<product>.sh test layout` itself; one that only delivers and ha
 
 **The template has a place for actifsource projects**, `src/as/<project>` (si#1482), with the Eclipse features and the update site of its plugins.
 
-**The image for documents** (si#1499): `ghcr.io/marcozwyssig/simplon-documents` holds docToolchain 3.5.0 and D2 0.12.2, for amd64 and arm64.
+**simplon renders the documents itself, with D2** (si#1499). `build:documents` and `test:asciidoc` run in one image of simplon's own,
+`ghcr.io/marcozwyssig/simplon-documents`, which holds docToolchain 3.5.0 and D2 0.12.2, for amd64 and arm64. A `[d2]` block renders like a `[plantuml]` one.
+A diagram that does not render is red in both commands, with document and line; `build:documents` used to end green without the picture.
+
+A product with one of these three has to change it. Each is red, and the message says what to write:
+
+- `doctoolchain_version:` goes. simplon names the version.
+- `docToolchainConfig.groovy` goes. The [`documents:` section](../../how/manifest/#an-asciidoc-document) names the documents instead: `inputPath` is `source:`, each
+  entry of `inputFiles` one of `files:`. A PDF theme moves into the document's header.
+- `image:` at `test:asciidoc` goes. Without `documents:` there, the command checks the files of the section.
+
+`test:asciidoc` now runs Asciidoctor 2.0.23, the one docToolchain brings, and that one does not notice an `ifdef` that never closes.
 
 simplon's own launcher runs the image of 0.104.0 (#1498).
 

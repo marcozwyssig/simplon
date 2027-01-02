@@ -13,13 +13,12 @@ from typer.testing import CliRunner
 
 from conftest import docker_is_usable
 from simplon import cli
-from simplon.adapters import modelstart
+from simplon.adapters import modelstart, pins
 from simplon.manifest import catalogue, load
 from simplon.manifest import context as context_mod
 from simplon.manifest.context import ProductContext
 from simplon.tasks import asciidoc
 
-IMAGE = "asciidoctor/docker-asciidoctor:1.108.1@sha256:0b75447cc4b616e18746a77cd2739ec4eedc0d2fb3d7e6db121a9dd2dd9dc078"
 #: Stands in every broken document and may not be printed.
 PRIVATE = "Kronjuwel"
 
@@ -50,7 +49,7 @@ def product(tmp_path: Path, monkeypatch) -> Path:
 
 
 def check(**given) -> int:
-    return asciidoc.check(_Ctx(), image=IMAGE, **given)
+    return asciidoc.check(_Ctx(), **given)
 
 
 def test_a_document_with_its_parts_is_green_and_nothing_is_written_beside_it(product, capfd):
@@ -72,10 +71,10 @@ def test_a_document_with_its_parts_is_green_and_nothing_is_written_beside_it(pro
     (f"{PRIVATE}\nstill the same\nparagraph <<gone,{PRIVATE}>> here\n", ":5", "nothing here has the id a link names: gone"),
     (f"|===\n|a |{PRIVATE}\n\n|1 |<<gone>>\n|===\n", ":6", "nothing here has the id a link names: gone"),
     (f"* {PRIVATE}\n* xref:gone[{PRIVATE}]\n", ":4", "nothing here has the id a link names: gone"),
-    (f"[d2]\n----\n{PRIVATE} -> b\n----\n", ":4", "the diagram is not rendered: Could not find the 'd2' executable in PATH"),
+    (f"[d2]\n----\n{PRIVATE} -> -> {{{{\n----\n", ":4", "the diagram does not render"),
     (f"[plantuml]\n----\na -> b : {PRIVATE}\nfoo (((\n----\n", ":4", "the diagram does not render"),
     ("include::/etc/passwd[]\n", ":3", "include leads out of the product root"),
-], ids=["cell", "table", "include", "link", "link-in-a-cell", "link-in-a-list", "program", "diagram", "outside"])
+], ids=["cell", "table", "include", "link", "link-in-a-cell", "link-in-a-list", "d2", "diagram", "outside"])
 def test_what_is_broken_is_red_with_its_place_and_without_the_text_around_it(product, capfd, text, place, says):
     write(product, {"docs/bad.adoc": "= Bad\n\n" + text})
 
@@ -196,7 +195,6 @@ QUOTES = {
     "endif": (f"ifdef::x[]\nendif::x[{PRIVATE}]\n", "malformed preprocessor directive - text not permitted"),
     "ifdef": (f"ifdef::[{PRIVATE}]\n", "malformed preprocessor directive - missing target"),
     "ifeval": (f"ifeval::[{PRIVATE}]\nendif::[]\n", "malformed preprocessor directive - invalid expression"),
-    "open": (f'ifeval::["{PRIVATE}" == "{PRIVATE}"]\ntext\n', "detected unterminated preprocessor conditional directive"),
     "include": (f":attribute-missing: drop-line\n\ninclude::{{nope}}/x.adoc[tag={PRIVATE}]\n", "include dropped due to missing attribute"),
     "footnote": (f"text footnoteref:[a,{PRIVATE}]\n", "found deprecated footnoteref macro")}
 
@@ -232,8 +230,9 @@ def test_more_documents_than_a_command_line_holds(product, capfd):
     assert rc == 0, capfd.readouterr().err
 
 
-def test_an_image_that_cannot_be_fetched_is_named_as_that(product, capfd):
-    rc = asciidoc.check(_Ctx(), image="nosuch.invalid/asciidoctor:1.0")
+def test_an_image_that_cannot_be_fetched_is_named_as_that(product, capfd, monkeypatch):
+    monkeypatch.setattr(asciidoc, "IMAGE", "nosuch.invalid/asciidoctor:1.0")
+    rc = check()
 
     err = capfd.readouterr().err
     assert rc == 1 and "could not be fetched" in err and "holds Asciidoctor" not in err
@@ -278,9 +277,16 @@ def test_stray_bars_that_fill_a_row_are_not_found(product):
     assert check() == 0
 
 
-def test_an_image_without_asciidoctor_is_no_verdict(product, capfd):
-    rc = asciidoc.check(_Ctx(), image="plantuml/plantuml:1.2026.10@sha256:"
-                                      "2cf2f097652701319e29b9e6a809e68d4ddb06fbeeb696705c097da8fa6d0507")
+def test_a_condition_that_never_closes_is_not_found(product):
+    """The limit the page names: Asciidoctor 2.0.23 says nothing, 2.0.26 does."""
+    write(product, {"docs/open.adoc": "= Open\n\nifdef::extra[]\ntext\n"})
+
+    assert check() == 0
+
+
+def test_an_image_without_asciidoctor_is_no_verdict(product, capfd, monkeypatch):
+    monkeypatch.setattr(asciidoc, "IMAGE", pins.image("busybox"))
+    rc = check()
 
     assert rc == 1
     assert "the container did not start Ruby" in capfd.readouterr().err
@@ -294,11 +300,10 @@ ci:
       asciidoc:
         command: test:asciidoc
         with:
-          image: %s
           documents: ["docs/**/*.adoc"]
           attributes: ["draft", "partsdir=../parts"]
           level: warning
-""" % IMAGE
+"""
 
 _FIRN = """package product.demo
 
@@ -306,14 +311,13 @@ demo typeOf simplon.manifest.Product {
   ci test {
     run asciidoc {
       command = simplon.catalogue.test_asciidoc
-      with image { text = "%s" }
       with documents { texts = "docs/**/*.adoc" }
       with attributes { texts = "draft", "partsdir=../parts" }
       with level { text = "warning" }
     }
   }
 }
-""" % IMAGE
+"""
 
 
 def test_the_command_is_the_same_in_yaml_and_in_firn_and_runs(product, tmp_path_factory, monkeypatch):

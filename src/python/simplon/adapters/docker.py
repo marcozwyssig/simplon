@@ -355,10 +355,10 @@ def pinned_image(image: str, where: str, *, hint: str = "") -> str:
     WHY IT LIVES HERE, in the module about running containers, rather than beside any one caller
     (si#47). It started in `tasks.site`, where it refused a PRODUCT's manifest image with a paragraph of
     reasons - while the kernel itself handed docker two references that would not have survived it, and
-    `tasks.docs` demanded only that a tag be DECLARED, letting `doctoolchain_version: latest` through.
+    `tasks.docs` demanded only that a tag be DECLARED, letting `latest` through.
     A rule the kernel argues for and does not keep is a rule the next reader believes less, whatever the
-    risk of the particular image. So there is now one gate and every image goes through it: the two the
-    manifest declares (`site:` image, `doctoolchain_version`) and the ones the kernel names ITSELF, which
+    risk of the particular image. So there is now one gate and every image goes through it: the ones the
+    manifest declares (a `site:` image) and the ones the kernel names ITSELF, which
     are validated where they are declared, at import. That is the shape si#34 used for coordinate
     placement - the check runs over the MERGED tree, so the catalogue's own placements are held to it too.
 
@@ -372,7 +372,7 @@ def pinned_image(image: str, where: str, *, hint: str = "") -> str:
     and guessing costs valid references.
 
     `hint` is the caller's, because the caller knows what the reader has to EDIT. A manifest key that
-    holds a whole reference wants the default; one that holds a bare tag - `doctoolchain_version` - does
+    holds a whole reference wants the default; one that holds a bare tag does
     not, and telling its author to write 'hugomods/hugo:exts-0.148.2' into it would be a message that
     sends them the wrong way with total confidence.
     """

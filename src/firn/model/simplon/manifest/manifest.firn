@@ -120,8 +120,8 @@ Product typeOf firn.core.Class extends simplon.pipeline.Keyed {
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
-  property doctoolchain_version typeOf firn.core.Composition {
-    range = simplon.manifest.DoctoolchainVersion
+  property documents typeOf firn.core.Composition {
+    range = simplon.manifest.Documents
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
@@ -538,8 +538,26 @@ DeploySource typeOf firn.core.Class extends simplon.pipeline.Keyed {
   }
 }
 
-// `doctoolchain_version:`, a scalar: the docToolchain the docs are built with.
-DoctoolchainVersion typeOf firn.core.Class extends simplon.manifest.KernelSection {}
+// `documents:` (si#1499): the AsciiDoc documents, each a file below `source`.
+Documents typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property source typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property files typeOf firn.core.Composition {
+    range = simplon.manifest.DocumentFile
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One `documents: files:` entry, by the file: what it is rendered to, html and pdf where it does not say.
+DocumentFile typeOf firn.core.Class extends simplon.pipeline.Value {
+  property formats typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+}
 
 // `env_var:`, a scalar: the variable the active environment rides in.
 EnvVar typeOf firn.core.Class extends simplon.manifest.KernelSection {}

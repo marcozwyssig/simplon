@@ -130,7 +130,7 @@ IMAGE = docker.pinned_image("gradle:8.14.3-jdk21", "orchestrator.gradle")
 ```
 
 `simplon.adapters.docker.pinned_image` is the gate the kernel puts its **own** images through - the Hugo image a
-`site:` section declares, the docToolchain tag `build:documents` reads, the mermaid renderer the diagram
+`site:` section declares, the one `build:documents` renders in, the mermaid renderer the diagram
 check runs. Nothing forces a product's own reference through it: the rule reaches the manifest keys the
 kernel reads, and this string is javademo's. Calling it anyway is the seam working in the direction
 people forget - the product picks the toolchain and inherits the kernel's argument about what a
@@ -422,9 +422,9 @@ BUILD SUCCESSFUL in 45s
 ```
 
 Two files come out - `build/docToolchain/html5/manual.html` and `build/docToolchain/pdf/manual.pdf` - and
-the product declared exactly two things to get them: `doctoolchain_version: "v3.5.0"` in the manifest, and
-a `docToolchainConfig.groovy` naming its input. The version key goes through the same pin gate as
-everything else on this page.
+since 0.105.0 the product declares one thing to get them,
+`documents: {source: src/docs, files: {manual.adoc: {}}}` in the manifest. The version of docToolchain and its
+configuration are simplon's.
 
 {{< callout type="warning" >}}
 **Order matters here, and on a fresh checkout it bites.** `build:documents` runs its container as root, on

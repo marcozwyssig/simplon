@@ -1,14 +1,13 @@
 """Render a product's AsciiDoc documentation with docToolchain, in Docker (netctl#1280's rule).
 
-WHY THIS IS THE KERNEL'S. Rendering AsciiDoc needs no product knowledge: the tool reads its own
-`docToolchainConfig.groovy`, writes its own `build/docToolchain/` tree, and neither of those is a
-netctl convention - they are docToolchain's. What IS the product's is the DATA: which version of the
-image to pin, and what the config file names as input. Both flow in through the manifest, so a netctl
-function forwarding this call would be a shim rather than a seam.
+THE PRODUCT SAYS WHICH DOCUMENTS, in `documents:` (`manifest.documents`), and nothing about docToolchain (si#1499). The image,
+which holds docToolchain and D2, is the kernel's (`adapters.pins`), and so is docToolchain's configuration: written on
+each run, below the output root. A `docToolchainConfig.groovy` of the product's own would be a second one that nothing reads,
+so it is refused.
 
-The split is deliberate about which side owns which failure. This module refuses when the image
-produced nothing; whether the config points at files that still EXIST after a directory move is the
-product's own assertion, because only the product knows where its documents live.
+DOCTOOLCHAIN ENDS 0 FOR A DIAGRAM THAT DOES NOT RENDER: it logs a SEVERE line and leaves the picture out. So its log is read
+afterwards, and each such diagram is red with its document and line. What a run left is removed before the next, in the container
+that wrote it: docToolchain keeps the diagrams of all PDFs in one folder, and a file of an earlier run would pass for this one's.
 
 THE UID IS READ OFF THE TREE, IT IS NOT A CONSTANT (si#78). It used to be `--user 0:0` unconditionally,
 justified by netctl#1133: the image's default user is uid 100 (`dtcuser`), while BOTH paths the render
@@ -40,32 +39,25 @@ break it. `_user_args` therefore asks the tree instead of assuming it: the calle
 can write what the render writes, root when it cannot, and a line saying which and why in the second
 case. That line is the half si#78 asked for independently of the decision - a render that leaves a tree
 a later `--user` step cannot write should say so rather than let gradle say it two commands later.
-
-`--platform linux/amd64` for the same class of reason: the image publishes no arm64 variant, so on Apple
-Silicon it runs under emulation or not at all.
 """
 from __future__ import annotations
 
 import os
+import re
+import shlex
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from simplon.manifest import context, layout, outputs
-from simplon.adapters import docker, hostpath
+from simplon.adapters import docker, hostpath, pins
 from simplon.kernel import log
 from simplon.kernel.run import run
+from simplon.manifest import context, documents, layout, outputs
 
-#: The manifest key holding the pinned image tag. Top-level rather than a section of its own: it is one
-#: value, and the manifest already carries the other build-data pins (image names, cache volumes) flat.
-VERSION_KEY = "doctoolchain_version"
+IMAGE = pins.image("documents")
 
-#: The repository half of the image reference - the kernel's, because the tool IS docToolchain; only the
-#: TAG is the product's to choose. Split out from the f-string it used to live in so `_version` can hand
-#: the complete reference to the same pin gate a `site:` image goes through.
-IMAGE_REPOSITORY = "doctoolchain/doctoolchain"
-
-#: docToolchain's OWN conventions, not a product's: the config file it looks for and the tree it writes.
+#: The configuration docToolchain looks for in a product, which the kernel writes itself.
 CONFIG_FILE = "docToolchainConfig.groovy"
+#: docToolchain's own tree, in a product without the directory template.
 OUTPUT_DIR = Path("build") / "docToolchain"
 
 #: gradle's PROJECT-LOCAL state directory, which docToolchain's own gradle writes whatever GRADLE_USER_HOME
@@ -78,49 +70,32 @@ GRADLE_STATE = Path(".gradle")
 #: `build`: the output tree moving would otherwise leave this list quietly pointing at the old one.
 WRITTEN_PATHS = (GRADLE_STATE, Path(OUTPUT_DIR.parts[0]))
 
-#: The two generators netctl's docs have always been rendered with. Kept here rather than in the
-#: manifest until a second product wants a different pair - a knob nobody turns is speculation.
-GENERATORS = ("generateHTML", "generatePDF")
+#: Each format's task, the folder it writes below the output and the ending of its files.
+GENERATORS = {"html": ("generateHTML", "html5", ".html"), "pdf": ("generatePDF", "pdf", ".pdf")}
+
+_CONVERTING = re.compile(r"^Converting /project/(.+)$")
+_DIAGRAM = re.compile(r"^[A-Z]+: (.+?): line (\d+): Failed to generate image: (.*)$")
 
 
-def _version(data: dict) -> str:
-    """The pinned docToolchain image tag, or a loud failure. An unpinned tool version would silently
-    render against whatever `latest` happens to be, which is the one thing a documentation build must
-    not do: the output is committed-to prose, and a generator change rewrites it wholesale.
+def configuration(wanted: documents.Documents, output: str) -> str:
+    """docToolchain's configuration. `failOnMissingImages` puts each picture into the HTML file, and one that is not there
+    ends the run; `imageDirs` would copy the folders of all documents into one."""
+    def text(value: str) -> str:
+        return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    files = "".join(f"    [file: {text(each.file)}, formats: [{', '.join(map(text, each.formats))}]],\n" for each in wanted.files)
+    return (f"outputPath = {text(output)}\ninputPath = {text(wanted.source)}\ninputFiles = [\n{files}]\nimageDirs = []\n"
+            f"failOnMissingImages = true\ntaskInputsDirs = [{text(wanted.source)}]\n")
 
-    THE TAG IS HELD TO THE SAME RULE AS A `site:` IMAGE (si#47). This used to demand only that a tag be
-    DECLARED, so `doctoolchain_version: latest` came through untouched - while `build:site` refused
-    exactly that in a product's manifest, at length and in writing. Two documentation renders in one
-    kernel, one of them arguing for a pin the other did not ask for, is not a rule; it is a rule and an
-    exception. `simplon.adapters.docker.pinned_image` is now the one gate, and it is handed the COMPLETE
-    reference, because that is the string docker resolves - a tag is only pinned in the context of the
-    repository it tags.
 
-    AND THIS ONE IS AN EXPRESSION RULE, not a self-binding, so it owes the bar. si#47's other three
-    changes cost a product nothing - they take an exemption away from the kernel. This one does not: a
-    product may no longer write `doctoolchain_version: latest`, and that is the only kind of refusal
-    that spends flexibility. The bar is the one #34 cleared, zero violations across the manifests that
-    exist - and RE-MEASURED in #51, because the first measurement counted three manifests and one of
-    them belonged to a repository that does not install this kernel at all (`simplon.cli.surface`, which
-    names it). There are six:
-
-      * `netctl.yaml` declares `doctoolchain_version: v3.5.0` and places `build:documents` - passes;
-      * `simplon.yaml`, `agile-cockpit.yaml`, `asbundle.yaml`, `biz-cockpit.yaml` and `cleon.yaml`
-        place no `build:documents`, so none of them reaches this gate at all.
-
-    So nothing that exists is refused, and what a product wanting the newest docToolchain does instead
-    is what netctl already does: write the version it means and bump it. (Read from the repositories,
-    not from memory - the first version of this reasoning checked simplon alone, which is the one
-    manifest that cannot reach the gate at all, and the second one checked a repository that is not a
-    consumer. `simplon.cli.surface.CONSUMERS` is the list that says which repositories these are.)
-    """
-    version = str(data.get(VERSION_KEY, "")).strip()
-    if not version:
-        raise ValueError(f"manifest: '{VERSION_KEY}' is missing or empty - pin the docToolchain image tag")
-    docker.pinned_image(f"{IMAGE_REPOSITORY}:{version}", f"manifest: '{VERSION_KEY}'",
-                        hint=f"write the version you mean, e.g. \"{VERSION_KEY}: v3.5.0\" - this key "
-                             f"holds a TAG, not a whole image reference")
-    return version
+def unrendered(said: str) -> list[str]:
+    """The diagrams docToolchain's log names as not rendered, `<file>:<line>: <why>`, each once: HTML and PDF both say it."""
+    folder, found = PurePosixPath(), []
+    for line in said.splitlines():
+        if converting := _CONVERTING.match(line):
+            folder = PurePosixPath(converting[1]).parent
+        elif diagram := _DIAGRAM.match(line):
+            found.append(f"{folder / diagram[1]}:{diagram[2]}: {diagram[3]}")
+    return list(dict.fromkeys(found))
 
 
 def _unusable(root: Path, written: tuple[Path, ...] = WRITTEN_PATHS) -> list[Path]:
@@ -191,8 +166,7 @@ def _user_args(root: Path, written: tuple[Path, ...] = WRITTEN_PATHS) -> list[st
 
 def output_dir(data: Mapping[str, object]) -> Path:
     """Where the render writes (si#936): `<output>/docs` once the product carries the directory-template
-    marker, docToolchain's own `build/docToolchain` otherwise. The path itself is the PRODUCT's
-    `outputPath` in `docToolchainConfig.groovy`; the kernel only knows where to look for the result."""
+    marker, docToolchain's own `build/docToolchain` otherwise."""
     if layout.declared(data).templated:
         return Path(outputs.declared(data)) / "docs"
     return OUTPUT_DIR
@@ -205,26 +179,47 @@ def written_paths(data: Mapping[str, object]) -> tuple[Path, ...]:
     return (GRADLE_STATE, Path(output_dir(data).parts[0]))
 
 
+def _wanted(root: Path, data: Mapping[str, object]) -> documents.Documents:
+    """The product's documents, or an end that says what to write."""
+    try:
+        wanted = documents.declared(data)
+    except ValueError as refused:
+        log.die(str(refused))
+    if (root / CONFIG_FILE).exists():
+        log.die(f"{CONFIG_FILE} is not read any more (si#1499): simplon writes docToolchain's configuration itself. Name the "
+                f"documents in the manifest and delete the file: `inputPath` is `{documents.SECTION}: source:`, each entry of "
+                f"`inputFiles` one of `{documents.SECTION}: files:`")
+    if wanted is None:
+        log.die(f"the manifest names no documents: `{documents.SECTION}: {{source: {documents.DEFAULT_SOURCE}, files: "
+                f"{{arc42/arc42.adoc: {{formats: [html, pdf]}}}}}}`")
+    if gone := [path for path in wanted.paths() if not (root / path).is_file()]:
+        log.die(f"`{documents.SECTION}: files:` names what is not there: {', '.join(gone)}")
+    return wanted
+
+
 def render() -> int:
-    """Render the product docs via docToolchain (generateHTML + generatePDF) in Docker."""
+    """Render the product's documents via docToolchain in Docker, and be red for one that is not whole."""
     ctx = context.current()
-    version = _version(ctx.manifest_data())
+    data = ctx.manifest_data()
+    wanted = _wanted(ctx.root, data)
     docker.ensure_docker()
 
-    shown = output_dir(ctx.manifest_data())
-    out = ctx.root / shown
-    user = _user_args(ctx.root, written_paths(ctx.manifest_data()))
-    log.info(f"rendering docs via docToolchain ({' + '.join(GENERATORS)}) in Docker -> {shown}/")
+    shown = output_dir(data)
+    user = _user_args(ctx.root, written_paths(data))
+    config, said = (Path(shown.parts[0]) / name for name in ("documents.groovy", "documents.log"))
+    tasks = [GENERATORS[each][0] for each in documents.FORMATS if any(each in one.formats for one in wanted.files)]
+    log.info(f"rendering docs via docToolchain ({' + '.join(tasks)}) in Docker -> {shown}/")
+    # the container writes all of it, the configuration too: a tree only root can write is rendered as root (`_user_args`)
+    script = (f"set -e -o pipefail; mkdir -p {shlex.quote(config.parent.as_posix())}; rm -rf -- {shlex.quote(shown.as_posix())}; "
+              f"printf %s \"$DOCUMENTS\" > {shlex.quote(config.as_posix())}; "
+              f"doctoolchain . {' '.join(tasks)} -PmainConfigFile={shlex.quote(config.as_posix())} 2>&1 "
+              f"| tee {shlex.quote(said.as_posix())}")
     # si#412: named, labelled, and removed if the render is interrupted - `docker.stopped_on_interrupt`.
     container, lifecycle = docker.lifecycle()
     with docker.stopped_on_interrupt(container):
-        rc = run(["docker", "run", "--rm", "--platform", "linux/amd64", "--entrypoint", "/bin/bash",
-                  *lifecycle, *user,
-                  "-e", "DTC_HEADLESS=true", "-v", f"{hostpath.translate(ctx.root)}:/project",
-                  "-w", "/project",
-                  f"{IMAGE_REPOSITORY}:{version}", "-c",
-                  f"doctoolchain . {' '.join(GENERATORS)} -PmainConfigFile={CONFIG_FILE}"],
-                 capture=False).rc
+        rc = run(["docker", "run", "--rm", "--entrypoint", "/bin/bash", *lifecycle, *user,
+                  "-e", "DTC_HEADLESS=true", "-e", f"DOCUMENTS={configuration(wanted, shown.as_posix())}", "-v", f"{hostpath.translate(ctx.root)}:/project",
+                  "-w", "/project", IMAGE, "-c", script], capture=False).rc
     if rc != 0:
         # WHICH UID IT RAN AS IS PART OF THE CAUSE NOW. With one branch there was nothing to say; with two
         # it is the first thing a reader has to know, because the two failures look nothing alike - a
@@ -232,12 +227,13 @@ def render() -> int:
         # root branch means something else entirely.
         ran_as = user[user.index("--user") + 1] if "--user" in user else "the image's own user"
         log.die(f"docToolchain render failed as {ran_as} (see output above)")
-    # Exit 0 with no output is the failure mode this check exists for: docToolchain reports a config that
-    # names a file which is not there as a warning, not an error, so a stale path after a directory move
-    # produces a GREEN run and an empty tree (netctl#548).
-    if not any(out.rglob("*.html")):
-        hint = (f"; set outputPath = '{shown}' in {CONFIG_FILE}"
-                if layout.declared(ctx.manifest_data()).templated else "")
-        log.die(f"docToolchain exited 0 but produced no HTML under {shown} (check {CONFIG_FILE} inputFiles){hint}")
-    log.ok(f"docs rendered -> {shown}/ (html5/ + pdf/)")
+    missing = [path for each in wanted.files for form in each.formats for _, folder, ending in [GENERATORS[form]]
+               if not (ctx.root / (path := (shown / folder / each.file).with_suffix(ending))).is_file()]
+    if missing:
+        log.die(f"docToolchain exited 0 and did not write {', '.join(map(str, missing))}")
+    if broken := unrendered((ctx.root / said).read_text(encoding="utf-8", errors="replace")):
+        for each in broken:
+            log.error(each)
+        log.die(f"{len(broken)} diagram(s) were not rendered, so the documents lack them; each is named above")
+    log.ok(f"docs rendered -> {shown}/ ({' + '.join(GENERATORS[each][1] + '/' for each in documents.FORMATS if GENERATORS[each][0] in tasks)})")
     return 0
