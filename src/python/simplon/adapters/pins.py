@@ -66,7 +66,7 @@ IMAGES: Mapping[str, str] = {
     "pulumi": "pulumi/pulumi-python:3.284.0@sha256:1f59439005161ae8db0872a199a21674566398d594fc2fe347da949f22df6994",
     "python": "ghcr.io/astral-sh/uv:0.14.0-python3.14-trixie-slim"
               "@sha256:e77ac878fd4efce2e1def4c187ce5c96b81ad57ef7a744adb29e668650479e02",
-    "simplon": "ghcr.io/marcozwyssig/simplon:v0.103.0@sha256:2d3c7ca3851b10d0fea7c4d806c92c9de903ddf141e213bcb9904c227f7f5eff",
+    "simplon": "ghcr.io/marcozwyssig/simplon:v0.104.0@sha256:e5be85a266e9770d0536b6627b17079d9d3d949cb7f7a5ae05d944adc5063ed3",
     "traefik": "traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09",
 }
 
