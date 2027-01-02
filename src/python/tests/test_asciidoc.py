@@ -10,7 +10,6 @@ from simplon.manifest import context as context_mod
 from simplon.manifest.context import ProductContext
 from simplon.tasks import asciidoc
 
-IMAGE = "asciidoctor/docker-asciidoctor:1.108.1"
 
 
 class _Ctx:
@@ -52,7 +51,7 @@ def answers(monkeypatch):
 
 
 def check(**given) -> int:
-    return asciidoc.check(_Ctx(), image=IMAGE, **given)
+    return asciidoc.check(_Ctx(), **given)
 
 
 def test_the_documents_are_looked_for_outside_hidden_directories_and_the_output_root(product, answers):
@@ -65,6 +64,24 @@ def test_the_documents_are_looked_for_outside_hidden_directories_and_the_output_
     assert argv[argv.index("--network") + 1] == "none"
     assert f"{product}:/workspace:ro" in argv and "--read-only" in argv
     assert not list((product / "build").glob("asciidoc*"))
+
+
+def test_without_documents_of_its_own_the_check_takes_the_ones_the_manifest_names(product, answers):
+    (product / "sample.yaml").write_text("product: sample\nwords: 2\ndocuments: {source: docs, files: {a.adoc: {}}}\n")
+    asked = answers(Result(0, report(document("docs/a.adoc")), ""))
+
+    assert check() == 0
+
+    assert asked[0][1]["documents"] == ["docs/a.adoc"] and asciidoc.IMAGE in asked[0][0]
+
+
+def test_a_section_that_cannot_be_read_is_red_and_no_container_starts(product, answers, capfd):
+    (product / "sample.yaml").write_text("product: sample\nwords: 2\ndocuments: {files: {}}\n")
+    asked = answers(Result(0, report(), ""))
+
+    assert check() == 1
+
+    assert asked == [] and "`documents:` names no document" in capfd.readouterr().err
 
 
 @pytest.mark.parametrize("documents, says", [

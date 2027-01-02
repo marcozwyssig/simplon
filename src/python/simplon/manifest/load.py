@@ -2210,7 +2210,8 @@ def _validate_param_bindings(tasks: dict[str, dict[str, TaskBase]]) -> None:
             if unknown:
                 raise ValueError(
                     f"`{group} {name}` binds key(s) {', '.join(unknown)} that are not parameters "
-                    f"of {spec.impl} (it takes: {', '.join(sorted(params)) or 'none'})")
+                    f"of {spec.impl} (it takes: {', '.join(sorted(params)) or 'none'})"
+                    f"{signatures.instead(spec.impl, unknown)}")
             signatures.check_pinned_types(signatures.bindable(body), spec.with_ or {},
                                           where=f"`{group} {name}`", impl=spec.impl)
 

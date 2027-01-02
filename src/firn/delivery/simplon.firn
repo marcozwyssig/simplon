@@ -123,6 +123,7 @@ simplon typeOf Product {
     // The arc42 document of simplon's architecture (si#1418) as one HTML file: `build architecture` writes its AsciiDoc into
     // src/site/arc42, which is committed, and this needs no private image. The page loads nothing from another server, so the
     // pictures are inside it and the web fonts are off. A warning is red: a chapter that is not there is only a warning.
+    // The image is the one `adapters/pins.py` names for documents, which `test_documents_image.py` holds.
     run architecture-document typeOf Task {
       help = "Write simplon's arc42 document as one page of the website"
       command = toolchain_run
@@ -130,10 +131,10 @@ simplon typeOf Product {
         artifact = simplon.architecture-document
       }
       with image typeOf Value {
-        text = "asciidoctor/docker-asciidoctor:1.108.1"
+        text = "ghcr.io/marcozwyssig/simplon-documents:3.5.0-d2-0.12.2@sha256:60dc825e9713478dab8afc7e639e678c39e210956f8579aa495af777cef40a95"
       }
       with argv typeOf Value {
-        texts = "asciidoctor", "-r", "asciidoctor-diagram", "-a", "data-uri", "-a", "webfonts!", "-a", "nofooter", "-a", "toc=left", "-a", "imagesdir=/tmp/images", "-a", "imagesoutdir=/tmp/images", "-a", "diagram-cachedir=/tmp/diagrams", "--failure-level=WARN", "-o", "src/site/static/with-what/architecture/arc42/index.html", "src/site/arc42/simplon_arc42_system/adoc/en/simplon_softwarearchitecture.adoc"
+        texts = "asciidoctor-ruby", "-e", "require 'asciidoctor'; require 'asciidoctor/cli'; cli = Asciidoctor::Cli::Invoker.new ARGV; cli.invoke!; exit cli.code", "--", "-r", "asciidoctor-diagram", "-a", "data-uri", "-a", "webfonts!", "-a", "nofooter", "-a", "toc=left", "-a", "imagesdir=/tmp/images", "-a", "imagesoutdir=/tmp/images", "-a", "diagram-cachedir=/tmp/diagrams", "--failure-level=WARN", "-o", "src/site/static/with-what/architecture/arc42/index.html", "src/site/arc42/simplon_arc42_system/adoc/en/simplon_softwarearchitecture.adoc"
       }
       with network typeOf Value {
         text = "none"

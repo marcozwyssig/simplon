@@ -76,7 +76,7 @@ from simplon.manifest.modelschema import KINDS
 #: Product's properties, which is what keeps the three copies one statement. `product:` is not here: it
 #: is the Product resource's own key, and no reader of the kernel's reads it as a section.
 KERNEL_SECTIONS: tuple[str, ...] = (
-    "artifacts", "assets", "build", "carriers", "cd", "ci", "claude", yamlwords.BODIES, "deploy", "doctoolchain_version",
+    "artifacts", "assets", "build", "carriers", "cd", "ci", "claude", yamlwords.BODIES, "deploy", "documents",
     "env_var", "generate", "generated", "gh", "handoffs", "instance", "lab_egress", "layout", "merge", "nexus", "node",
     "output", "releases", "runner", "sources", "suites", "support", "system_packages", "taxonomy",
     "toolchains", "tracker", "website", "workflows",

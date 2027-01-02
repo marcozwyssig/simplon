@@ -218,7 +218,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.hostnative": ("artifacts",),  # si#686, si#1233: the binary entry and its toolchains' `kind: file` entries
     "tasks.msi": ("artifacts",),         # si#547: the msi entry, the binary it carries and the WiX `kind: file` entry
     "tasks.choco": ("artifacts",),       # si#530: the nuget package entry and the msi entry it carries
-    "tasks.docs": ("doctoolchain_version",),
+    "tasks.docs": ("documents",),               # si#1499: through documents.declared
+    "tasks.asciidoc": ("documents",),           # the same
     "tasks.env": ("cd", "env_var"),
     # its `kind: image` entries (si#344 B2); system_packages: si#935, through systempackages.declared in `declared`
     "tasks.image": ("artifacts", "system_packages"),
@@ -374,8 +375,8 @@ DRIVERS: dict[str, tuple[dict, object]] = {
                  labinstance.spec),
     "lab_egress": ({"lab_egress": {"interface": "eth0"}},
                    labegress.spec),
-    "doctoolchain_version": ({"doctoolchain_version": "docker/x:1"},
-                             lambda: docs._version(context.current().manifest_data())),
+    "documents": ({"documents": {"files": {"a.adoc": {}}}},
+                  lambda: docs._wanted(context.current().root, context.current().manifest_data())),
     "cd": ({"cd": {"environments": {"dev": {}}, "default": "dev"}}, env.environments),
     "build": ({"build": {"targets": {}}},
               lambda: buildfiles._declared_targets(context.current(), context.current().manifest_data())),

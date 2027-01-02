@@ -6,8 +6,8 @@
 product: javademo
 words: 2
 
-# The docToolchain image tag, held to the same pin gate as every other image the kernel runs.
-doctoolchain_version: "v3.5.0"
+# What `build:documents` renders, to HTML and PDF.
+documents: {source: src/docs, files: {manual.adoc: {}}}
 
 # THE BODIES, each declared once. Two of them are this product's own (gradle, and the jar on a host);
 # `down` and `status` are still the scaffold's placeholders. The rest of the loop is the kernel's,

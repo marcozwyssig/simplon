@@ -324,12 +324,6 @@ root_gitguardian typeOf simplon.layout.RootEntry {
   reason = "read in the working directory"
 }
 
-root_doctoolchain typeOf simplon.layout.RootEntry {
-  path = "docToolchainConfig.groovy"
-  tool = "docToolchain"
-  reason = "the kernel hands docToolchain this path"
-}
-
 root_nuget typeOf simplon.layout.RootEntry {
   path = "nuget.config"
   tool = "NuGet"

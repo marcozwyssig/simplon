@@ -1046,7 +1046,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `ci:` | the loader | the `build:`, `test:` and `release:` commands |
 | `claude:` | `support:claude-plugins`, `support:install` | optional, and only what a product ADDS to simplon's plugin default (si#525): `plugins:` and the `marketplaces:` they need, `exclude:` for a default plugin it does not want, and `requires:`, executables its own plugins run. One missing from PATH makes the command fail (rc 1). A default or toolchain plugin whose own executable is missing (`gh` for github, `node` for token-optimizer, a language server for an LSP plugin) is not installed, and the run names the plugin and the executable and stays green; one already installed is left and named as unable to run (si#582). A marketplace declared under a default's name replaces that default, so `ref:` pins it too; one this machine registered from another repo or ref fails and names `claude plugin marketplace remove` as the way out (si#581). `auto_install: false` stops the launcher from installing missing plugins before any command after a deps refresh (si#525); then only an explicit `support install` or `support claude plugins` installs (si#583). An absent section means the default |
 | `deploy:` | the deploy commands | `source:`, naming the `artifacts:` entry a deployment's versions are looked up in |
-| `doctoolchain_version:` | `build:documents` | the pinned docToolchain image tag. The PDFs go onto the GitHub Release by themselves ([how to say no](../releasing/#the-documents-and-the-test-report-of-a-release)) |
+| `documents:` | `build:documents`, `test:asciidoc` | the AsciiDoc documents: `files:`, each with its `formats:` (`html`, `pdf`; both when left out), below `source:` (`src/adoc`) - see [an AsciiDoc document](#an-asciidoc-document). The PDFs go onto the GitHub Release by themselves ([how to say no](../releasing/#the-documents-and-the-test-report-of-a-release)) |
 | `env_var:` | `support:environments` | the variable a product's env-first CLI publishes the active environment into |
 | `generated:` | `test:generated` | one entry per committed generated file: its `path:` and the `by:` command that produces it |
 | `gh:` | `support:install` | optional, and only with `gh` in `toolchains:` (si#630): `extensions:`, the gh extensions this product's workflow needs, each `owner/repo` or `owner/repo@<version>`. `support install` installs each after gh itself, `--pin`ned when a version is given, the latest release once when none is; a second run installs nothing. One listed at another version than its pin is removed and installed at the pin, because `gh extension install --pin` over an install changes nothing and exits 0. A script extension's list entry shows a commit prefix, so a tag pin never matches and the extension re-installs on every run; pin the full commit sha to avoid that (binary extensions such as gh-stack are unaffected). Each says present, installed, re-pinned or failed, every one is attempted, and a failed one fails the command. When the gh gate left no gh that runs (skipped, failed), or gh is not logged in (`gh auth login` is the way out), the run says the extensions were skipped and that alone does not fail the command. An absent section installs none and says nothing |
@@ -4713,8 +4713,7 @@ On its own the marker changes nothing `layout` answers. With `template: 1` three
 - the reports sit in `<output>/reports` (unless `suites.reports` is set);
 - each test-gate suite's venv sits in `<output>/venvs/suites/<suite>`, the suite path's parts joined with `--` (the orchestrator
   venv does not move);
-- the docs render into `<output>/docs`, which requires `outputPath = '<output>/docs'` in the product's
-  `docToolchainConfig.groovy`;
+- the docs render into `<output>/docs`;
 - `build:cmake-files` reads its targets from `src/cpp/<name>/` and `build:dotnet-solution` from `src/dotnet/<name>/`
   (si#1367). A `src/<name>/` beside the technology folders is still a target. A project that `projects:` places
   elsewhere is not read.
@@ -4768,22 +4767,35 @@ src/adoc/guide/                    two languages       src/adoc/arc42/          
 src/adoc/adr/0001-one-decision.adoc
 ```
 
-`build:documents` needs this in `docToolchainConfig.groovy`:
+The manifest names the documents, and `build:documents` renders them:
 
-```groovy
-inputPath = 'src/adoc'
-inputFiles = [
-  [file: 'arc42/arc42.adoc',    formats: ['html','pdf']],
-  [file: 'guide/de/guide.adoc', formats: ['html','pdf']],
-  [file: 'guide/en/guide.adoc', formats: ['html','pdf']],
-]
-imageDirs = []
-failOnMissingImages = true
+```yaml
+documents:
+  source: src/adoc                            # the default
+  files:
+    arc42/arc42.adoc:                         # HTML and PDF
+    guide/de/guide.adoc:
+    guide/en/guide.adoc: {formats: [html]}
 ```
 
-`failOnMissingImages` puts every picture into the HTML file itself, and a picture that is not there makes the render red.
-`imageDirs` cannot do it: docToolchain copies all of those folders into one `images/` at the top, so the render stops when
-two languages have a picture of the same name, and an entry in a folder of its own does not find its pictures there.
+```firn
+documents {
+  files arc42 { key = "arc42/arc42.adoc" }
+  files guide_de { key = "guide/de/guide.adoc" }
+  files guide_en { key = "guide/en/guide.adoc" formats = "html" }
+}
+```
+
+It runs docToolchain in simplon's own image, for amd64 and arm64, which also holds D2. So `[plantuml]` and `[d2]` blocks
+render without anything installed. Every picture is put into the HTML file itself. A picture that is not there and a diagram that does not render
+are red; of the diagram the run names document and line.
+
+A PDF theme is the document's own. Its header names the folder and the theme, here `theme/own-theme.yml` beside the entry:
+
+```text
+:pdf-themesdir: {docdir}/theme
+:pdf-theme: own
+```
 
 A picture is `image::context.png[]`, and a shared diagram `plantuml::../diagrams/context.puml[format=svg]`, without the
 `../` where there is one language. Both paths start at the entry, also inside a chapter. `test:plantuml` checks the
@@ -4796,13 +4808,17 @@ a second render without a clean `build/`, a PDF showed the other document's diag
 
 This was measured with docToolchain v3.5.0, HTML and PDF, one language and two.
 
+**From 0.105.0 on simplon configures docToolchain** (si#1499). A `docToolchainConfig.groovy` of the product's own, the key
+`doctoolchain_version:` and `image:` at `test:asciidoc` are red, and the message says what to write. Move
+`inputPath` to `source:` and each entry of `inputFiles` to `files:`, then delete the file.
+
 **To move an existing document**, one commit per step:
 
-1. Move the folder to `src/adoc/<document>/` and name the entry `<document>.adoc`. Set `inputPath` and `inputFiles`.
+1. Move the folder to `src/adoc/<document>/` and name the entry `<document>.adoc`. Name it in `documents: files:`.
 2. With several languages, move each into `<language>/`, with its own entry and `images/`.
 3. Number the chapter folders, `01_introduction/`, and correct the `include::` lines.
 4. Move the `.puml` files to `diagrams/` and correct the lines that name them.
-5. Set `imageDirs` and `failOnMissingImages` as above, render, and compare the pages. Then run `support layout`.
+5. Render, and compare the pages. Then run `support layout`.
 
 What stays elsewhere is declared like everything else, `projects: { adoc/arc42/glossary: src/adoc/arc42/glossary }`.
 
@@ -4826,7 +4842,7 @@ last number of `support layout`.
 6. **One firn project:** `firn.toml` at the root. Its `model` names folders such as `src/firn/model` and not `src/firn`,
    which would load the [delivery model](#the-manifest-as-a-firn-model) too. With several projects each keeps its own.
 7. **`template: 1`.** It moves reports, suite venvs and rendered documents below the output root, so check each CI step
-   that uploads `tests/reports`, and `outputPath` in the docToolchain configuration.
+   that uploads `tests/reports` or `build/docToolchain`.
 8. **Code**, component by component, only where you want it.
 
 `deploy/completions`, `deploy/image/image.pin` and `deploy/carriers` are the kernel's own and stay where they are.

@@ -196,6 +196,16 @@ def takes_context(body: Callable[..., object]) -> bool:
     return bool(params) and params[0].name in CONTEXT_NAMES
 
 
+#: A parameter that went, by body, and what to write instead. Both refusals of an unknown `with:` key say it.
+GONE = {("simplon.tasks.test_asciidoc:TestAsciidoc", "image"): "delete `image:`: since si#1499 simplon names the image, the one `build:documents` "
+                                                   "renders in"}
+
+
+def instead(impl: str, names: Sequence[str]) -> str:
+    """What to write for those of `names` that went, as the end of a sentence; empty where none did."""
+    return "".join(f" - {GONE[impl, name]}" for name in names if (impl, name) in GONE)
+
+
 def bindable(body: Callable[..., object]) -> list[Parameter]:
     """The body's payload parameters: everything except a leading context and any *args / **kwargs.
 

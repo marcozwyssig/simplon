@@ -310,7 +310,7 @@ Written as `silkeh/clang:latest` and run, that manifest line answers:
 ```
 
 `docker.pinned_image` is the gate the kernel puts its own images through - the Hugo image a `site:`
-section declares, the docToolchain tag `build:documents` reads. The difference from the Java chapter is
+section declares, the one `build:documents` renders in. The difference from the Java chapter is
 where the product stands relative to it: javademo *chose* to call the gate from its own command body, and
 cppdemo cannot avoid it, because the image reference is a manifest key the kernel reads. The rule reaches
 the declaration, so nobody has to remember to keep it.

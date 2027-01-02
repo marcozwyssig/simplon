@@ -100,7 +100,7 @@ template LayoutPage {
       || `${d.path}` | ${d.holds} |
     }
     |
-    |[What docToolchain needs for it](../../how/manifest/#an-asciidoc-document) is on the manifest page.
+    |[How the manifest names it](../../how/manifest/#an-asciidoc-document) is on the manifest page.
     |
     |## The root list
     |

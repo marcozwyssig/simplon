@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 769 | nothing - the declaration had no working meaning |
+| diagnosis | 777 | nothing - the declaration had no working meaning |
 | expression rule | 111 | something it could otherwise have said |
-| **all load-time refusals** | **880** | |
+| **all load-time refusals** | **888** | |
+
+si#1499 added nine diagnoses with `documents:` and took one away with `doctoolchain_version:`. The section names no document,
+has a key or a format nobody reads, or a path outside the product; a file it names is not there; or the product still has
+the key or the `docToolchainConfig.groovy` the section replaced. None of them could have been rendered as written.
 
 si#848 added two diagnoses: `ci: python:` on a command whose Python comes from an image, and on an aggregate with such a member. Every
 cell would test with the image's one Python, under the names of several.

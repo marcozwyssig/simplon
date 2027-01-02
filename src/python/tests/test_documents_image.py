@@ -71,3 +71,10 @@ def test_nothing_is_pushed_over_a_published_tag_nor_when_the_registry_does_not_a
     # assert
     assert ran.returncode == rc and said in ran.stderr, ran.stderr
     assert not (tmp_path / "more").exists(), "the script went on after the refusal"
+
+
+def test_simplons_own_document_is_written_in_the_same_image():
+    """`build architecture-document` names its image in the model, a second place for the reference the kernel pins."""
+    manifest = (ROOT / "src/firn/delivery/simplon.firn").read_text(encoding="utf-8")
+
+    assert re.findall(r'"(ghcr\.io/marcozwyssig/simplon-documents[^"]*)"', manifest) == [pins.image("documents")]

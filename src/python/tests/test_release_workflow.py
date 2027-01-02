@@ -263,6 +263,11 @@ def test_simplons_release_yml_is_derived():
         "dist", "Take dist into the checkout", "kernel-oci", "Take kernel-oci into the checkout"]
     at = jobs["docs"]["steps"].index(received[0])
     expected_docs["steps"][at:at] = received
+    # si#1499: it writes simplon's own document, in the image of simplon's that holds docToolchain
+    expected_docs["permissions"] = {**expected_docs["permissions"], "packages": "read"}
+    (pull,) = [step for step in jobs["docs"]["steps"] if step.get("name") == cipipeline.REGISTRY_PULL_NAME]
+    assert pull["env"]["IMAGES"] == pins.image("documents")
+    expected_docs["steps"].insert(jobs["docs"]["steps"].index(pull), pull)
     assert jobs["docs"] == expected_docs
     assert jobs["pages"] == expected_pages
 

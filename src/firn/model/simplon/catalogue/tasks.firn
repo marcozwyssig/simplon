@@ -918,7 +918,7 @@ test_plantuml typeOf simplon.pipeline.Command {
 }
 
 // si#1440: Asciidoctor drops a broken table cell or a missing include, prints a line and ends 0. Beside `test:plantuml` and
-// for its reasons: a verdict that leaves no file, the image the product's pin, DECLARED and NOT PLACED.
+// for its reasons: a verdict that leaves no file, DECLARED and NOT PLACED. The image is the one `build:documents` renders in (si#1499).
 test_asciidoc typeOf simplon.pipeline.Command {
   key = "test:asciidoc"
   body = "simplon.tasks.asciidoc:check"
@@ -928,14 +928,9 @@ test_asciidoc typeOf simplon.pipeline.Command {
   level = "unit"
   type = "maintainability"
   static = true
-  params p_image typeOf simplon.pipeline.CommandParam {
-    key = "image"
-    required = true
-    help = "the pinned Asciidoctor image, one with Ruby's asciidoctor and asciidoctor-diagram (asciidoctor/docker-asciidoctor)"
-  }
   params p_documents typeOf simplon.pipeline.CommandParam {
     key = "documents"
-    help = "the documents, a list of files or patterns relative to the product root (default '**/*.adoc'); a file another one includes whole is checked as its part, and an entry without a file is red"
+    help = "the documents, a list of files or patterns relative to the product root (default: the manifest's `documents:`, else '**/*.adoc'); a file another one includes whole is checked as its part, and an entry without a file is red"
   }
   params p_level typeOf simplon.pipeline.CommandParam {
     key = "level"
@@ -1270,14 +1265,13 @@ support_fork_approval typeOf simplon.pipeline.Command {
 }
 
 // --- docs: the documentation render ------------------------------------------------------------------
-// Placed as a COMMAND, not as a task in the `build` group above: it needs the product's pinned image tag
-// and a `docToolchainConfig.groovy` in the checkout, so a task declared here would die on its first
-// line in a product that has neither. A product declares the task the day it has both.
+// Placed as a COMMAND, not as a task in the `build` group above: it needs the product's `documents:` section
+// (si#1499), so a task declared here would die on its first line in a product that has none.
 build_documents typeOf simplon.pipeline.Command {
   key = "build:documents"
   body = "simplon.tasks.docs:render"
   help = "Render the project docs with docToolchain in Docker"
-  details = "Runs generateHTML and generatePDF."
+  details = "Renders the documents of `documents:` to HTML and PDF, PlantUML and D2 diagrams included. A diagram that does not render is red."
   unattended = true
 }
 

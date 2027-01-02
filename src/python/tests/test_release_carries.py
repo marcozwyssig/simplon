@@ -17,7 +17,7 @@ from simplon.tasks import allure, cipipeline, gitops, githubrelease, releasefile
 MANIFEST = """\
 product: app
 words: 2
-doctoolchain_version: v3.5.0
+documents: {source: docs, files: {arc42.adoc: {}}}
 commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true }
 artifacts:
@@ -111,7 +111,7 @@ def test_a_product_says_no_to_either():
 
 def _bare(text: str) -> str:
     return text.replace('      documents: { command: "build:documents" }\n', "      app: { command: ship }\n").replace(
-        "doctoolchain_version: v3.5.0\n", "")
+        "documents: {source: docs, files: {arc42.adoc: {}}}\n", "")
 
 
 @pytest.mark.parametrize("text", [

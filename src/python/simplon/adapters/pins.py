@@ -8,7 +8,7 @@ NOTHING MOVES BY ITSELF, but `simplon`, the kernel's own image: the pull request
 line here. What an action's commit leads to is that action's: `actions/upload-pages-artifact` v3 starts upload-artifact by
 its tag v4, and `pypa/gh-action-pypi-publish` starts its image by a tag that is this commit.
 
-WHAT A PRODUCT NAMES (`image:` of a toolchain, `site:`, the version of docToolchain) is not here: those are its pins. The images
+WHAT A PRODUCT NAMES (`image:` of a toolchain, `site:`) is not here: those are its pins. The images
 behind `toolchain: java` and its like are here (si#345): `tasks.profiles.SETTINGS` has the names.
 """
 from __future__ import annotations
@@ -54,6 +54,7 @@ IMAGES: Mapping[str, str] = {
     "busybox": "busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092",
     "cpp": "silkeh/clang:21@sha256:b1c84a041b1816d344bf3b58624e2daffaf3594374c0de2e11ab2f64d1076191",
     "curl": "curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c",
+    "documents": "ghcr.io/marcozwyssig/simplon-documents:3.5.0-d2-0.12.2@sha256:60dc825e9713478dab8afc7e639e678c39e210956f8579aa495af777cef40a95",
     "dotnet": "mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60",
     "fedora": "fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5",
     "firn": "ghcr.io/marcozwyssig/firn:v0.32.0",

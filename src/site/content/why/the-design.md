@@ -235,7 +235,7 @@ and it is what those two catalogue entries mean when they say *in Docker*:
 
 > Build the documentation website with Hugo in Docker. HTML only.
 
-> Render the project docs with docToolchain in Docker. Runs generateHTML and generatePDF.
+> Render the project docs with docToolchain in Docker. Renders the documents of `documents:` to HTML and PDF, PlantUML and D2 diagrams included. A diagram that does not render is red.
 
 **It collapses the tool question into one question.** Hextra, the theme this site is built with, is a
 Hugo *module*, and building a Hugo module needs Hugo Extended, Go and Git together - three installations

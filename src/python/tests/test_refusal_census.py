@@ -341,9 +341,6 @@ BORROWS_A_READER = {
     "tasks.plantuml": "`check` asks `outputs` where to stage the diagrams and `toolchain.invocation` for the docker line "
                       "(si#1328); this module rules on the .puml and .adoc files, on PlantUML's report and on the "
                       "images it wrote, never on the manifest",
-    "tasks.asciidoc": "`check` asks `outputs` which directory its patterns leave out and `toolchain.invocation` for the "
-                      "docker line (si#1440); it rules on its `with:` values, on the .adoc files and on what Asciidoctor "
-                      "reported, never on the manifest",
     "tasks.firnprojects": "asks `firneditor.listed` which folders `firn-workspace.toml` lists and "
                           "`toolchain.invocation` for the docker line (si#692); it rules on its `steps:` and on files on "
                           "disk, never on the manifest",
@@ -1690,8 +1687,17 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("systempackages", "_package", "ends in '.deb', which apt installs as a file from disk"): DIAGNOSIS,
     ("systempackages", "_package", "which is not a package version"): DIAGNOSIS,
 
-    # --- tasks/docs.py: the docToolchain image tag ----------------------------------------------------
-    ("docs", "_version", "pin the docToolchain image tag"): DIAGNOSIS,
+    # --- manifest/documents.py: `documents:`, the AsciiDoc documents (si#1499). Each of them names nothing that could be
+    # rendered, or holds a key no reader would look up; `tasks/docs.py` adds what the tree beside it says -----------
+    ("documents", "check_retired", "is gone (si#1499)"): DIAGNOSIS,
+    ("documents", "declared", "names no document"): DIAGNOSIS,
+    ("documents", "declared", "it takes `source:` and `files:`"): DIAGNOSIS,
+    ("documents", "declared", "takes `formats:` and nothing else"): DIAGNOSIS,
+    ("documents", "declared", "and docToolchain writes"): DIAGNOSIS,
+    ("documents", "_inside", "is no path below the product root"): DIAGNOSIS,
+    ("docs", "_wanted", "is not read any more (si#1499)"): DIAGNOSIS,
+    ("docs", "_wanted", "the manifest names no documents"): DIAGNOSIS,
+    ("docs", "_wanted", "names what is not there"): DIAGNOSIS,
 
     # --- tasks/image.py: `artifacts:` entries of `kind: image` (agile-cockpit declares one) ---
     ("image", "declared", "section is missing or is not a mapping - declare the registry"): DIAGNOSIS,
@@ -4363,7 +4369,9 @@ def test_a_key_the_kernel_reads_only_to_refuse_is_not_a_section():
     """
     # and `words` and `tasks` (si#1422): which words a manifest is in is asked of it and used for nothing else, and
     # `tasks` at the top level is the old name of `commands`
-    cut = {"groups", "env_groups", "default", "environments", "site", "import", "images", "launcher", "words", "tasks"}
+    # and `doctoolchain_version` (si#1499), which `documents.check_retired` refuses
+    cut = {"groups", "env_groups", "default", "environments", "site", "import", "images", "launcher", "words", "tasks",
+           "doctoolchain_version"}
     dropped = {read.key for read in _document_reads()} - sections_read()
 
     # EXACTLY, not "at least": a rule that also dropped a real section would pass a subset check
@@ -4431,6 +4439,8 @@ def test_a_refusal_that_only_says_an_earlier_one_again_is_not_counted():
                 # si#1313: the container route is the run's (`os.environ`), and `str(exc)` is `parse_servers` again
                 ("devservers", "_parsed", "this run is in the kernel's container"),
                 ("devservers", "_parsed", "str(exc)"),
+                # si#1499: `build:documents` says what `documents.declared` refused
+                ("docs", "_wanted", "str(refused)"),
                 ("load", "load", "_validation_message(exc)")]
     assert len(dropped) == len(expected) and all(
         site[:2] == (module, function) and fragment in site[2]

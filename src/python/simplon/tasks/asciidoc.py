@@ -1,11 +1,12 @@
 """`test:asciidoc` - every AsciiDoc document converts without a message, and each message is named (si#1440).
 
 Asciidoctor converts a broken document all the same: it drops the cell, prints a line and ends 0. So the kernel asks it
-for its messages, through a script of its own in the product's pinned image, and gives the verdict itself. The script
+for its messages, through a script of its own in the image `build:documents` renders in (si#1499), and gives the verdict itself. The script
 converts each document whole, because what is wrong with a link or a diagram is only found then. The container has no
 network, sees the product read-only and writes in its own /tmp, which ends with it.
 
-WHICH FILES ARE DOCUMENTS. `documents` names them, files or patterns below the product root. A file that another one of
+WHICH FILES ARE DOCUMENTS. `documents` names them, files or patterns below the product root; without it the manifest's
+`documents: files:` are it, and without that section every `.adoc` file. A file that another one of
 them includes whole is a part of that one and is not judged a second time by itself, where its links and headings would be
 wrong for a reason that is none. A file of which another one takes only a piece (`tag=`, `lines=`), or which it shows in a
 listing or a cell that is not of the style `a`, was not read whole there, so it is judged by itself. One that cannot stand alone is then left out of `documents`;
@@ -22,9 +23,9 @@ diagram program quotes the source it refuses, so of a diagram that does not rend
 program is missing if that is why; `test:plantuml` says more. Anything else the container prints is not shown.
 
 WHAT THIS CANNOT FIND: stray `|` that fill whole rows (a valid table with other cells), an `image::` of a file that is not
-there, a link into another document, an attribute nobody defined, an include of a URL (it becomes a link), and whatever
+there, a link into another document, an attribute nobody defined, an include of a URL (it becomes a link), an `ifdef` that never closes, and whatever
 stands in a branch an `ifdef` switches off: it is checked for the `attributes` given and no other. Measured on Asciidoctor
-2.0.26 in asciidoctor/docker-asciidoctor:1.108.1.
+2.0.23, the one docToolchain 3.5.0 brings.
 """
 from __future__ import annotations
 
@@ -39,12 +40,14 @@ from pathlib import Path
 
 import typer
 
-from simplon.adapters import docker
+from simplon.adapters import docker, pins
 from simplon.kernel import log
 from simplon.manifest import context, outputs
+from simplon.manifest import documents as section
 from simplon.tasks import toolchain
 
 COORDINATE = "test:asciidoc"
+IMAGE = pins.image("documents")
 #: Seconds the container may run when the command names no `timeout`; the pull of a missing image counts.
 TIMEOUT = 300
 #: From which severity a message is red, lowest first.
@@ -359,9 +362,9 @@ def read_messages(found: list[dict], document: str, root: Path,
     return said, unknown
 
 
-def check(ctx: typer.Context, image: str = "", documents: list[str] | None = None, level: str = LEVELS[0],
+def check(ctx: typer.Context, documents: list[str] | None = None, level: str = LEVELS[0],
           diagrams: bool = True, attributes: list[str] | None = None, timeout: int = TIMEOUT) -> int:
-    """Convert every document in the pinned `image` and name each message of Asciidoctor's.
+    """Convert every document and name each message of Asciidoctor's.
 
     0 only when there is a document and no message reaches `level`. No document, an entry of `documents` that names no
     file, a container that did not start or did not report and one past its `timeout` are each red, and say which it is."""
@@ -379,7 +382,12 @@ def check(ctx: typer.Context, image: str = "", documents: list[str] | None = Non
         if value is not None and not (isinstance(value, (list, tuple)) and all(isinstance(each, str) for each in value)):
             log.error(f"{where}: `{key}:` is a list of texts, such as `{key}: {form}`, and this is {value!r}")
             return 1
-    asked = list(documents or DOCUMENTS)
+    try:
+        named = section.declared(context.current().manifest_data())
+    except ValueError as refused:
+        log.error(f"{where}: {refused}")
+        return 1
+    asked = list(documents or (named.paths() if named else DOCUMENTS))
     try:
         files, empty = chosen(root, asked)
     except ValueError as refused:
@@ -406,8 +414,8 @@ def check(ctx: typer.Context, image: str = "", documents: list[str] | None = Non
         with open(handle, "w", encoding="utf-8") as listed:
             json.dump({"root": _WORKDIR, "documents": files, "diagrams": diagrams, "attributes": settings}, listed)
         got = toolchain.invocation(
-            where, image=image, workdir=_WORKDIR, caches=None, network="none", cwd=None, extra=[], env=None,
-            launcher_env=False, entrypoint="ruby", readonly=True,
+            where, image=IMAGE, workdir=_WORKDIR, caches=None, network="none", cwd=None, extra=[], env=None,
+            launcher_env=False, entrypoint="asciidoctor-ruby", readonly=True,
             argv=["-e", SCRIPT, outputs.in_container(_WORKDIR, asked_for.name)])
         if got is None:
             return 1
@@ -425,21 +433,20 @@ def check(ctx: typer.Context, image: str = "", documents: list[str] | None = Non
     if result.rc != 0 or not isinstance(report, dict):
         if docker.image_not_loaded(result):
             print(result.err.strip(), file=sys.stderr)          # docker's words: no document was read
-            log.error(f"{where}: the image {image} is not on this machine and could not be fetched, so nothing was checked; "
-                      "docker says above why. Check its name and tag, the network and the login to its registry")
+            log.error(f"{where}: the image {IMAGE} is not on this machine and could not be fetched, so nothing was checked; "
+                      "docker says above why. Check the network")
         elif result.rc == 125:
             print(result.err.strip(), file=sys.stderr)
             log.error(f"{where}: docker did not start the container, and says above why; nothing was checked")
         elif result.rc in (126, 127):
             print(result.err.strip(), file=sys.stderr)          # docker's words: no document was read
-            log.error(f"{where}: the container did not start Ruby (rc {result.rc}); pin an image that holds Asciidoctor, "
-                      "such as asciidoctor/docker-asciidoctor")
+            log.error(f"{where}: the container did not start Ruby (rc {result.rc}), so nothing was checked")
         else:
             log.error(f"{where}: the container ended with rc {result.rc} and without a report, so there is no verdict. "
                       "What it printed may quote a document and is not shown")
         return 1
     if "fault" in report:
-        log.error(f"{where}: {report['fault']}; pin one that does, such as asciidoctor/docker-asciidoctor")
+        log.error(f"{where}: {report['fault']}")
         return 1
     return verdict(where, report, root, level, diagrams)
 
@@ -481,7 +488,7 @@ def verdict(where: str, report: dict, root: Path, level: str, diagrams: bool) ->
     what = f"{len(kept)} document(s)" + (f" and {parts} file(s) they include" if parts else "")
     if unknown and diagrams and not report["renders"]:
         log.error(f"{where}: the image holds no asciidoctor-diagram, so whether the {len(unknown)} block(s) named above are "
-                  "diagrams that render cannot be told. Pin an image that holds it, or say `diagrams: false`")
+                  "diagrams that render cannot be told")
         return 1
     if red:
         log.error(f"{where}: {red} message(s) from {level} on in {what}; each is named above")
