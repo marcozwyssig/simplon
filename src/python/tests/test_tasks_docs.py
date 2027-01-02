@@ -149,6 +149,21 @@ def test_a_diagram_that_did_not_render_is_red_once_with_its_document_and_line(mo
     assert said.count("docs/guide/a.adoc:16: d2 failed") == 1 and "1 diagram(s) were not rendered" in said
 
 
+def test_a_diagram_that_did_not_render_is_red_where_the_log_says_no_place(monkeypatch, tmp_path, capsys):
+    # arrange
+    _register(monkeypatch, tmp_path, {**WANTED})
+    _stub_run(monkeypatch, rc=0)
+    _html(tmp_path)
+    (tmp_path / "build" / "documents.log").write_text("Failed to generate image: d2 failed: err\n", encoding="utf-8")
+
+    # act
+    with pytest.raises(SystemExit):
+        docs_cmd.render()
+
+    # assert
+    assert "Failed to generate image: d2 failed: err" in "".join(capsys.readouterr())
+
+
 # --- which uid the container runs as (si#78) -------------------------------------------------------------
 
 

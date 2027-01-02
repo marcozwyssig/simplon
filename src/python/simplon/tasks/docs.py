@@ -88,14 +88,15 @@ def configuration(wanted: documents.Documents, output: str) -> str:
 
 
 def unrendered(said: str) -> list[str]:
-    """The diagrams docToolchain's log names as not rendered, `<file>:<line>: <why>`, each once: HTML and PDF both say it."""
+    """The diagrams docToolchain's log names as not rendered, `<file>:<line>: <why>`, each once: HTML and PDF both say it.
+    A line that says so without a place counts where no other one names it."""
     folder, found = PurePosixPath(), []
     for line in said.splitlines():
         if converting := _CONVERTING.match(line):
             folder = PurePosixPath(converting[1]).parent
         elif diagram := _DIAGRAM.match(line):
             found.append(f"{folder / diagram[1]}:{diagram[2]}: {diagram[3]}")
-    return list(dict.fromkeys(found))
+    return list(dict.fromkeys(found or [line for line in said.splitlines() if "Failed to generate image" in line]))
 
 
 def _unusable(root: Path, written: tuple[Path, ...] = WRITTEN_PATHS) -> list[Path]:
