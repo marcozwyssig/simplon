@@ -31,7 +31,8 @@ After the bump, run `support github workflows` and commit it.
 [directory template](../../with-what/layout/) puts it nor declared under `layout:` in the manifest. It is there without a line in the manifest, and it does not matter whether
 `template: 1` is set. **Most products are red after the bump.** Run `./<product>.sh test layout`: it names each folder with its place, and prints the lines that declare all of it where it
 is. Put them into the manifest and the check is green; move the folders later, or never ([how](../../how/manifest/#layout---where-your-tree-sits)). `support layout` still shows the whole tree and stays green.
-A product that has a task `test layout` of its own keeps it, and then has no check.
+A product that has a task `test layout` of its own keeps it, and then has no check. **A product that writes its `ci.yml` by hand**
+adds the step `./<product>.sh test layout` itself; one that only delivers and has no `ci.yml` gets none for this.
 
 simplon's own launcher runs the image of 0.104.0 (#1498).
 

@@ -58,3 +58,15 @@ def test_the_check_alone_is_no_ci():
     # act / assert
     with pytest.raises(ValueError, match="no leaf a machine may run.*`test layout` - it checks only where the files stand"):
         cipipeline.derive(_load(body), yaml.safe_load(HEAD + body))
+
+
+def test_a_product_that_only_delivers_still_gets_no_ci_file(capsys):
+    """It had none before the check came, and a file nobody asked for is not refused over it (si#1482)."""
+    # arrange
+    body = "workflows:\n  other: { path: .github/workflows/other.yml, name: other, exception: \"a test\", on: { push: {} }, jobs: { a: { runs-on: x, steps: [{ run: a }] } } }\n"
+
+    # act
+    keys = [each.key for each in cipipeline.workflows(_load(body), yaml.safe_load(HEAD + body), product="demo")]
+
+    # assert
+    assert keys == ["other"] and "no ci.yml is derived" in "".join(capsys.readouterr())

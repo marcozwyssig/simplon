@@ -4722,7 +4722,8 @@ On its own the marker changes nothing `layout` answers. With `template: 1` three
 The output root itself does not move.
 
 **`test layout` is red for a file that is in neither place** (si#1482): not where the template puts it, and not declared
-here. Every product has the command and its CI runs it, with or without `template: 1`. It judges the files git tracks.
+here. Every product has the command and its derived CI runs it, with or without `template: 1`; a `ci.yml` written by hand needs the
+step. It judges the files git tracks.
 Where it is red, it names each folder with the place it belongs to, and prints the lines that declare all of it where it is:
 
 ```text
