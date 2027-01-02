@@ -12,10 +12,10 @@ from simplon.tasks import carrier, completiongen, launchers
 TEMPLATES = Path(launchers.__file__).parents[1] / "templates"
 
 
-def test_the_technologies_are_the_models_fourteen() -> None:
+def test_the_technologies_are_the_models_fifteen() -> None:
     # assert
     assert layout.TECHNOLOGIES == ("cpp", "dotnet", "java", "python", "typescript", "gradle", "firn", "site", "adoc",
-                                   "markdown", "compose", "docker", "shell", "packer")
+                                   "markdown", "compose", "docker", "shell", "packer", "as")
     assert layout.TECHNOLOGIES == tuple(layouttemplate.BUILD_FILES)
 
 

@@ -696,7 +696,7 @@ diagnosis, it declares nothing. **Expression rules:** a map key that is not `<te
 shared helper). The two expression rules would load, and the value would simply never be read as meant. Nothing
 there refuses a tree, only a value that cannot be read (no product manifest declared the keys when they were added, measured 2026-12-02; simplon declares them now).
 si#1366 makes two of them narrower and adds none: a project name may be nested (`java/shop/orders`), and the list of
-technology names is fourteen long, from the firn package `simplon.layout`.
+technology names is a closed one, from the firn package `simplon.layout`.
 si#1482 refuses a tree after all, at run time and so outside the census: `test:layout` is red for a file that is neither
 where the template puts it nor declared. It is an **expression rule**, because such a tree works. It was decided by the
 maintainer on 2027-01-01 and measured the day after over 14 repositories: 12 had such a file. What it costs a product is one line

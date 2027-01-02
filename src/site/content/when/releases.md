@@ -34,6 +34,8 @@ is. Put them into the manifest and the check is green; move the folders later, o
 A product that has a task `test layout` of its own keeps it, and then has no check. **A product that writes its `ci.yml` by hand**
 adds the step `./<product>.sh test layout` itself; one that only delivers and has no `ci.yml` gets none for this.
 
+**The template has a place for actifsource projects**, `src/as/<project>` (si#1482), with the Eclipse features and the update site of its plugins.
+
 simplon's own launcher runs the image of 0.104.0 (#1498).
 
 ## 0.104.0
