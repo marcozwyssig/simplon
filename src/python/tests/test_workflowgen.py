@@ -1848,7 +1848,7 @@ def derive_manifest():
     return manifest_mod.load(_DERIVE_MANIFEST, catalogue=catalogue_mod.load())
 
 
-def test_a_derived_job_runs_every_leaf_a_machine_may_run_in_the_manifests_own_order(derive_manifest):
+def test_a_derived_job_runs_every_leaf_a_machine_may_run_in_the_manifests_own_order(no_placed_report, derive_manifest):
     derived = workflowgen.derive(derive_manifest, ["build", "test"], where="w")
 
     assert [step.command for step in derived.steps] == ["build wheel", "test suite"]
@@ -1886,7 +1886,7 @@ def test_a_derived_step_is_rendered_through_the_products_launcher(derive_manifes
     assert "run: exec ./sample.sh test suite" in text
 
 
-def test_a_derived_workflow_is_something_github_would_run(derive_manifest):
+def test_a_derived_workflow_is_something_github_would_run(no_placed_report, derive_manifest):
     doc = yaml.safe_load(_render(derive_manifest, _DERIVED))
 
     assert [step["run"] for step in doc["jobs"]["gate"]["steps"] if "run" in step and not _reaps(step)] == [
@@ -1933,7 +1933,7 @@ def test_a_derived_step_cannot_also_be_a_step_of_its_own():
     assert "command" in str(exc.value)
 
 
-def test_a_derived_block_sits_beside_a_products_own_steps_in_the_order_it_wrote_them(derive_manifest):
+def test_a_derived_block_sits_beside_a_products_own_steps_in_the_order_it_wrote_them(no_placed_report, derive_manifest):
     """THE SHAPE si#267 ends with, and the reason the derivation is a step. Five of seven products in
     this family hand-write their CI because the generator could not express what is genuinely theirs -
     a Check Run reporter, a submodule checkout. Here the derived pipeline and that thing stand side by

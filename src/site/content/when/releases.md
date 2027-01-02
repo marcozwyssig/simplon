@@ -33,6 +33,8 @@ After the bump, run `support github workflows` and commit it.
 is. Put them into the manifest and the check is green; move the folders later, or never ([how](../../how/manifest/#layout---where-your-tree-sits)). `support layout` still shows the whole tree and stays green.
 A product that has a task `test layout` of its own keeps it, and then has no check.
 
+simplon's own launcher runs the image of 0.104.0 (#1498).
+
 ## 0.104.0
 
 This is M5.6. After the bump, run `support launchers` and `support github workflows` and commit both.
