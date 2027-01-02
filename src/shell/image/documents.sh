@@ -27,7 +27,8 @@ fi
 builder=simplon-documents-$$
 work="$(mktemp -d)"
 trap 'docker buildx rm "$builder" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
-docker buildx create --name "$builder" --driver docker-container >/dev/null
+docker buildx create --name "$builder" --driver docker-container \
+    --driver-opt image=moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea >/dev/null
 mkdir -p "$work/docs"
 cat > "$work/docs/a.adoc" <<'ADOC'
 = A

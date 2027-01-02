@@ -38,7 +38,7 @@ def test_the_workflow_names_each_action_as_the_kernel_does():
     used = re.findall(r"uses: (\S+)@(\S+) # (\S+)", WORKFLOW.read_text())
     # assert
     assert used and all(pins.ACTIONS[name] == (commit, version) for name, commit, version in used), used
-    assert pins.image("binfmt") in WORKFLOW.read_text()
+    assert pins.image("binfmt") in WORKFLOW.read_text() and f"image={pins.image('buildkit')} " in SCRIPT.read_text()
 
 
 def test_the_image_is_published_by_hand_and_from_the_default_branch_alone():
