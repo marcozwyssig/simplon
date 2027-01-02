@@ -284,7 +284,7 @@ def test_the_derived_pipeline_over_this_manifest_is_the_unattended_build_and_tes
 
     assert [step.command for step in derived.steps] == [
         "build wheel", "build reference", "build acceptance", "build image", "build installer", "build install-lock", "build architecture-document", "build site",
-        "build homebrew-formula", "build model", "build architecture", "build architecture-decorate", "build m2-library", "build maven-pack", "test simplon", "test typecheck-python",
+        "build homebrew-formula", "build model", "build architecture", "build architecture-decorate", "build m2-library", "build maven-pack", "test layout", "test simplon", "test typecheck-python",
         "test release-notes",
         "test report", "test model-output", "test architecture", "test generated", "test image", "test installer", "test wheel", "test maven-m2", "test homebrew-formula",
         "test model", "test manifest-model"]

@@ -100,7 +100,8 @@ def test_a_gate_names_every_command_its_workflow_runs(gate, workflow, groups):
     # a job with a machine per platform names its launcher in the matrix
     ran = set(re.findall(rf"(?:simplon\.sh|{re.escape(cipipeline.CELL_ENTRY)}) ((?:{groups}) [\w-]+)",
                          (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")))
-    ran.discard("test report")                      # it shows the verdicts of the others
+    # the two the kernel places: one shows the verdicts of the others, the other says where the files stand
+    ran -= {"test report", "test layout"}
     assert len(ran) > 3, "no command in the workflow - this is measuring nothing"
     assert {command for name, command in architecture.GATES if name == gate} == ran
 

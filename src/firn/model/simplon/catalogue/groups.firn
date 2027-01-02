@@ -86,6 +86,12 @@ ci typeOf simplon.pipeline.CatalogueGroup {
       command = simplon.catalogue.test_report
       advisory = true
     }
+    // `test layout` (si#1482, decided 2027-01-01): every product's CI checks its tree against the directory template. PLACED,
+    // because a check a product has to ask for is one the product that needs it never runs. Taken back like `report`, but
+    // not where there is no test: a product without one has a tree all the same.
+    task layout typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.test_layout
+    }
   }
   // `release` holds no placed command, and that is a decision rather than an omission (#39).
   //

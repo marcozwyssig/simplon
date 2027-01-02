@@ -80,7 +80,7 @@ def test_generated_manifest_validates_through_the_delivery_loader():
     # come from the catalogue with no line in the scaffold at all.
     assert set(mf.tasks) >= {"build", "test", "release", "deploy", "monitor", "support"}
     assert mf.groups["build"] == ("build",)
-    assert mf.groups["test"] == ("report", "check")     # `report` is the kernel's own, for a product with a test (si#450)
+    assert mf.groups["test"] == ("report", "layout", "check")     # the first two are the kernel's own (si#450, si#1482)
     assert mf.groups["release"] == ("tag",)
     assert mf.groups["monitor"] == ("status",)
     assert set(mf.tasks["deploy"]) == {"up", "down", "all"}
@@ -732,6 +732,9 @@ def test_the_layout_report_finds_nothing_left_in_a_fresh_product(tmp_path, monke
 
     # assert
     out = capsys.readouterr().out
+    if checkout:    # and the gate of its first CI run is green (si#1482)
+        subprocess.run(["git", "-C", str(target), "add", "-A"], check=True)
+        assert layoutreport.check() == 0, capsys.readouterr()
     assert rc == 0 and "1 conformant, 0 declared, 0 undeclared (0 files)" in out, out
     assert ("not looked at" in out) is not checkout
 

@@ -1030,7 +1030,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     asks_for_the_probe = (work.body_identity(runners.DOCKER_PREFLIGHT[1])
                           in treeform.placed_bodies({"groups": tree}, product_commands, catalogue_commands))
     kernel_tree = treeform.yield_shelves(kernel_tree, tree, product_commands=product_commands, catalogue_commands=catalogue_commands)
-    kernel_tree = treeform.yield_report(kernel_tree, tree, product_commands=product_commands, catalogue_commands=catalogue_commands)
+    kernel_tree = treeform.yield_tests(kernel_tree, tree, product_commands=product_commands, catalogue_commands=catalogue_commands)
     merged = treeform.merge(kernel_tree, tree,
                             product_commands=product_commands,
                             catalogue_commands=catalogue_commands,

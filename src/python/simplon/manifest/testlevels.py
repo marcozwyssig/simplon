@@ -37,8 +37,9 @@ ALLOWED = {LEVEL: LEVELS, TYPE: TYPES}
 
 #: The command that executes a run of `suites:`, or directories of its own.
 SUITE = "test:suite"
-#: The commands of the group `test` that test nothing: they report what the tests left, or compose the verdict of others.
-NO_TESTS = frozenset({"test:report", "test:accept", "test:failures"})
+#: The commands of the group `test` that test nothing: they report what the tests left, compose the verdict of others,
+#: or check where the product's files stand: placed in every product (si#1482), that one would give each workflow a report.
+NO_TESTS = frozenset({"test:report", "test:accept", "test:failures", "test:layout"})
 #: Where a C++ or .NET profile puts its tests (`simplon.tasks.profiles`), so that a product with one from an earlier release
 #: is told what to write rather than missing it in its report.
 SCAFFOLDED = "build unit"

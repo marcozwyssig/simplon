@@ -534,7 +534,8 @@ _SRC_README = """\
 Sources sit under `src/<technology>/<project>`, with the project's own tests in `tests/` and its packaging in
 `pkg/<kind>/` (`docker/`, `msi/`, `nuget/`). Tests over more than one project sit under `tests/<level>` at the root,
 outputs under `build/`.
-`./@@PRODUCT@@.sh support layout` shows this tree against that template.
+`./@@PRODUCT@@.sh test layout` is red for a file that is neither there nor under `layout:` in the manifest;
+`./@@PRODUCT@@.sh support layout` shows the whole tree against the template.
 """
 
 

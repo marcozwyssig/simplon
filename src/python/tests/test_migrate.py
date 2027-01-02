@@ -939,6 +939,12 @@ def test_a_migrated_real_manifest_assembles_the_cli_it_always_did(product):
     if "report" not in golden["groups"].get("test", []) and "report" in surface["groups"].get("test", []):
         surface["groups"]["test"].remove("report")
         surface["commands"]["test"].pop("report")
+    # si#1482: and `test layout` in every product, which has the group `test` for it alone where it had none
+    surface["groups"]["test"].remove("layout")
+    surface["commands"]["test"].pop("layout")
+    if not surface["groups"]["test"] and "test" not in golden["groups"]:
+        surface["groups"].pop("test")
+        surface["commands"].pop("test")
     for group, member in NEW_MEMBERS_IN_EVERY_PRODUCT:
         surface["groups"][group].remove(member)
     for group, member in NEW_MEMBERS_IN_EVERY_PRODUCT:

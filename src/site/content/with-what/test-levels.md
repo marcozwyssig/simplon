@@ -98,7 +98,7 @@ ci:
 - **A static check has a level too**: that of what it reads. One source, model or document by itself is `unit`; things that
   have to agree, such as a generated file and its source, are `integration`.
 - **What is a test:** every task in the group `test`, every task that runs a `test:` command elsewhere, the task `build unit`,
-  where `support toolchain` puts the tests of C++, .NET, Java and Python, and any other task that says a level or a type. `test:report`, `test:accept`, `test:failures`, the command `suites: logs_command:`
+  where `support toolchain` puts the tests of C++, .NET, Java and Python, and any other task that says a level or a type. `test:report`, `test:accept`, `test:failures`, `test:layout`, the command `suites: logs_command:`
   names and a task that only plans others are none.
 
 **A task's name says what is tested, the test object**: `backend`, `image`, `price`. The kernel reads neither level nor type

@@ -23,6 +23,16 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.105.0
+
+After the bump, run `support github workflows` and commit it.
+
+**Every product's CI checks where its files stand** (si#1482). The new command `test layout` is red for a file git tracks that is neither where the
+[directory template](../../with-what/layout/) puts it nor declared under `layout:` in the manifest. It is there without a line in the manifest, and it does not matter whether
+`template: 1` is set. **Most products are red after the bump.** Run `./<product>.sh test layout`: it names each folder with its place, and prints the lines that declare all of it where it
+is. Put them into the manifest and the check is green; move the folders later, or never ([how](../../how/manifest/#layout---where-your-tree-sits)). `support layout` still shows the whole tree and stays green.
+A product that has a task `test layout` of its own keeps it, and then has no check.
+
 ## 0.104.0
 
 This is M5.6. After the bump, run `support launchers` and `support github workflows` and commit both.

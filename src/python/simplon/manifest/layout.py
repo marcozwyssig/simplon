@@ -20,16 +20,17 @@ over the GitHub API, the six repositories in this family plus this kernel have S
 
 A kernel that stated one layout and held products to it would refuse FIVE of those six, and two of them
 could not comply at all: cleon's shape is Eclipse's, and asbundle deploys rather than builds. That is
-CLAUDE.md's first question answered with a count rather than an opinion, and it is why nothing here
-refuses a tree. What the section does is let a product SAY what the kernel was otherwise guessing.
+CLAUDE.md's first question answered with a count rather than an opinion, and it is why no tree is refused for
+its shape: a product SAYS here what the kernel was otherwise guessing. Since si#1482 it has to, because `test:layout`
+is red for a file that is neither where the template puts it nor declared.
 
 WHY THESE KEYS. Every key here has a reader, and a key with no reader is decoration that the next
 release has to keep working. `build_root` and `tests` are read by the toolchain runner and the test
 report today. `template`, `projects`, `project_tests` and `outputs` (si#936, the `src/<technology>/<project>`
 directory template) have these readers today: `template` is read by `testrun` (the reports default and the
 suite venvs), the docs command (its output directory) and `init`; `outputs` by `outputs.for_kind(kind, project)`
-(no kernel caller yet) and the layout report; `projects` and `project_tests` only by the layout report
-(`support layout`) for now. The generators (e.g. the build-file generator's `src/<name>/` assumption) do not
+(no kernel caller yet) and the layout report; `projects` and `project_tests` only by the layout report and its gate
+(`support layout`, `test layout`) for now. The generators (e.g. the build-file generator's `src/<name>/` assumption) do not
 read them yet. `python_roots` (si#1053) is read by the renderer of the launchers: each goes on PYTHONPATH after the
 orchestrator's own root. `sources:`,
 `unit_tests:` and a `components:` flag stay struck: no reader, and si#48 is what happens when that rule is

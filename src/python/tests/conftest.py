@@ -279,9 +279,9 @@ def without_lifecycle(argv: list[str]) -> list[str]:
 
 @pytest.fixture
 def no_placed_report(monkeypatch):
-    """Load manifests without the `test report` the kernel places in a product that has a test (si#450). For tests that say
+    """Load manifests without the tests the kernel places: `test report` in a product that has a test (si#450) and `test layout`
+    in every product (si#1482). For tests that say
     exactly which steps, jobs or tasks a manifest gives, where that one would be in every answer; what it adds is asserted in
     `test_placed_report.py`."""
     from simplon.manifest import treeform
-    yielding = treeform.yield_report
-    monkeypatch.setattr(treeform, "yield_report", lambda kernel, product, **more: yielding(kernel, {}, **more))
+    monkeypatch.setattr(treeform, "PLACED_TESTS", dict.fromkeys(treeform.PLACED_TESTS, lambda product: False))

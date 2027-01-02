@@ -220,6 +220,9 @@ because release notes are written *before* the tag: a guard that only spoke when
 typed would speak after every cheap chance to fix it had passed. What is the product's own reaches it
 through a `releases:` section, in [The manifest](../../how/manifest/#releases---where-the-notes-live-and-from-when-they-are-complete).
 
+`test:layout` asks where the files stand, and every product has it: it is red while a file git tracks is neither where the
+[directory template](../layout/) puts it nor declared in [`layout:`](../../how/manifest/#layout---where-your-tree-sits).
+
 `test:kernel-pins` reads the repository the same way: it compares the `simplon==` version the
 orchestrator's `requirements.txt` pins with the `:vX.Y.Z` tag `image.pin` names, the two routes a
 launcher reaches the kernel by, and is red naming both when they disagree. A product places it only

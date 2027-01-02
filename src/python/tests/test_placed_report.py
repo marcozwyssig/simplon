@@ -92,7 +92,7 @@ def test_one_job_ends_with_the_report_and_is_told_what_runs_in_it():
     job = _workflows(ONE)["ci"]["ci"]
 
     # assert
-    assert _runs(job)[-3:] == ["build app", "test price", "test report"]
+    assert _runs(job)[-4:] == ["build app", "test layout", "test price", "test report"]
     step = next(step for step in job["steps"] if "test report" in str(step.get("run")))
     assert step["continue-on-error"] is True and step["if"] == "${{ always() && steps.prepare_checkout.outcome == 'success' }}"
     assert json.loads(step["env"]["DELIVERY_TEST_HERE"]) == ["test-price"]
@@ -187,7 +187,7 @@ def test_a_product_may_keep_it_out_of_ci():
 def test_a_group_a_product_derives_into_its_own_job_does_not_get_it():
     """There it would stand among the tests, and a red one before it would leave it out."""
     derived = workflowgen.derive(_load(ONE), ["test"], where="w")
-    assert [step.command for step in derived.steps] == ["test price"]
+    assert [step.command for step in derived.steps] == ["test layout", "test price"]
 
 
 RELEASE = """
