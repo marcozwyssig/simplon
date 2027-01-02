@@ -699,8 +699,8 @@ si#1366 makes two of them narrower and adds none: a project name may be nested (
 technology names is fourteen long, from the firn package `simplon.layout`.
 si#1482 refuses a tree after all, at run time and so outside the census: `test:layout` is red for a file that is neither
 where the template puts it nor declared. It is an **expression rule**, because such a tree works. It was decided by the
-maintainer on 2027-01-01 and measured the day after over 14 repositories: 13 had such a file. What it costs a product is one line
-for a folder, which the message writes out; for all 13 those lines made the check green.
+maintainer on 2027-01-01 and measured the day after over 14 repositories: 12 had such a file. What it costs a product is one line
+for a folder, which the message writes out; for all 12 those lines made the check green.
 
 si#467 added seven diagnoses and no expression rule. They come with `launcher: env: pass:`, the names
 forwarded by name into the kernel's container. A section, `env:` or `pass:` of the wrong shape, and an
